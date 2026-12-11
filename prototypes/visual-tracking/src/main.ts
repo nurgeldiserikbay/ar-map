@@ -78,6 +78,8 @@ const session = {
   drift: [] as unknown[],
   events: [] as { t: number; events: string[]; reasons: string[] }[],
   stats: {} as Record<string, unknown>,
+  /** Local BA implementation in the worker (C++/WASM or TS) and calls so far. */
+  localBa: null as null | { impl: 'ts' | 'wasm'; runs: number },
 };
 const MAX_LOG_FRAMES = 30_000;
 
@@ -166,6 +168,8 @@ async function start(): Promise<void> {
     focalTimeoutMs: 8000,
     detectEvery: parseInt($<HTMLSelectElement>('detectEvery').value, 10),
     recordGray: recFrames,
+    // Local BA: C++/WASM by default; ?ba=ts for the TypeScript reference.
+    ba: new URLSearchParams(location.search).get('ba') === 'ts' ? 'ts' : 'wasm',
   };
   post(cfg);
   session.startedAt = new Date().toISOString();
@@ -237,6 +241,7 @@ function onReply(r: FromWorker): void {
     lastFpsT = now;
   }
   last = { out: r.out, K: r.K, intrinsics: r.intrinsics };
+  session.localBa = { impl: r.ba.impl, runs: r.ba.runs };
   if (!session.intrinsics && r.intrinsics !== 'calibrating') {
     session.intrinsics = { K: r.K, source: r.intrinsics, hfovDeg: hfovDeg(r.K) };
     log(`интринсики: ${r.intrinsics}, угол обзора ${hfovDeg(r.K).toFixed(1)}°`);

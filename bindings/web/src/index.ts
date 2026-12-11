@@ -59,8 +59,39 @@ export interface ArMapCore {
   covComposeIndependent(a: Pose, ca: ArrayLike<number>, cb: ArrayLike<number>): number[];
   covPoint(parentPoint: Vec3, c: ArrayLike<number>): number[];
   mahalanobis6(innovation: ArrayLike<number>, residual: ArrayLike<number>): number;
+  /**
+   * Local bundle adjustment (core/include/ar_map/ba.h), one call for the whole window.
+   * Flat layout: poses 12 per pose (R row-major, then t), points 3 per point, obsIdx/obsXy
+   * 2 per observation, priorIdx 2 and priorRel 10 (rel row-major, then σ rad) per gyro prior.
+   * Returns new arrays; the inputs are not modified.
+   */
+  bundleAdjust(p: BaFlatProblem): BaFlatResult;
   /** Bytes of WASM linear memory (constant for the life of the instance). */
   memoryBytes(): number;
+}
+
+export interface BaFlatProblem {
+  K: ArrayLike<number>;
+  poses: Float64Array;
+  poseFixed: Uint8Array;
+  points: Float64Array;
+  pointFixed: Uint8Array;
+  obsIdx: Int32Array;
+  obsXy: Float64Array;
+  priorIdx: Int32Array;
+  priorRel: Float64Array;
+  sigmaPx: number;
+  huberPx: number;
+  iterations: number;
+}
+
+export interface BaFlatResult {
+  poses: Float64Array;
+  points: Float64Array;
+  cost0: number;
+  cost: number;
+  iterations: number;
+  outliers: number;
 }
 
 export interface LoadOptions {
@@ -195,6 +226,65 @@ function makeCore(m: ArMapCoreModule, abiVersion: number): ArMapCore {
       put(1, residual, 6, 'mahalanobis6');
       check('mahalanobis6', m._ar_cov_mahalanobis6(ptr(0), ptr(1), ptr(3)));
       return heap()[idx(3)]!;
+    },
+    bundleAdjust(p) {
+      const nP = p.poseFixed.length;
+      const nX = p.pointFixed.length;
+      const nO = p.obsIdx.length / 2;
+      const nQ = p.priorIdx.length / 2;
+      if (p.K.length !== 4 || p.poses.length !== 12 * nP || p.points.length !== 3 * nX || p.obsXy.length !== 2 * nO || p.priorRel.length !== 10 * nQ || !Number.isInteger(nO) || !Number.isInteger(nQ))
+        throw new ArCoreError('bundleAdjust', 'INVALID', 1);
+      // One block per call: doubles first (8-byte aligned), then int32, then bytes.
+      const nd = 4 + 12 * nP + 3 * nX + 2 * nO + 10 * nQ + 4;
+      const ni = 2 * nO + 2 * nQ;
+      const bytes = nd * 8 + ni * 4 + nP + nX + 8;
+      const block = m._malloc(bytes);
+      if (!block) throw new ArCoreError('bundleAdjust', 'RANGE', 2);
+      try {
+        const f = heap();
+        let d = block >> 3;
+        const at = (src: ArrayLike<number>) => {
+          const ptr = d << 3;
+          for (let i = 0; i < src.length; i++) f[d + i] = src[i]!;
+          d += src.length;
+          return ptr;
+        };
+        const pK = at(p.K);
+        const pPoses = at(p.poses);
+        const pPoints = at(p.points);
+        const pXy = at(p.obsXy);
+        const pRel = at(p.priorRel);
+        const pStats = d << 3;
+        d += 4;
+        const i32 = new Int32Array(m.HEAPU8.buffer);
+        let ii = d << 1;
+        const pObsIdx = ii << 2;
+        i32.set(p.obsIdx, ii);
+        ii += p.obsIdx.length;
+        const pPriorIdx = ii << 2;
+        i32.set(p.priorIdx, ii);
+        ii += p.priorIdx.length;
+        const pPoseFixed = ii << 2;
+        m.HEAPU8.set(p.poseFixed, pPoseFixed);
+        const pPointFixed = pPoseFixed + nP;
+        m.HEAPU8.set(p.pointFixed, pPointFixed);
+        check(
+          'bundleAdjust',
+          m._ar_ba_solve(pK, nP, pPoses, pPoseFixed, nX, pPoints, pPointFixed, nO, pObsIdx, pXy, nQ, pPriorIdx, pRel, p.sigmaPx, p.huberPx, p.iterations, pStats),
+        );
+        const h = heap();
+        const s = pStats >> 3;
+        return {
+          poses: h.slice(pPoses >> 3, (pPoses >> 3) + 12 * nP),
+          points: h.slice(pPoints >> 3, (pPoints >> 3) + 3 * nX),
+          cost0: h[s]!,
+          cost: h[s + 1]!,
+          iterations: h[s + 2]!,
+          outliers: h[s + 3]!,
+        };
+      } finally {
+        m._free(block);
+      }
     },
     memoryBytes: () => m.HEAPU8.byteLength,
   };

@@ -10,7 +10,7 @@ git clone --branch 7.0.5 https://github.com/emscripten-core/emsdk.git ~/emsdk
 
 cd bindings/web
 npm ci
-npm run build:wasm   # gen/ar_map_core.mjs + gen/ar_map_core.wasm (не коммитятся)
+npm run build:wasm   # gen/ar_map_core.mjs + .wasm + .d.mts (не коммитятся)
 npm test             # векторы, сверка с TS, ковариации, память
 npm run build        # страница проверки → dist/ (на тестовом сайте: /core-wasm/)
 npm run e2e          # страница в headless Chromium (нужен Playwright)
@@ -26,7 +26,8 @@ const enu = core.convertPose('local', 'enu', p);  // ENU только для г�
 Формы `Vec3`, `Quat`, `Pose {t, q}` совпадают с `prototypes/marker-core/src/math.ts`. Ненулевой статус ядра превращается в `ArCoreError` (`INVALID` / `RANGE`), частичных результатов нет. Один экземпляр на поток (общий scratch-буфер, вызовы без аллокаций). Страница с WASM должна разрешать `'wasm-unsafe-eval'` в `script-src` CSP: это разрешение только на компиляцию WebAssembly, `eval()` остаётся запрещён.
 
 ## Что проверено и что нет
-- Модуль: 26.6 КБ `.wasm` (12.8 КБ gzip), память фиксирована 1 МБ, не растёт.
+- Модуль: 40.8 КБ `.wasm` (19.2 КБ gzip) с локальным BA, память фиксирована 16 МБ (рабочая память BA ≈ 150 Б на наблюдение), не растёт.
+- Локальный BA (`bundleAdjust`, C ABI `ar_ba_solve`, дополнение к ABI v1): окно целиком за один вызов. `test/ba.test.ts` сверяет его с TS-эталоном `prototypes/visual-tracking/src/ba.ts` на 200 случайных окнах (≤ 1e-9). Замеры и сверка на стенде: `docs/p0-07-visual-tracking.md`.
 - Все векторы `tests/contracts/frame-vectors.json` проходят через WASM; 5000 случайных поз совпадают с TS-реализацией marker-core (смещение ≤ 1e-9 м, поворот ≤ 1e-7 рад, ECEF/ENU ≤ 1e-6 м).
 - Ковариационный ABI проверен теми же ожиданиями, что `core/test/uncertainty_test.cpp`.
 - Скорость (Node 22, x86 в CI-подобной среде): одиночный `apply`/`compose`/`inverse` через WASM ≈ 0.2 мкс, в 1.5–2.5 раза медленнее чистого TS: копирование через границу JS↔WASM дороже самой арифметики. Вывод: мелкую математику поз прототипы оставляют в TS, в WASM переносить пакетную тяжёлую работу (трекинг, оптимизация), когда она появится в ядре.

@@ -33,6 +33,11 @@ export interface Metrics {
   frameMsP50: number;
   frameMsP95: number;
   frameMsMax: number;
+  /** Local BA: calls and time per call (p50 / p95 / max), ms, this machine. */
+  baRuns: number;
+  baMsP50: number;
+  baMsP95: number;
+  baMsMax: number;
   /** Frames per second the tracker alone could sustain at its mean frame time (1000 / mean), this machine. */
   throughputFps: number;
   heapMaxMB: number;
@@ -196,6 +201,10 @@ export function computeMetrics(run: RunResult): Metrics {
     frameMsP50: pct(times, 50),
     frameMsP95: pct(times, 95),
     frameMsMax: times.length ? Math.max(...times) : NaN,
+    baRuns: run.ba?.runs ?? 0,
+    baMsP50: pct(run.ba?.msList ?? [], 50),
+    baMsP95: pct(run.ba?.msList ?? [], 95),
+    baMsMax: run.ba?.msList.length ? Math.max(...run.ba.msList) : NaN,
     throughputFps: meanMs > 0 ? 1000 / meanMs : NaN,
     heapMaxMB: run.heapMaxMB,
     noMarkerAteRmsM: nmPe.length ? Math.sqrt(nmPe.reduce((a, x) => a + x * x, 0) / nmPe.length) : NaN,

@@ -8,6 +8,8 @@
  *   npm run bench -- --group extended  # only the large-area / recovery scenarios
  *   npm run bench -- --label vio --config '{"maxTracks":100}'   # A/B of tracker settings
  *   npm run bench:compare -- before.json after.json            # delta table
+ *   npm run bench -- --ba wasm         # local BA in the C++ core via WASM (bindings/web: npm run build:wasm first)
+ *   npm run bench -- --ba check        # TS BA drives tracking, WASM BA runs on the same windows: max difference
  *
  * Every number here is from rendered images with exact ground truth. It is
  * NOT a phone measurement and must not be reported as one (docs/p0-07).
@@ -18,6 +20,9 @@ import { scenarios } from '../sim/scenarios.ts';
 import { runScenario } from '../sim/runner.ts';
 import { computeMetrics, type Metrics } from './metrics.ts';
 import { checkExpectations } from './expect.ts';
+import { localBundleAdjust, type BaProblem, type BaResult } from '../src/ba.ts';
+import { wasmBundleAdjust, type BaSolve, type FlatBaSolver } from '../src/ba-wasm.ts';
+import { cameraCenter, vnorm, vsub } from '../src/geometry.ts';
 
 const args = process.argv.slice(2);
 const flag = (name: string) => args.includes(name);
@@ -28,7 +33,7 @@ const opt = (name: string, def: string) => {
 const quick = flag('--quick');
 const fps = Number(opt('--fps', quick ? '15' : '20'));
 const detectEvery = Number(opt('--detect-every', '1'));
-const valued = new Set(['--fps', '--detect-every', '--out', '--label', '--config', '--group', '--imu-opts']);
+const valued = new Set(['--ba', '--fps', '--detect-every', '--out', '--label', '--config', '--group', '--imu-opts']);
 const names = args.filter((a, i) => !a.startsWith('--') && !valued.has(args[i - 1] ?? ''));
 const outDir = opt('--out', join(import.meta.dirname, 'results'));
 
@@ -39,6 +44,45 @@ const label = opt('--label', '');
 /** Synthetic IMU stream (60 Hz, 30 ms offset, noise and biases; sim/imu.ts), options as JSON: --imu or --imu-opts '{"rateHz":100}'. */
 const useImu = flag('--imu') || args.includes('--imu-opts');
 const imuOpts = JSON.parse(opt('--imu-opts', '{}')) as Record<string, unknown>;
+/** Local BA implementation: ts (src/ba.ts), wasm (core/src/ba.cpp via bindings/web), check (ts, compared with wasm on every call). */
+const baMode = opt('--ba', 'ts');
+if (!['ts', 'wasm', 'check'].includes(baMode)) {
+  console.error(`--ba must be ts, wasm or check (got ${baMode})`);
+  process.exit(2);
+}
+let wasmSolve: BaSolve | null = null;
+if (baMode !== 'ts') {
+  // Not a static import: the WASM build (bindings/web/gen) is optional for this package.
+  const adapter = join(import.meta.dirname, '../../../bindings/web/src/index.ts');
+  const { loadArMapCore } = (await import(adapter)) as { loadArMapCore: (o: { wasmBinary: Uint8Array }) => Promise<FlatBaSolver> };
+  const { readFileSync } = await import('node:fs');
+  const bin = readFileSync(join(import.meta.dirname, '../../../bindings/web/gen/ar_map_core.wasm'));
+  wasmSolve = wasmBundleAdjust(await loadArMapCore({ wasmBinary: bin }));
+}
+/** --ba check: largest TS↔WASM difference over all BA calls. */
+const parity = { calls: 0, poseM: 0, rotEntry: 0, pointM: 0, costRel: 0, iterMismatch: 0, outlierMismatch: 0, tsMs: 0, wasmMs: 0 };
+function checkingSolve(p: BaProblem): BaResult {
+  let t = performance.now();
+  const a = localBundleAdjust(p);
+  parity.tsMs += performance.now() - t;
+  t = performance.now();
+  const b = wasmSolve!(p);
+  parity.wasmMs += performance.now() - t;
+  parity.calls++;
+  a.poses.forEach((T, i) => {
+    const U = b.poses[i]!;
+    parity.poseM = Math.max(parity.poseM, vnorm(vsub(cameraCenter(T), cameraCenter(U))));
+    // Largest |ΔR| entry: an angle via acos cannot resolve differences below ~1e-8 rad.
+    for (let k = 0; k < 9; k++) parity.rotEntry = Math.max(parity.rotEntry, Math.abs(T.R[k]! - U.R[k]!));
+  });
+  a.points.forEach((X, j) => (parity.pointM = Math.max(parity.pointM, vnorm(vsub(X, b.points[j]!)))));
+  parity.costRel = Math.max(parity.costRel, Math.abs(a.cost - b.cost) / Math.max(1e-12, Math.abs(a.cost)), Math.abs(a.cost0 - b.cost0) / Math.max(1e-12, Math.abs(a.cost0)));
+  if (a.iterations !== b.iterations) parity.iterMismatch++;
+  if (a.outliers !== b.outliers) parity.outlierMismatch++;
+  return a;
+}
+const baSolve: BaSolve | undefined = baMode === 'wasm' ? wasmSolve! : baMode === 'check' ? checkingSolve : undefined;
+
 const list = scenarios()
   .filter((s) => !group || (s.group ?? 'core') === group).filter((s) => !names.length || names.includes(s.name));
 if (!list.length) {
@@ -49,7 +93,7 @@ if (!list.length) {
 const results: { metrics: Metrics; failures: string[]; renderS: number; detectS: number }[] = [];
 for (const s of list) {
   const t0 = performance.now();
-  const run = runScenario(s, { fps, detectEvery, tracker: trackerConfig, imu: useImu ? imuOpts : null });
+  const run = runScenario(s, { fps, detectEvery, tracker: trackerConfig, imu: useImu ? imuOpts : null, ba: baSolve });
   const m = computeMetrics(run);
   const failures = checkExpectations(s, m);
   results.push({ metrics: m, failures, renderS: run.renderMs / 1000, detectS: run.detectMs / 1000 });
@@ -61,15 +105,15 @@ const cm = (x: number | null | undefined) => (x === null || x === undefined || !
 const lines: string[] = [];
 lines.push(`# P0-07 synthetic bench (SYNTHETIC, not a device measurement)`);
 lines.push('');
-lines.push(`Date ${new Date().toISOString()}${label ? `, label ${label}` : ''}, IMU ${useImu ? 'synthetic 60 Hz (sim/imu.ts)' + (Object.keys(imuOpts).length ? ' ' + JSON.stringify(imuOpts) : '') : 'off'}, ${fps} fps, marker detection every ${detectEvery} frame(s) while tracking, render 640×480 → tracking 320×240, Node ${process.version}.`);
+lines.push(`Date ${new Date().toISOString()}${label ? `, label ${label}` : ''}, local BA ${baMode === 'wasm' ? 'C++/WASM (core/src/ba.cpp)' : baMode === 'check' ? 'TS, checked against C++/WASM' : 'TS (src/ba.ts)'}, IMU ${useImu ? 'synthetic 60 Hz (sim/imu.ts)' + (Object.keys(imuOpts).length ? ' ' + JSON.stringify(imuOpts) : '') : 'off'}, ${fps} fps, marker detection every ${detectEvery} frame(s) while tracking, render 640×480 → tracking 320×240, Node ${process.version}.`);
 lines.push('');
-lines.push('| scenario | ok | coverage | ATE rms / max, cm | rot mean / p95, ° | RPE 1 s, cm / ° | tracked w/o marker, s / m | end err, cm | scale drift | err per m | losses / recoveries | drift at re-acq., cm (true, cm) | conflicts | frame p50 / p95, ms |');
-lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+lines.push('| scenario | ok | coverage | ATE rms / max, cm | rot mean / p95, ° | RPE 1 s, cm / ° | tracked w/o marker, s / m | end err, cm | scale drift | err per m | losses / recoveries | drift at re-acq., cm (true, cm) | conflicts | frame p50 / p95, ms | BA calls, p50 / p95 / max, ms |');
+lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
 for (const { metrics: m, failures } of results) {
   const ex = m.excursions[0];
   const de = m.driftEvents.filter((d) => d.accepted);
   lines.push(
-    `| ${m.scenario} | ${failures.length ? '**FAIL**' : 'ok'} | ${(m.coverage * 100).toFixed(0)} % | ${cm(m.ateRmsM)} / ${cm(m.ateMaxM)} | ${f(m.rotErrMeanDeg, 2)} / ${f(m.rotErrP95Deg, 2)} | ${cm(m.rpeTransM)} / ${f(m.rpeRotDeg, 2)} | ${ex ? `${f(ex.trackedS, 1)} / ${f(ex.trackedPathM, 2)} (${ex.endedBy})` : '—'} | ${ex ? cm(ex.endErrM) : '—'} | ${ex?.scaleDrift != null ? (ex.scaleDrift * 100).toFixed(1) + ' %' : '—'} | ${ex?.errPerM != null ? (ex.errPerM * 100).toFixed(1) + ' %' : '—'} | ${m.losses} / ${m.recoveries}${m.meanRecoveryMs != null ? ` (${f(m.meanRecoveryMs / 1000, 1)} s)` : ''} | ${de.map((d) => `${cm(d.driftM)} (${cm(d.trueErrBeforeM)})`).join(', ') || '—'} | ${m.conflicts} | ${f(m.frameMsP50, 1)} / ${f(m.frameMsP95, 1)} |`,
+    `| ${m.scenario} | ${failures.length ? '**FAIL**' : 'ok'} | ${(m.coverage * 100).toFixed(0)} % | ${cm(m.ateRmsM)} / ${cm(m.ateMaxM)} | ${f(m.rotErrMeanDeg, 2)} / ${f(m.rotErrP95Deg, 2)} | ${cm(m.rpeTransM)} / ${f(m.rpeRotDeg, 2)} | ${ex ? `${f(ex.trackedS, 1)} / ${f(ex.trackedPathM, 2)} (${ex.endedBy})` : '—'} | ${ex ? cm(ex.endErrM) : '—'} | ${ex?.scaleDrift != null ? (ex.scaleDrift * 100).toFixed(1) + ' %' : '—'} | ${ex?.errPerM != null ? (ex.errPerM * 100).toFixed(1) + ' %' : '—'} | ${m.losses} / ${m.recoveries}${m.meanRecoveryMs != null ? ` (${f(m.meanRecoveryMs / 1000, 1)} s)` : ''} | ${de.map((d) => `${cm(d.driftM)} (${cm(d.trueErrBeforeM)})`).join(', ') || '—'} | ${m.conflicts} | ${f(m.frameMsP50, 1)} / ${f(m.frameMsP95, 1)} | ${m.baRuns}, ${f(m.baMsP50, 2)} / ${f(m.baMsP95, 2)} / ${f(m.baMsMax, 2)} |`,
   );
 }
 lines.push('');
@@ -84,13 +128,28 @@ for (const { metrics: m } of results) {
   );
 }
 lines.push('');
+if (baMode === 'check') {
+  lines.push(
+    `TS ↔ C++/WASM local BA on the same ${parity.calls} windows: max pose difference ${parity.poseM.toExponential(2)} m (camera centre) / ${parity.rotEntry.toExponential(2)} (largest rotation-matrix entry), max point difference ${parity.pointM.toExponential(2)} m, max relative cost difference ${parity.costRel.toExponential(2)}, different iteration count ${parity.iterMismatch}, different outlier count ${parity.outlierMismatch}; total time TS ${f(parity.tsMs, 0)} ms, WASM ${f(parity.wasmMs, 0)} ms.`,
+    '',
+  );
+}
 for (const { metrics: m, failures } of results) if (failures.length) lines.push(`- ${m.scenario}: ${failures.join('; ')}`);
 const md = lines.join('\n');
 console.log(md);
 mkdirSync(outDir, { recursive: true });
 const stamp = new Date().toISOString().slice(0, 10);
 const base = join(outDir, `synthetic-${quick ? 'quick-' : ''}${label ? label + '-' : ''}${stamp}`);
-writeFileSync(`${base}.json`, JSON.stringify({ synthetic: true, label, fps, detectEvery, trackerConfig, imu: useImu ? { ...imuOpts } : null, node: process.version, results }, null, 1));
+writeFileSync(`${base}.json`, JSON.stringify({ synthetic: true, label, fps, detectEvery, trackerConfig, imu: useImu ? { ...imuOpts } : null, node: process.version, ba: baMode, parity: baMode === 'check' ? parity : undefined, results }, null, 1));
 writeFileSync(`${base}.md`, md + '\n');
 console.error(`written ${base}.{json,md}`);
-process.exit(results.some((r) => r.failures.length) ? 1 : 0);
+/**
+ * Parity gate. libm (cos, sin, acos, hypot) differs from V8 in the last bit, so a window whose
+ * relative cost change sits exactly at the stopping threshold (1e-6) may take one more or one
+ * fewer step (reported, not gated): the results must still agree to 1 µm.
+ */
+const parityFail =
+  baMode === 'check' &&
+  (parity.poseM > 1e-6 || parity.rotEntry > 1e-6 || parity.pointM > 1e-6 || parity.costRel > 1e-9 || parity.outlierMismatch > 0);
+if (parityFail) console.error('local BA parity: TS and C++/WASM differ beyond rounding (see the line above the failures)');
+process.exit(results.some((r) => r.failures.length) || parityFail ? 1 : 0);

@@ -13,6 +13,7 @@ import { rgbaToGray, type Gray } from './image.ts';
 import { meanSidePx } from './marker.ts';
 import { VisualTracker, type FrameOutput, type MarkerInput, type TrackerConfig } from './tracker.ts';
 import type { ImuSample } from './imu.ts';
+import type { BaSolve } from './ba-wasm.ts';
 import { AdaptiveController, PERF_LEVELS, trackerKnobs } from './adaptive.ts';
 
 export interface StartMsg {
@@ -27,6 +28,8 @@ export interface StartMsg {
   recordGray: boolean;
   /** Adaptive performance (adaptive.ts): target frame rate and start level; null = fixed settings. */
   adaptive?: { targetFps: number; startLevel: number } | null;
+  /** Local BA implementation: 'wasm' (C++ core, when the worker loaded it; default) or 'ts' (src/ba.ts, A/B runs). */
+  ba?: 'ts' | 'wasm';
 }
 
 export interface FrameMsg {
@@ -71,6 +74,8 @@ export interface FrameReply {
   workerMs: number;
   /** Adaptive performance state (null when off). */
   perf: { level: number; avgMs: number | null; budgetMs: number; changes: number } | null;
+  /** Local BA: implementation in use, calls so far, time of a call made on this frame (ms, null if none). */
+  ba: { impl: 'ts' | 'wasm'; runs: number; ms: number | null };
   buffer: ArrayBuffer;
   /** Grey copy for the optional recording (only when requested by the page). */
   gray?: Uint8Array;
@@ -105,8 +110,19 @@ export class WorkerCore {
   private adaptive: AdaptiveController | null = null;
   private detectEvery = 1;
   wantGray = false;
+  private wasmBa: BaSolve | null = null;
 
   constructor(private readonly now: () => number) {}
+
+  /** The C++/WASM local BA (src/ba-wasm.ts), once the worker has loaded it. */
+  setWasmBa(solve: BaSolve | null): void {
+    this.wasmBa = solve;
+    this.tracker?.setBaSolver(this.baImpl() === 'wasm' ? solve : null);
+  }
+
+  private baImpl(): 'ts' | 'wasm' {
+    return this.wasmBa && this.start?.ba !== 'ts' ? 'wasm' : 'ts';
+  }
 
   handle(msg: ToWorker): { reply: FromWorker | null; transfer: ArrayBuffer[] } {
     if (msg.type === 'start') {
@@ -141,6 +157,7 @@ export class WorkerCore {
     const lvl = this.adaptive ? PERF_LEVELS[this.adaptive.level]! : null;
     this.detectEvery = lvl ? lvl.detectEvery : this.start.detectEvery;
     this.tracker = new VisualTracker({ ...this.start.cfg, ...(lvl ? trackerKnobs(lvl) : {}) });
+    if (this.baImpl() === 'wasm') this.tracker.setBaSolver(this.wasmBa);
     this.focal = new FocalEstimator();
     this.K = null;
     this.Ksource = 'calibrating';
@@ -171,6 +188,7 @@ export class WorkerCore {
     const t0 = this.now();
     if (!this.tracker || !this.start) throw new Error('worker not started');
     for (const x of m.imu ?? []) this.tracker.addImu(x);
+    const baRuns0 = this.tracker.baStats.runs;
     const rgba = new Uint8ClampedArray(m.buffer);
     this.gray = rgbaToGray(rgba, m.width, m.height, this.gray ?? undefined);
     const tracking = this.tracker.trackingState === 'tracking';
@@ -212,6 +230,7 @@ export class WorkerCore {
       detectMs,
       workerMs,
       perf: this.adaptive ? { level: this.adaptive.level, avgMs: this.adaptive.averageMs, budgetMs: this.adaptive.budgetMs, changes: this.adaptive.changes } : null,
+      ba: { impl: this.baImpl(), runs: this.tracker.baStats.runs, ms: this.tracker.baStats.runs > baRuns0 ? this.tracker.baStats.msList[this.tracker.baStats.msList.length - 1]! : null },
       buffer: m.buffer,
     };
     const transfer = [m.buffer];

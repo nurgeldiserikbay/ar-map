@@ -1,0 +1,46 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL search_path=ar_map,pg_catalog;
+INSERT INTO projects(id) VALUES('p'),('q');
+INSERT INTO spaces(id,scope) VALUES('s','home');
+INSERT INTO project_spaces VALUES('p','s'),('q','s');
+INSERT INTO space_members VALUES('s','a','contributor'),('s','b','contributor'),('s','o','owner');
+INSERT INTO maps(space_id,id,frame_id) VALUES('s','m','f');
+INSERT INTO project_actors(project_id,actor_id,child_mode,adult_write_consent) VALUES('p','a',false,true),('p','b',false,true),('p','o',false,true),('q','a',false,true);
+SET LOCAL ROLE ar_map_identity;
+SELECT ar_map.issue_session('p','a','sa',repeat('a',64),900);
+SELECT ar_map.issue_session('p','b','sb',repeat('b',64),900);
+SELECT ar_map.issue_session('p','o','so',repeat('c',64),900);
+SELECT ar_map.issue_session('q','a','sq',repeat('d',64),900);
+RESET ROLE;
+SET LOCAL ROLE ar_map_api;
+DO $$
+DECLARE t double precision[]:=ARRAY[1.,2.,3.]; t2 double precision[]:=ARRAY[2.,3.,4.];q double precision[]:=ARRAY[0.,0.,0.,1.];a record;
+BEGIN
+ PERFORM ar_map.ingest_candidate(repeat('a',64),'s','m','f',NULL,0,'device','k1','c1',convert_to('{}','UTF8'));
+ PERFORM ar_map.manage_review(repeat('c',64),'s','m','c1',true);
+ PERFORM ar_map.manage_publish(repeat('c',64),'s','m','c1',NULL,0,'r1');
+ PERFORM ar_map.create_anchor(repeat('a',64),'s','m','f','r1',1,t,q,'ak','a1');
+ PERFORM ar_map.create_anchor(repeat('a',64),'s','m','f','r1',1,t,q,'ak2','a2');
+ IF (SELECT count(*) FROM ar_map.read_anchors(repeat('a',64),'s','m',NULL,'a1',1))<>1 THEN RAISE EXCEPTION 'pagination'; END IF;
+ IF EXISTS(SELECT 1 FROM ar_map.read_anchors(repeat('d',64),'s','m',NULL,NULL,10)) THEN RAISE EXCEPTION 'project leak';END IF;
+ BEGIN PERFORM ar_map.mutate_anchor(repeat('b',64),'s','m','a1','r1',1,1,false,t2,q);RAISE EXCEPTION 'foreign edit';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ IF ar_map.mutate_anchor(repeat('a',64),'s','m','a1','r1',1,1,false,t2,q)<>2 THEN RAISE EXCEPTION 'edit';END IF;
+ SELECT * INTO a FROM ar_map.read_anchors(repeat('a',64),'s','m','a1',NULL,1);
+ IF a.anchor_version<>2 OR a.pose_t<>t2 THEN RAISE EXCEPTION 'read edit';END IF;
+ BEGIN PERFORM ar_map.mutate_anchor(repeat('a',64),'s','m','a1','r1',1,1,false,t,q);RAISE EXCEPTION 'stale edit';EXCEPTION WHEN serialization_failure THEN NULL;END;
+ SELECT * INTO a FROM ar_map.create_anchor(repeat('a',64),'s','m','f','r1',1,t,q,'ak','other');
+ IF a.anchor_id<>'a1' OR NOT a.replayed THEN RAISE EXCEPTION 'creation retry changed';END IF;
+ PERFORM ar_map.ingest_candidate(repeat('a',64),'s','m','f','r1',1,'device','k2','c2',convert_to('{}','UTF8'));
+ PERFORM ar_map.manage_review(repeat('c',64),'s','m','c2',true);
+ PERFORM ar_map.manage_publish(repeat('c',64),'s','m','c2','r1',1,'r2');
+ PERFORM ar_map.mutate_anchor(repeat('a',64),'s','m','a2','r2',2,1,false,t2,q);
+ IF ar_map.mutate_anchor(repeat('c',64),'s','m','a1','r2',2,2,true,NULL,NULL)<>3 THEN RAISE EXCEPTION 'delete';END IF;
+ IF ar_map.mutate_anchor(repeat('c',64),'s','m','a1','r2',2,2,true,NULL,NULL)<>3 THEN RAISE EXCEPTION 'delete replay';END IF;
+ PERFORM ar_map.manage_rollback(repeat('c',64),'s','m','r2',2,'r1');
+ IF EXISTS(SELECT 1 FROM ar_map.resolve_anchor(repeat('a',64),'s','m','a1')) THEN RAISE EXCEPTION 'deleted resurrected';END IF;
+ IF EXISTS(SELECT 1 FROM ar_map.resolve_anchor(repeat('a',64),'s','m','a2')) THEN RAISE EXCEPTION 'discarded edit exposed';END IF;
+ BEGIN PERFORM 1 FROM ar_map.anchor_edits;RAISE EXCEPTION 'direct access';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $$;
+RESET ROLE;
+ROLLBACK;

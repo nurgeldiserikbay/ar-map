@@ -1,0 +1,10 @@
+{
+  "name": "com.armap.sdk",
+  "version": "0.1.0",
+  "displayName": "ar-map SDK",
+  "description": "Unity platform wrapper of the ar-map SDK v1 contract: ISpatialSession over local marker relocalization, frame conversion ar-map (right-handed, Y up) <-> Unity. Game-agnostic.",
+  "unity": "6000.0",
+  "author": {
+    "name": "ar-map"
+  }
+}

@@ -1,0 +1,79 @@
+# SDK ar-map: платформенные обёртки (web и Unity)
+
+Статус: 2026-12-11. Одна обёртка на платформу, без кода под конкретные игры. Обе реализуют один контракт `docs/contracts/sdk-v1.md` (его ведёт ChatGPT) и переводят оси по `docs/contracts/spatial-frames-v1.md`. Игры подстраиваются под этот API сами. Если игре чего-то не хватает, это предложение к контракту (ниже), а не отдельный метод для одной игры. Внутри игр и на телефонах обёртки ещё не запускались.
+
+Владение (`docs/contracts/work-ownership.md`): контракт, ABI, жизненный цикл и общие обёртки ведёт ChatGPT. Обёртки под Web и Unity ведёт Claude.
+
+## Состав
+| Путь | Что это |
+|---|---|
+| `web/` | `@ar-map/sdk-web`: `SpatialSession` из контракта (`MarkerSpatialSession implements SpatialSession`), типы контракта, перевод поз в оси движка. |
+| `unity/com.armap.sdk/` | UPM-пакет для Unity 6: `ISpatialSession` с теми же правилами на C# (сборка `ArMap.Sdk.Core` без UnityEngine), перевод позы картинки AR Foundation в рамку метки marker-core, `UnityConvert` (`ArMap.Sdk.Unity`). |
+| `unity/CoreTests/` | NUnit-тесты движко-независимой части через `dotnet test`, без лицензии Unity. |
+| `vectors/engine-frames-v1.json` | Общие векторы TS/C#: перевод ar-map (правая система, +Y вверх) в левую систему движка (+Y вверх, +Z вперёд). |
+
+## Один API на обеих платформах
+| Контракт sdk-v1 | Web (TS) | Unity (C#) |
+|---|---|---|
+| `capabilities()` | `capabilities()` | `Capabilities()` |
+| `subscribePose` / `subscribeState` → отписка | функция отписки | `IDisposable` |
+| `localize(input, signal)` | `Promise`, `AbortSignal` | `Task`, `CancellationToken` |
+| `createAnchor`, `resolveAnchor`, `nearbyAnchors`, `checkScene` | `UNSUPPORTED` | `Unsupported` |
+| `stop()` | `Promise<void>`, повторный вызов безопасен | `StopAsync()` |
+| вход кадров (в контракте нет) | `push(FrameSample)`, `tick(ms)` | `Push(FrameSample)`, `Tick(ms)`, `Pump()` в `Update` |
+
+Правила одинаковые и проверены одинаковыми тестами:
+- **STANDARD**, когда платформа даёт трекинг мира (WebXR, другой SLAM, AR Foundation): поза комнаты держится, пока мир отслеживается. Потеря трекинга мира её сбрасывает, следующая фиксация открывает новую эпоху.
+- **LIGHT marker-relative** без трекинга мира: поза есть, только пока видна метка. После этого она держится `freezeMs` (300 мс) как `limited`, затем `lost`. Экстраполяции нет.
+- `calibrated: false`, `covariance6: null`. `consistent` означает согласие двух и более меток, а не подлинность.
+- Доставляется только последнее состояние и последняя поза. После `stop` обработчики не вызываются, ожидающий `localize` отменяется.
+- Серверные вызовы возвращают `UNSUPPORTED`. Сервер якорей (`anchors-v2`) уже есть, но клиент к нему — следующий шаг, после согласования формы входов (ниже).
+
+Оси: обе игры (Babylon.js по умолчанию и Unity) левые, с +Y вверх и +Z вперёд, поэтому перевод один: `S = diag(1,1,-1)`, `t' = S t`, `q' = (-qx, -qy, qz, qw)`. Сцена Babylon с `useRightHandedSystem = true` использует `handedness: 'rh'`.
+
+## Как игра использует API (примеры, не часть пакетов)
+Код ниже пишет сама игра, в своём репозитории. В пакетах SDK его нет.
+
+Web (Babylon):
+```ts
+const session = new MarkerSpatialSession({ mapId, mapRevision, worldTracking: true });
+session.subscribePose((e) => {
+  const p = poseToEngine(e.pose);              // поза карты в координатах сцены
+  root.position.set(...p.t);
+  root.rotationQuaternion!.set(...p.q);
+  root.setEnabled(e.tracking === 'tracking');
+});
+// каждый кадр: session.push({ captureMonotonicMs, world, fix: relocalize(bindings, observations) })
+```
+
+Unity:
+```csharp
+var session = new MarkerSpatialSession(mapId, mapRevision, worldTracking: true);
+session.SubscribePose(e => {
+    UnityConvert.MapPoseInUnity(e, out var pos, out var rot);
+    contentRoot.SetLocalPositionAndRotation(pos, rot);
+});
+// Update(): session.Push(...); session.Pump();
+```
+Перевести позу в свои игровые понятия (корень ёлки в virtual-world, `PlaceFrame` в PetFriend) игра делает у себя.
+
+## Предложения к контракту (для ChatGPT)
+Что понадобилось обёрткам и чего нет в `sdk-v1.md`. Сейчас это закрыто минимальными типами с пометкой «чтение обёртки» (`sdk-types.ts`, `SdkTypes.cs`).
+1. **Форма `CapabilitySnapshot`.** Предлагаю `{ flags: Record<Flag, {status, reason?}>, mode, submode?, reason?, epoch }`.
+2. **Формы `LocalizationRequest`, `AnchorCreate`, `AnchorRecord`, `NearbyQuery`, `AnchorPage`, `SceneCheckRequest/Result`.** Сейчас они описаны только словами. Для `AnchorCreate` и `AnchorRecord` предлагаю взять поля из `anchors-v2.md` (`frameId`, `mapRevision`, `generation`, `convention`).
+3. **Вход провайдера.** Как платформа подаёт кадры и трекинг мира в сессию (`push(FrameSample)`). Сейчас это расширение обёртки.
+4. **Поток событий в Unity.** Контракт говорит «платформенные правила владения». Предлагаю записать в контракт, что в Unity события приходят только из `Pump()` на главном потоке.
+5. **Строка `convention`.** Обёртки пишут `ar-map/local-rh-y-up/v1`, а `anchors-v2` использует `RH_Y_UP`. Нужен один реестр имён.
+6. **Поза в осях движка.** Нужен ли в контракте готовый вывод в оси движка (`engine: 'lh-y-up'`), или перевод остаётся задачей обёртки.
+
+## Ограничения
+- Не запускалось в играх и на телефонах.
+- Слой Unity (`UnityConvert`) в CI не компилируется, потому что нужна лицензия Unity. Локально он собран против заглушек UnityEngine.
+- В Unity нет согласия нескольких меток: `RoomFix.FromSingleMarker` всегда `unverified`.
+- Подключение к PetFriend всё ещё упирается в ADR-043 в petfriend-docs («своя платформа позиционирования не строится»).
+
+## Проверка
+```bash
+cd sdk/web && npm ci && npm run typecheck && npm test        # 25 тестов
+cd sdk/unity/CoreTests && dotnet test                         # 17 тестов
+```

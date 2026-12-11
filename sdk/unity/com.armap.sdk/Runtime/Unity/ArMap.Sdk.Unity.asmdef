@@ -1,0 +1,14 @@
+{
+    "name": "ArMap.Sdk.Unity",
+    "rootNamespace": "ArMap.Sdk.Unity",
+    "references": ["ArMap.Sdk.Core"],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

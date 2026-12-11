@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "about": "Cross-language vectors for the platform SDK wrappers (sdk/web, sdk/unity): ar-map local frames (right-handed, +Y up, docs/contracts/spatial-frames-v1.md) to left-handed +Y up +Z forward engines (Unity; Babylon.js default). S = diag(1,1,-1). Values derived by hand from spatial-frames-v1, not produced by the wrappers. Tolerances: position 1e-9 m, rotation 1e-7 rad.",
+  "poseToEngine": [
+    {
+      "id": "yaw90-to-engine",
+      "note": "Same as tests/contracts/frame-vectors.json yaw90-to-unity, with translation.",
+      "rh": {
+        "t": [
+          1,
+          2,
+          3
+        ],
+        "q": [
+          0,
+          0.7071067811865476,
+          0,
+          0.7071067811865476
+        ]
+      },
+      "engine": {
+        "t": [
+          1,
+          2,
+          -3
+        ],
+        "q": [
+          0,
+          -0.7071067811865476,
+          0,
+          0.7071067811865476
+        ]
+      }
+    },
+    {
+      "id": "roll-to-engine",
+      "note": "Rotation about +Z (RH) keeps its quaternion z: S R S for a rotation about the flipped axis.",
+      "rh": {
+        "t": [
+          0,
+          0,
+          0
+        ],
+        "q": [
+          0,
+          0,
+          0.3826834323650898,
+          0.9238795325112867
+        ]
+      },
+      "engine": {
+        "t": [
+          0,
+          0,
+          0
+        ],
+        "q": [
+          0,
+          0,
+          0.3826834323650898,
+          0.9238795325112867
+        ]
+      }
+    },
+    {
+      "id": "translate-only",
+      "rh": {
+        "t": [
+          0.5,
+          1.25,
+          3
+        ],
+        "q": [
+          0,
+          0,
+          0,
+          1
+        ]
+      },
+      "engine": {
+        "t": [
+          0.5,
+          1.25,
+          -3
+        ],
+        "q": [
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    }
+  ],
+  "pointThroughPose": [
+    {
+      "id": "room-yaw90-point",
+      "note": "RH yaw +90 deg maps +X to -Z. Room point (0,0,-1) -> session RH (0,0,-2) -> engine (0,0,2); the engine pose applied to S p must give the same.",
+      "rh": {
+        "t": [
+          1,
+          0,
+          -2
+        ],
+        "q": [
+          0,
+          0.7071067811865476,
+          0,
+          0.7071067811865476
+        ]
+      },
+      "pointRh": [
+        0,
+        0,
+        -1
+      ],
+      "sessionEngine": [
+        0,
+        0,
+        2
+      ]
+    }
+  ]
+}

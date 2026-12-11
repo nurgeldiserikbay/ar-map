@@ -1,0 +1,28 @@
+{
+  "name": "@ar-map/proto-room-anchor",
+  "version": "0.1.0",
+  "private": true,
+  "description": "P0-02 vertical prototype: create, persist and re-find an anchor in one room (WebXR, Android Chrome)",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "vite --host",
+    "dev:https": "vite --host --mode https",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "@types/webxr": "^0.5.0",
+    "@vitejs/plugin-basic-ssl": "^2.3.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.0"
+  }
+}

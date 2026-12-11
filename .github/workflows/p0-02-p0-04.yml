@@ -1,0 +1,46 @@
+name: P0-02 / P0-04 prototype and bench
+
+on:
+  pull_request:
+    paths:
+      - 'bench/**'
+      - 'prototypes/room-anchor/**'
+      - '.github/workflows/p0-02-p0-04.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'bench/**'
+      - 'prototypes/room-anchor/**'
+      - '.github/workflows/p0-02-p0-04.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Bench — install, typecheck, test
+        working-directory: bench
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: Bench — analyzer refuses synthetic data without the flag
+        working-directory: bench
+        run: |
+          set +e
+          npx tsx src/cli.ts fixtures/synthetic-example.jsonl > /dev/null
+          test $? -eq 2
+      - name: Prototype — install, typecheck, test, build
+        working-directory: prototypes/room-anchor
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build

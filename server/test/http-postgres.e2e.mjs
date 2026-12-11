@@ -20,7 +20,7 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  const player=await issueVerifiedSession({db:identity,principal:{projectId:'e2e',actorId:'player'}});
  const cacheDir=await mkdtemp(join(tmpdir(),'armap-e2e-blob-'));t.after(()=>rm(cacheDir,{recursive:true,force:true}));
  const blobCache=await createFileBlobCache(cacheDir);
- const server=createMapServer({db:api,blobCache,requestGuard:createRequestGuard({db:api})});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const server=createMapServer({db:api,blobCache,requestGuard:createRequestGuard({db:api}),streamOptions:{pollMs:100,lifetimeMs:10000}});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r))});
  const base='http://127.0.0.1:'+server.address().port;
  async function call(path,token,method='GET',body,headers={}){
@@ -62,7 +62,15 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  const client=createAnchorClient({baseUrl:base,context,getToken:async()=>player.token});
  const observer=createAnchorClient({baseUrl:base,context,getToken:async()=>owner.token});
  const bootstrap=await checked(path+'/changes',owner.token,'GET',undefined,200);assert.equal(bootstrap.status,'reset');assert.equal(bootstrap.cursor,'0');
+ const stream=await call(path+'/stream?generation=1&cursor=0',owner.token);
+ assert.equal(stream.status,200);assert.match(stream.headers.get('content-type'),/text\/event-stream/);
+ const reader=stream.body.getReader();t.after(()=>reader.cancel().catch(()=>{}));
  const anchor=await client.create({idempotencyKey:'a1',t:[1,2,3],q:[0,0,0,1]});
+ const decoder=new TextDecoder();let event='';
+ while(!event.includes('"kind":"create"')){
+  const next=await reader.read();assert.equal(next.done,false);event+=decoder.decode(next.value,{stream:true});assert.ok(event.length<32768);
+ }
+ assert.ok(event.includes(anchor.anchorId));await reader.cancel();
  assert.deepEqual((await observer.resolve(anchor.anchorId)).pose.t,[1,2,3]);
  const patch={mapRevision:published.revisionId,generation:1,anchorVersion:'1',t:[2,3,4],q:[0,0,0,1]};
  const updates=await Promise.all([call(path+'/anchors/'+anchor.anchorId,player.token,'PATCH',patch),call(path+'/anchors/'+anchor.anchorId,player.token,'PATCH',patch)]);

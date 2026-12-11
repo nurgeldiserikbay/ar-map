@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {loadPublishedBlob} from './published-blob.mjs';
 import {submitMap,IngestionError} from './ingestion.mjs';
 import {submitAnchor,getAnchor} from './anchors.mjs';
+import {createSpatialStreamHandler} from './spatial-stream.mjs';
 import {spatialFeed} from './spatial-feed.mjs';
 import {listAnchors,mutateAnchor} from './anchor-lifecycle.mjs';
 import {revokeOwnSession} from './sessions.mjs';
@@ -25,12 +26,14 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,requestGuard=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
+ const streams=createSpatialStreamHandler({db,requestGuard,...streamOptions});
  let active=0;
  const server=createServer(async(req,res)=>{
   res.setHeader('cache-control','no-store');
   res.setHeader('x-content-type-options','nosniff');
+  if(streams.tryHandle(req,res))return;
   if(active>=maxConcurrent){res.setHeader('connection','close');json(res,503,{code:'BUSY'});return}
   active++;
   let handlerDone=false,responseDone=false,released=false;

@@ -227,8 +227,12 @@ interface Landmark {
   /** Created while the marker was in view (not subject to drift correction). */
   anchored: boolean;
   lastSeenMs: number;
+  /** Pixel of the last inlier observation (tracking resolution), for map evaluation. */
+  lastPx: Px;
   seen: number;
   outliers: number;
+  /** Loaded from a prior map (frozen: never refined, never evicted). */
+  prior?: boolean;
   /**
    * Multi-view ray accumulator: Σ w (I − d dᵀ) and Σ w (I − d dᵀ) C over the
    * observations (camera centre C, unit ray d, w = 1/range²). Its solution is the
@@ -255,6 +259,48 @@ interface Keyframe {
   tMs: number;
   T: Rt;
   landmarks: number;
+}
+
+/**
+ * Read-only copy of a landmark for map building (src/mapping.ts). No image
+ * data: position, descriptor, observation statistics and the ray accumulator
+ * from which the position covariance follows (Σ ≈ σθ² A⁻¹).
+ */
+export interface LandmarkSnapshot {
+  /** Runtime id, unique within this tracker session only. */
+  id: number;
+  X: Vec3;
+  desc: Uint32Array;
+  createdMs: number;
+  anchored: boolean;
+  prior: boolean;
+  lastSeenMs: number;
+  lastPx: Px;
+  seen: number;
+  outliers: number;
+  /** Σ w (I − d dᵀ), row-major 3×3, w = 1/range². */
+  A: Float64Array;
+  nObs: number;
+}
+
+export interface KeyframeSnapshot {
+  tMs: number;
+  camFromMap: Rt;
+  /** Landmarks created at this keyframe. */
+  created: number;
+}
+
+export interface MapSnapshot {
+  landmarks: LandmarkSnapshot[];
+  keyframes: KeyframeSnapshot[];
+  /** Ids rejected since the previous snapshot (outliers, unverifiable drift) — not plain evictions. */
+  rejected: number[];
+}
+
+/** Landmark loaded from a prior map (e.g. a published revision) for relocalisation. */
+export interface PriorLandmark {
+  X: Vec3;
+  desc: Uint32Array;
 }
 
 /** Add one viewing ray (camera centre, bearing through pixel p) to a landmark's accumulator. */
@@ -306,6 +352,7 @@ export class VisualTracker {
   private offset: { T0: Rt; startMs: number } | null = null;
   private lastOut: FrameOutput | null = null;
   private trainCache: { desc: Uint32Array; ids: number[] } | null = null;
+  private rejected: number[] = [];
   private readonly rng: () => number;
 
   constructor(cfg: Partial<TrackerConfig> = {}) {
@@ -334,6 +381,61 @@ export class VisualTracker {
     this.offset = null;
     this.lastOut = null;
     this.trainCache = null;
+    this.rejected = [];
+  }
+
+  /**
+   * Copy of the current map for the map builder. Drains the list of rejected
+   * ids, so call it from one consumer only.
+   */
+  mapSnapshot(): MapSnapshot {
+    const landmarks = [...this.landmarks.values()].map((l) => ({
+      id: l.id,
+      X: [...l.X] as Vec3,
+      desc: l.desc.slice(),
+      createdMs: l.createdMs,
+      anchored: l.anchored,
+      prior: !!l.prior,
+      lastSeenMs: l.lastSeenMs,
+      lastPx: { ...l.lastPx },
+      seen: l.seen,
+      outliers: l.outliers,
+      A: l.A.slice(),
+      nObs: l.nObs,
+    }));
+    const keyframes = this.keyframes.map((k) => ({ tMs: k.tMs, camFromMap: rtCopy(k.T), created: k.landmarks }));
+    const rejected = this.rejected;
+    this.rejected = [];
+    return { landmarks, keyframes, rejected };
+  }
+
+  /**
+   * Start a session from a prior map instead of the marker: the landmarks are
+   * frozen, and the tracker relocalises against them by descriptors from the
+   * first frame. The marker, when it comes into view, is still checked against
+   * the map (conflict gate) like in an ordinary session.
+   */
+  loadPriorMap(points: readonly PriorLandmark[]): void {
+    this.reset();
+    for (const p of points) {
+      const id = this.nextId++;
+      this.landmarks.set(id, {
+        id,
+        X: [...p.X] as Vec3,
+        desc: p.desc.slice(),
+        createdMs: -Infinity,
+        anchored: true,
+        prior: true,
+        lastSeenMs: -Infinity,
+        lastPx: { x: NaN, y: NaN },
+        seen: 0,
+        outliers: 0,
+        A: new Float64Array(9),
+        b: new Float64Array(3),
+        nObs: 0,
+      });
+    }
+    if (this.landmarks.size) this.state = 'lost';
   }
 
   /** Landmarks for visualisation / export (map frame, metres). */
@@ -551,6 +653,7 @@ export class VisualTracker {
           t.outlierRun = 0;
           lm.seen++;
           lm.lastSeenMs = f.tMs;
+          lm.lastPx = { x: t.x, y: t.y };
         } else {
           t.outlierRun++;
           lm.outliers++;
@@ -732,6 +835,7 @@ export class VisualTracker {
         createdMs: tMs,
         anchored: markerVisible,
         lastSeenMs: tMs,
+        lastPx: p,
         seen: 1,
         outliers: 0,
         A: new Float64Array(9),
@@ -761,7 +865,7 @@ export class VisualTracker {
    */
   private refineLandmark(K: Intrinsics, t: Track, T: Rt, markerVisible: boolean): void {
     const lm = t.lm!;
-    if (lm.anchored && !markerVisible) return;
+    if (lm.prior || (lm.anchored && !markerVisible)) return;
     const q = project(K, T, lm.X);
     if (!q || Math.hypot(q.x - t.x, q.y - t.y) > this.cfg.reprojPx) return;
     addRay(lm, K, T, t);
@@ -780,7 +884,7 @@ export class VisualTracker {
     const c = this.cfg;
     if (this.landmarks.size <= c.maxLandmarks) return;
     const inUse = new Set(this.tracks.filter((t) => t.lm).map((t) => t.lm!.id));
-    const cand = [...this.landmarks.values()].filter((l) => !inUse.has(l.id)).sort((a, b) => a.lastSeenMs - b.lastSeenMs || a.seen - b.seen);
+    const cand = [...this.landmarks.values()].filter((l) => !inUse.has(l.id) && !l.prior).sort((a, b) => a.lastSeenMs - b.lastSeenMs || a.seen - b.seen);
     for (const l of cand) {
       if (this.landmarks.size <= c.maxLandmarks) break;
       this.landmarks.delete(l.id);
@@ -789,7 +893,7 @@ export class VisualTracker {
   }
 
   private removeLandmark(id: number): void {
-    this.landmarks.delete(id);
+    if (this.landmarks.delete(id)) this.rejected.push(id);
     for (const t of this.tracks) if (t.lm?.id === id) t.lm = null;
     this.trainCache = null;
   }

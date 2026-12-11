@@ -7,7 +7,7 @@ import { MarkerDetector } from '../../marker-core/src/detector.ts';
 import { scaleIntrinsics, scalePx, type Intrinsics } from '../src/camera.ts';
 import { downsample, makeGray, type Gray } from '../src/image.ts';
 import { refineMarkerCorners } from '../src/marker.ts';
-import { VisualTracker, type FrameOutput, type MarkerInput, type TrackerConfig } from '../src/tracker.ts';
+import { VisualTracker, type FrameOutput, type MarkerInput, type PriorLandmark, type TrackerConfig } from '../src/tracker.ts';
 import type { Rt } from '../src/geometry.ts';
 import { grayToRgba, renderBlurred, renderGray } from './scene.ts';
 import { MARKER_ID, MARKER_SIZE_M, type Scenario } from './scenarios.ts';
@@ -25,7 +25,11 @@ export interface RunOptions {
   /** Stop after this many seconds (quick runs). */
   maxSeconds?: number;
   tracker?: Partial<TrackerConfig>;
+  /** Start from a prior map (relocalisation by descriptors) instead of the marker. */
+  prior?: readonly PriorLandmark[];
   onFrame?: (f: FrameRecord) => void;
+  /** Called after every tracker.process() (map building). */
+  onTracker?: (t: VisualTracker, f: FrameRecord) => void;
 }
 
 export interface FrameRecord {
@@ -67,6 +71,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
   const Kfull: Intrinsics = { fx: f, fy: f, cx: (W - 1) / 2, cy: (H - 1) / 2, width: W, height: H };
   const K = scaleIntrinsics(Kfull, W / 2, H / 2);
   const tracker = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, seed: o.seed ?? 1, ...o.tracker });
+  if (o.prior) tracker.loadPriorMap(o.prior);
   const det = new MarkerDetector();
   const r = rng(o.seed ?? 1);
   const frames: FrameRecord[] = [];
@@ -117,6 +122,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
       const rec: FrameRecord = { tMs: ts, gt, out: rest, detectorRan: runDet, markerDetected: !!markers?.some((m) => m.id === MARKER_ID) };
       frames.push(rec);
       o.onFrame?.(rec);
+      o.onTracker?.(tracker, rec);
     };
     deliver(tMs);
     if (s.repeat && i % s.repeat.sameTimestampEvery === 0) deliver(tMs);

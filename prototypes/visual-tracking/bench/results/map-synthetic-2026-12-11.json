@@ -1,0 +1,82 @@
+[
+  {
+    "scenario": "walk-1m",
+    "frames": 271,
+    "keyframes": 159,
+    "keyframePathM": 3.7986897459838214,
+    "stats": {
+      "seen": 608,
+      "retained": 608,
+      "rejected": 0,
+      "exported": 287,
+      "filtered": {
+        "notAnchored": 0,
+        "fewObservations": 9,
+        "outliers": 0,
+        "sigmaUnknown": 173,
+        "sigmaTooLarge": 139,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 43685,
+    "draftValid": true,
+    "sigmaMedianM": 0.016064825524908656,
+    "landmarkError": {
+      "n": 287,
+      "medianM": 0.004252817817009003,
+      "p90M": 0.01549125737976833,
+      "maxM": 0.0742301476791854,
+      "within95": 0.9825783972125436,
+      "medianErrOverSigma": 0.2782506565410843
+    },
+    "relocalization": {
+      "priorLandmarks": 287,
+      "firstPoseFrame": 0,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.005121693565707089,
+      "maxPosErrM": 0.006579370897280108
+    },
+    "seconds": 29.630588825000004
+  },
+  {
+    "scenario": "walk-3m",
+    "frames": 571,
+    "keyframes": 415,
+    "keyframePathM": 9.335830005457119,
+    "stats": {
+      "seen": 1169,
+      "retained": 1169,
+      "rejected": 0,
+      "exported": 173,
+      "filtered": {
+        "notAnchored": 50,
+        "fewObservations": 39,
+        "outliers": 0,
+        "sigmaUnknown": 784,
+        "sigmaTooLarge": 123,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 26337,
+    "draftValid": true,
+    "sigmaMedianM": 0.015009328434249467,
+    "landmarkError": {
+      "n": 173,
+      "medianM": 0.004729124630892102,
+      "p90M": 0.03223678408140439,
+      "maxM": 0.19527721992861863,
+      "within95": 0.953757225433526,
+      "medianErrOverSigma": 0.2807582698483237
+    },
+    "relocalization": {
+      "priorLandmarks": 173,
+      "firstPoseFrame": 0,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.005002463262265562,
+      "maxPosErrM": 0.006301356962029308
+    },
+    "seconds": 60.34604912500001
+  }
+]

@@ -1,33 +1,67 @@
 #include "ar_map/uncertainty.h"
 #include <algorithm>
 #include <cmath>
+#include <limits>
 namespace {
 using M=ar_cov6;
 bool finite(const M& c){for(double x:c.v)if(!std::isfinite(x))return false;return true;}
-// Scale-normalized LDL^T for PSD validation, with numerical zero-pivot handling.
-bool factor(const M& c,double (&l)[6][6],double (&d)[6],double& scale,bool strict){
+// Symmetric Jacobi eigensolver, scaled before arithmetic. Fixed dimension,
+// bounded iterations, no dependency or pivot-order sensitivity.
+struct Spectrum{double v[6][6]{},lambda[6]{},scale{};int rank{};};
+constexpr double rankTol=1e-12;
+bool spectrum(const M& c,Spectrum& e){
  if(!finite(c))return false;
- scale=0;for(double x:c.v)scale=std::max(scale,std::abs(x));
- if(scale==0)return !strict;
- constexpr double tol=1e-12;
- for(int i=0;i<6;++i)for(int j=0;j<6;++j)
-   if(std::abs(c.v[i*6+j]/scale-c.v[j*6+i]/scale)>tol)return false;
+ for(double x:c.v)e.scale=std::max(e.scale,std::abs(x));
+ for(int i=0;i<6;++i)e.v[i][i]=1;
+ if(e.scale==0)return true;
+ double a[6][6]{};
+ for(int i=0;i<6;++i)for(int j=0;j<6;++j){
+  const double x=c.v[i*6+j]/e.scale,y=c.v[j*6+i]/e.scale;
+  if(std::abs(x-y)>rankTol)return false;
+  a[i][j]=.5*(x+y);
+ }
+ bool converged=false;
+ for(int iteration=0;iteration<512;++iteration){
+  int p=0,q=1;double largest=0;
+  for(int i=0;i<6;++i)for(int j=i+1;j<6;++j)if(std::abs(a[i][j])>largest){largest=std::abs(a[i][j]);p=i;q=j;}
+  if(largest<=8*std::numeric_limits<double>::epsilon()){converged=true;break;}
+  const double pp=a[p][p],qq=a[q][q],pq=a[p][q];
+  const double angle=.5*std::atan2(2*pq,qq-pp),cs=std::cos(angle),sn=std::sin(angle);
+  for(int i=0;i<6;++i)if(i!=p&&i!=q){
+   const double x=a[i][p],y=a[i][q];
+   a[i][p]=a[p][i]=cs*x-sn*y;a[i][q]=a[q][i]=sn*x+cs*y;
+  }
+  a[p][p]=cs*cs*pp-2*cs*sn*pq+sn*sn*qq;
+  a[q][q]=sn*sn*pp+2*cs*sn*pq+cs*cs*qq;
+  a[p][q]=a[q][p]=0;
+  for(int i=0;i<6;++i){const double x=e.v[i][p],y=e.v[i][q];e.v[i][p]=cs*x-sn*y;e.v[i][q]=sn*x+cs*y;}
+ }
+ if(!converged)return false;
  for(int i=0;i<6;++i){
-   l[i][i]=1;
-   double p=c.v[i*6+i]/scale;
-   for(int k=0;k<i;++k)p-=l[i][k]*l[i][k]*d[k];
-   if(!std::isfinite(p)||p < -tol||(strict&&p<=tol))return false;
-   d[i]=p>tol?p:0;
-   for(int j=i+1;j<6;++j){
-     double v=(c.v[j*6+i]/scale+c.v[i*6+j]/scale)*.5;
-     for(int k=0;k<i;++k)v-=l[j][k]*l[i][k]*d[k];
-     if(d[i]==0){if(std::abs(v)>tol)return false;l[j][i]=0;}
-     else l[j][i]=v/d[i];
-   }
+  if(!std::isfinite(a[i][i])||a[i][i]<-rankTol)return false;
+  e.lambda[i]=a[i][i]>rankTol?a[i][i]:0;
+  if(e.lambda[i]>0)++e.rank;
  }
  return true;
 }
-bool psd(const M& c){double l[6][6]{},d[6]{},s{};return factor(c,l,d,s,false);}
+bool psd(const M& c){Spectrum e{};return spectrum(c,e);}
+ar_status distance(const M& c,const double r[6],int rank,double nullTol,double& value){
+ if(rank<1||rank>6||!std::isfinite(nullTol)||nullTol<0)return AR_INVALID;
+ for(int i=0;i<6;++i)if(!std::isfinite(r[i]))return AR_INVALID;
+ Spectrum e{};if(!spectrum(c,e)||e.rank!=rank)return AR_INVALID;
+ double score=0,orthogonal=0;
+ for(int i=0;i<6;++i){
+  double projection=0;
+  for(int j=0;j<6;++j)projection+=e.v[j][i]*r[j];
+  if(!std::isfinite(projection))return AR_RANGE;
+  if(e.lambda[i]==0){orthogonal=std::hypot(orthogonal,projection);continue;}
+  const double z=(projection/std::sqrt(e.scale))/std::sqrt(e.lambda[i]);
+  score+=z*z;
+ }
+ if(!std::isfinite(score)||!std::isfinite(orthogonal))return AR_RANGE;
+ if(orthogonal>nullTol)return AR_INVALID;
+ value=score;return AR_OK;
+}
 void skew(ar_vec3 p,double (&s)[3][3]){
  s[0][0]=0;s[0][1]=-p.z;s[0][2]=p.y;
  s[1][0]=p.z;s[1][1]=0;s[1][2]=-p.x;
@@ -86,14 +120,34 @@ ar_status ar_cov_point(const ar_vec3* p,const ar_cov6* c,ar_cov3* out){
 }
 ar_status ar_cov_mahalanobis6(const ar_cov6* c,const double r[6],double* out){
  if(!c||!r||!out)return AR_INVALID;
- double l[6][6]{},d[6]{},s{};if(!factor(*c,l,d,s,true))return AR_INVALID;
- double y[6]{},v=0;
- for(int i=0;i<6;++i){
-   if(!std::isfinite(r[i]))return AR_INVALID;
-   y[i]=r[i]/std::sqrt(s);for(int k=0;k<i;++k)y[i]-=l[i][k]*y[k];
-   double z=y[i]/std::sqrt(d[i]);v+=z*z;
+ double score{};const auto status=distance(*c,r,6,0,score);
+ if(status==AR_OK)*out=score;
+ return status;
+}
+ar_status ar_cov_mahalanobis_projected6(const ar_cov6* c,const double r[6],uint32_t expected_rank,double nullspace_tol,double* out){
+ if(!c||!r||!out||expected_rank<1||expected_rank>6)return AR_INVALID;
+ double score{};const auto status=distance(*c,r,static_cast<int>(expected_rank),nullspace_tol,score);
+ if(status==AR_OK)*out=score;
+ return status;
+}
+ar_status ar_cov_inverse(const ar_pose* pose,const ar_cov6* c,ar_cov6* out){
+ if(!pose||!c||!out)return AR_INVALID;
+ ar_pose inv{};const auto status=ar_inverse(pose,&inv);
+ if(status!=AR_OK)return status;
+ // Minus sign on inverse perturbation cancels in covariance.
+ return ar_cov_transform(&inv,c,out);
+}
+ar_status ar_cov_convert_basis(ar_basis from,ar_basis to,const ar_cov6* c,ar_cov6* out){
+ if(!c||!out||!psd(*c))return AR_INVALID;
+ double b[3][3]{},a[6][6]{};
+ for(int j=0;j<3;++j){
+  ar_vec3 axis{double(j==0),double(j==1),double(j==2)},v{};
+  if(ar_convert_point(from,to,&axis,&v)!=AR_OK)return AR_INVALID;
+  b[0][j]=v.x;b[1][j]=v.y;b[2][j]=v.z;
  }
- if(!std::isfinite(v))return AR_RANGE;
- *out=v;return AR_OK;
+ const double determinant=b[0][0]*(b[1][1]*b[2][2]-b[1][2]*b[2][1])-b[0][1]*(b[1][0]*b[2][2]-b[1][2]*b[2][0])+b[0][2]*(b[1][0]*b[2][1]-b[1][1]*b[2][0]);
+ for(int i=0;i<3;++i)for(int j=0;j<3;++j){a[i][j]=b[i][j];a[i+3][j+3]=determinant*b[i][j];}
+ const auto result=propagate(a,*c);if(!psd(result))return AR_RANGE;
+ *out=result;return AR_OK;
 }
 }

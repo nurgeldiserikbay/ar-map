@@ -55,6 +55,7 @@ import { AffineTemplate, trackPoints } from './klt.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
 import { ransacPnP, refinePose, type Corr, type RefineResult } from './pnp.ts';
 import { rayParallaxDeg, triangulate } from './triangulate.ts';
+import { localBundleAdjust, type BaRotationPrior } from './ba.ts';
 import { GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro, type ImuSample } from './imu.ts';
 import { InertialFilter, type VioConfig } from './vio.ts';
 import { correctChain } from './posegraph.ts';
@@ -150,6 +151,22 @@ export interface TrackerConfig {
    * keyframe chain (pose graph). Stops the slow rotation drift of the map that
    * vision alone cannot see. Every N frames; corrections below minDeg are skipped.
    */
+  /**
+   * Local bundle adjustment (src/ba.ts) over the last `baWindow` BA keyframes, with
+   * gyroscope constraints on their relative rotations when the IMU is synced. A BA
+   * keyframe is taken after `baMinMoveM` of motion, `baMinTurnDeg` of turning (with the gyroscope only) or
+   * `baMaxGapMs`; BA runs when one is added and the marker is not in view.
+   */
+  localBA: boolean;
+  baWindow: number;
+  baMinMoveM: number;
+  baMinTurnDeg: number;
+  baMaxGapMs: number;
+  /** Use the gyroscope relative rotations in BA. */
+  baGyro: boolean;
+  /** Reject an adjustment that moves the current pose more than this. */
+  baMaxStepM: number;
+  baMaxStepDeg: number;
   /** A weak visual pose confirmed by the inertial prediction counts as tracking (mapping goes on). */
   imuVerify: boolean;
   gyroClosure: boolean;
@@ -212,6 +229,14 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   loopMinCorrectionM: 0.01,
   // Off: on twin-walls the chain correction fights the landmarks still in view and the
   // translation diverges (see docs). Needs a local bundle adjustment with gyro priors.
+  localBA: true,
+  baWindow: 8,
+  baMinMoveM: 0.1,
+  baMinTurnDeg: 5,
+  baMaxGapMs: 700,
+  baGyro: true,
+  baMaxStepM: 0.05,
+  baMaxStepDeg: 2,
   imuVerify: true,
   gyroClosure: false,
   gyroClosureEvery: 10,
@@ -509,6 +534,9 @@ export class VisualTracker {
   /** Gyroscope-integrated camera rotation since the reference, with its 1σ (rad). */
   private gyroChain: { R: Mat3; tMs: number; sigma: number; refMs: number } | null = null;
   private gyroTick = 0;
+  /** Window of BA keyframes: pose, observed landmarks (pixel), marker in view. */
+  private baFrames: { tMs: number; T: Rt; obs: { lm: number; x: number; y: number }[]; anchored: boolean }[] = [];
+  baStats = { runs: 0, ms: 0, maxMs: 0 };
 
   constructor(cfg: Partial<TrackerConfig> = {}) {
     this.cfg = { ...DEFAULT_CONFIG, ...cfg };
@@ -553,6 +581,7 @@ export class VisualTracker {
     this.loopCands = [];
     this.lastLoopMs = -Infinity;
     this.gyroChain = null;
+    this.baFrames = [];
   }
 
   /**
@@ -972,6 +1001,9 @@ export class VisualTracker {
       }
     } else if (this.state !== 'lost') events.push('lost');
 
+    // A pose not from tracking the map (lost, bridged, relocalised) breaks the BA window's chain.
+    if (!T || inertial || source === 'relocalization') this.baFrames = [];
+
     // 6c. Gyroscope attitude check of the visual rotation (map drift).
     this.stepGyroChain(f.tMs);
     if (T && c.gyroClosure && !mk && source === 'map' && state === 'tracking') {
@@ -1025,6 +1057,11 @@ export class VisualTracker {
       (state === 'limited' && !!refine && refine.nInliers >= c.limitedInliers + 2 && refine.relStd1px * c.assumedSigmaPx <= c.maxRelStd * c.limitedMapFactor));
     if (T && mappable) {
       tm = performance.now();
+      // 5a. Local bundle adjustment when a new BA keyframe is taken (no marker in view).
+      if (c.localBA && vo && (source === 'map' || source === 'marker+map' || source === 'marker') && consistency !== 'conflict') {
+        const adj = this.localBA(K, f.tMs, T, !!mk);
+        if (adj) T = adj;
+      }
       // With the marker in view, map from the marker-only pose: its errors are independent
       // frame to frame and average out in the landmarks. Mapping from the fused pose would
       // feed the map's own error back into it and random-walk along the direction the small
@@ -1334,6 +1371,99 @@ export class VisualTracker {
     // The inertial filter's state is in the old (drifted) frame: carry it over by the
     // correction of the current pose (velocity and biases stay valid).
     this.filter.applyMapTransform(Dcur);
+    this.trainCache = null;
+    // BA window poses are from before the correction.
+    this.baFrames = [];
+    return res.poses[res.poses.length - 1]!;
+  }
+
+  /**
+   * Take a BA keyframe when the camera moved enough; then adjust the window
+   * (poses and the points they see) and return the corrected current pose.
+   */
+  private localBA(K: Intrinsics, tMs: number, T: Rt, markerInView: boolean): Rt | null {
+    const c = this.cfg;
+    const last = this.baFrames[this.baFrames.length - 1];
+    if (last) {
+      const d = rtDistance(last.T, T);
+      // A turn alone is a keyframe reason only with the gyroscope: without it, frames
+      // from a fast turn have no baseline and the window's rotation goes unconstrained.
+      const gyro = c.baGyro && c.imu && this.imuOffset !== null && this.filter.initialized;
+      const turnDeg = gyro ? c.baMinTurnDeg : Infinity;
+      if (d.dt < c.baMinMoveM && (d.dr * 180) / Math.PI < turnDeg && tMs - last.tMs < c.baMaxGapMs) return null;
+    }
+    const obs: { lm: number; x: number; y: number }[] = [];
+    for (const t of this.tracks) {
+      const lm = t.lm;
+      if (!lm) continue;
+      const q = project(K, T, lm.X);
+      if (q && Math.hypot(q.x - t.x, q.y - t.y) <= c.reprojPx) obs.push({ lm: lm.id, x: t.x, y: t.y });
+    }
+    this.baFrames.push({ tMs, T: rtCopy(T), obs, anchored: markerInView });
+    if (this.baFrames.length > c.baWindow) this.baFrames.shift();
+    const W = this.baFrames;
+    if (markerInView || W.length < 4) return null;
+    const t0 = performance.now();
+    // Points seen by ≥ 2 window frames are free unless they carry the metric frame (marker / prior).
+    const count = new Map<number, number>();
+    for (const fr of W) for (const o of fr.obs) count.set(o.lm, (count.get(o.lm) ?? 0) + 1);
+    const ptIdx = new Map<number, number>();
+    const points: Vec3[] = [];
+    const pointFixed: boolean[] = [];
+    const lms: Landmark[] = [];
+    const obsAll: { pose: number; point: number; x: number; y: number }[] = [];
+    W.forEach((fr, i) => {
+      for (const o of fr.obs) {
+        const lm = this.landmarks.get(o.lm);
+        if (!lm) continue;
+        let j = ptIdx.get(o.lm);
+        if (j === undefined) {
+          j = points.length;
+          ptIdx.set(o.lm, j);
+          points.push([...lm.X] as Vec3);
+          // Points older than the window are the established map: fixed, they hold the window's
+          // scale when its frames have little baseline (fast turns, turning on the spot).
+          pointFixed.push(!!lm.prior || lm.anchored || lm.createdMs < W[0]!.tMs || (count.get(o.lm) ?? 0) < 2);
+          lms.push(lm);
+        }
+        obsAll.push({ pose: i, point: j, x: o.x, y: o.y });
+      }
+    });
+    // Gauge and scale: the two oldest frames and every frame with the marker are fixed.
+    const poseFixed = W.map((fr, i) => i < 2 || fr.anchored);
+    const rotPriors: BaRotationPrior[] = [];
+    if (c.baGyro && c.imu && this.imuOffset !== null && this.filter.initialized) {
+      const bias = this.filter.biases!.bg;
+      const sb = this.filter.gyroBiasSigma ?? 0.003;
+      const n2 = this.filter.cfg.gyroNoise ** 2;
+      for (let i = 0; i + 1 < W.length; i++) {
+        const a = W[i]!;
+        const b = W[i + 1]!;
+        const dR = this.imuBuf.integrateGyro(a.tMs + this.imuOffset, b.tMs + this.imuOffset, bias);
+        if (!dR) continue;
+        const Rb = rotateCamByGyro(a.T.R, dR, this.Rcd);
+        const dt = (b.tMs - a.tMs) / 1000;
+        rotPriors.push({ i, j: i + 1, rel: mmul(Rb, mT(a.T.R)), sigma: Math.sqrt((sb * dt) ** 2 + n2 * dt + 1e-6) });
+      }
+    }
+    const res = localBundleAdjust({ K, poses: W.map((fr) => fr.T), poseFixed, points, pointFixed, obs: obsAll, rotPriors, sigmaPx: c.assumedSigmaPx, huberPx: c.reprojPx, iterations: 5 });
+    const ms = performance.now() - t0;
+    this.baStats.runs++;
+    this.baStats.ms += ms;
+    this.baStats.maxMs = Math.max(this.baStats.maxMs, ms);
+    if (!(res.cost < res.cost0) || res.outliers > obsAll.length * 0.2) return null;
+    // Sanity: a local adjustment nudges; a jump means the window was ill-posed.
+    const jump = rtDistance(W[W.length - 1]!.T, res.poses[res.poses.length - 1]!);
+    if (jump.dt > c.baMaxStepM || (jump.dr * 180) / Math.PI > c.baMaxStepDeg) return null;
+    W.forEach((fr, i) => (fr.T = res.poses[i]!));
+    lms.forEach((lm, j) => {
+      if (pointFixed[j]) return;
+      lm.X = res.points[j]!;
+      // The ray accumulator holds rays from the old poses.
+      lm.A.fill(0);
+      lm.b.fill(0);
+      lm.nObs = 0;
+    });
     this.trainCache = null;
     return res.poses[res.poses.length - 1]!;
   }

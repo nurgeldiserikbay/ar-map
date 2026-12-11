@@ -58,7 +58,7 @@ describe('tracker on synthetic sequences', () => {
   it('corrects a large drift on reacquisition and then agrees with the marker (regression)', () => {
     // walk-3m drifts by ~20 cm while the marker is away (pure VO). The correction used to be fused with
     // the drifting landmarks, landed on a wrong pose, and every later marker frame was a "conflict".
-    const run = runScenario(scenario('walk-3m'), { fps: 20 });
+    const run = runScenario(scenario('walk-3m'), { fps: 20, tracker: { localBA: false } }); // BA keeps the drift too small to exercise the correction
     const re = run.frames.find((f) => f.out.events.includes('marker-reacquired'))!;
     expect(re.out.drift?.accepted).toBe(true);
     expect(re.out.drift!.driftM).toBeGreaterThan(0.08);

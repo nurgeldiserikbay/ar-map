@@ -12,6 +12,8 @@ import type { Intrinsics } from './camera.ts';
 import { rgbaToGray, type Gray } from './image.ts';
 import { meanSidePx } from './marker.ts';
 import { VisualTracker, type FrameOutput, type MarkerInput, type TrackerConfig } from './tracker.ts';
+import type { ImuSample } from './imu.ts';
+import { AdaptiveController, PERF_LEVELS, trackerKnobs } from './adaptive.ts';
 
 export interface StartMsg {
   type: 'start';
@@ -23,6 +25,8 @@ export interface StartMsg {
   detectEvery: number;
   /** Send a grey copy of every frame back for the local recording (explicit user consent only). */
   recordGray: boolean;
+  /** Adaptive performance (adaptive.ts): target frame rate and start level; null = fixed settings. */
+  adaptive?: { targetFps: number; startLevel: number } | null;
 }
 
 export interface FrameMsg {
@@ -33,13 +37,26 @@ export interface FrameMsg {
   height: number;
   /** RGBA, transferred; handed back in the reply. */
   buffer: ArrayBuffer;
+  /** IMU samples received by the page since the previous frame message (imu.ts conventions). */
+  imu?: ImuSample[];
 }
 
 export interface ResetMsg {
   type: 'reset';
 }
 
-export type ToWorker = StartMsg | FrameMsg | ResetMsg;
+/** Ask for the current map (landmark positions + descriptors) — kept in the page, for the relocalisation test. */
+export interface SnapshotMsg {
+  type: 'snapshot';
+}
+
+/** Restart the tracker from a prior map (relocalisation test, no marker needed). */
+export interface PriorMsg {
+  type: 'prior';
+  landmarks: { X: [number, number, number]; desc: Uint32Array }[];
+}
+
+export type ToWorker = StartMsg | FrameMsg | ResetMsg | SnapshotMsg | PriorMsg;
 
 export type LiteOutput = Omit<FrameOutput, 'camFromMap'>;
 
@@ -52,6 +69,8 @@ export interface FrameReply {
   detectorRan: boolean;
   detectMs: number;
   workerMs: number;
+  /** Adaptive performance state (null when off). */
+  perf: { level: number; avgMs: number | null; budgetMs: number; changes: number } | null;
   buffer: ArrayBuffer;
   /** Grey copy for the optional recording (only when requested by the page). */
   gray?: Uint8Array;
@@ -64,7 +83,12 @@ export interface ErrorReply {
   buffer?: ArrayBuffer;
 }
 
-export type FromWorker = FrameReply | ErrorReply;
+export interface SnapshotReply {
+  type: 'snapshot';
+  landmarks: { X: [number, number, number]; desc: Uint32Array }[];
+}
+
+export type FromWorker = FrameReply | ErrorReply | SnapshotReply;
 
 const MIN_SIDE_FOR_FOCAL_PX = 30;
 
@@ -78,6 +102,8 @@ export class WorkerCore {
   private firstMs = -1;
   private gray: Gray | null = null;
   private n = 0;
+  private adaptive: AdaptiveController | null = null;
+  private detectEvery = 1;
   wantGray = false;
 
   constructor(private readonly now: () => number) {}
@@ -93,6 +119,14 @@ export class WorkerCore {
       this.reset();
       return { reply: null, transfer: [] };
     }
+    if (msg.type === 'snapshot') {
+      const lm = this.tracker ? this.tracker.mapSnapshot().landmarks.map((l) => ({ X: l.X as [number, number, number], desc: l.desc })) : [];
+      return { reply: { type: 'snapshot', landmarks: lm }, transfer: [] };
+    }
+    if (msg.type === 'prior') {
+      this.tracker?.loadPriorMap(msg.landmarks);
+      return { reply: null, transfer: [] };
+    }
     try {
       return this.frame(msg);
     } catch (e) {
@@ -102,7 +136,11 @@ export class WorkerCore {
 
   private reset(): void {
     if (!this.start) return;
-    this.tracker = new VisualTracker(this.start.cfg);
+    const a = this.start.adaptive;
+    this.adaptive = a ? new AdaptiveController(a.targetFps, a.startLevel) : null;
+    const lvl = this.adaptive ? PERF_LEVELS[this.adaptive.level]! : null;
+    this.detectEvery = lvl ? lvl.detectEvery : this.start.detectEvery;
+    this.tracker = new VisualTracker({ ...this.start.cfg, ...(lvl ? trackerKnobs(lvl) : {}) });
     this.focal = new FocalEstimator();
     this.K = null;
     this.Ksource = 'calibrating';
@@ -132,10 +170,11 @@ export class WorkerCore {
   private frame(m: FrameMsg): { reply: FromWorker; transfer: ArrayBuffer[] } {
     const t0 = this.now();
     if (!this.tracker || !this.start) throw new Error('worker not started');
+    for (const x of m.imu ?? []) this.tracker.addImu(x);
     const rgba = new Uint8ClampedArray(m.buffer);
     this.gray = rgbaToGray(rgba, m.width, m.height, this.gray ?? undefined);
     const tracking = this.tracker.trackingState === 'tracking';
-    const runDet = !tracking || this.n % Math.max(1, this.start.detectEvery) === 0;
+    const runDet = !tracking || this.n % Math.max(1, this.detectEvery) === 0;
     this.n++;
     let markers: MarkerInput[] | null = null;
     let detectMs = 0;
@@ -157,6 +196,12 @@ export class WorkerCore {
     } else out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K, markers });
     const { camFromMap: _c, ...lite } = out;
     void _c;
+    const workerMs = this.now() - t0;
+    if (this.adaptive && K && this.adaptive.update(workerMs, m.tMs)) {
+      const l = this.adaptive.current;
+      this.tracker.tune(trackerKnobs(l));
+      this.detectEvery = l.detectEvery;
+    }
     const reply: FrameReply = {
       type: 'frame',
       seq: m.seq,
@@ -165,7 +210,8 @@ export class WorkerCore {
       intrinsics: K ? this.Ksource : 'calibrating',
       detectorRan: runDet,
       detectMs,
-      workerMs: this.now() - t0,
+      workerMs,
+      perf: this.adaptive ? { level: this.adaptive.level, avgMs: this.adaptive.averageMs, budgetMs: this.adaptive.budgetMs, changes: this.adaptive.changes } : null,
       buffer: m.buffer,
     };
     const transfer = [m.buffer];

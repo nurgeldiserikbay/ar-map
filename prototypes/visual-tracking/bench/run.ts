@@ -28,13 +28,17 @@ const opt = (name: string, def: string) => {
 const quick = flag('--quick');
 const fps = Number(opt('--fps', quick ? '15' : '20'));
 const detectEvery = Number(opt('--detect-every', '1'));
-const valued = new Set(['--fps', '--detect-every', '--out', '--label', '--config', '--group']);
+const valued = new Set(['--fps', '--detect-every', '--out', '--label', '--config', '--group', '--imu-opts']);
 const names = args.filter((a, i) => !a.startsWith('--') && !valued.has(args[i - 1] ?? ''));
 const outDir = opt('--out', join(import.meta.dirname, 'results'));
 
 /** Tracker config overrides as JSON, e.g. --config '{"maxTracks":100}' (A/B runs of the same code). */
 const trackerConfig = JSON.parse(opt('--config', '{}')) as Record<string, unknown>;
 const group = opt('--group', '');
+const label = opt('--label', '');
+/** Synthetic IMU stream (60 Hz, 30 ms offset, noise and biases; sim/imu.ts), options as JSON: --imu or --imu-opts '{"rateHz":100}'. */
+const useImu = flag('--imu') || args.includes('--imu-opts');
+const imuOpts = JSON.parse(opt('--imu-opts', '{}')) as Record<string, unknown>;
 const list = scenarios()
   .filter((s) => !group || (s.group ?? 'core') === group).filter((s) => !names.length || names.includes(s.name));
 if (!list.length) {
@@ -45,7 +49,7 @@ if (!list.length) {
 const results: { metrics: Metrics; failures: string[]; renderS: number; detectS: number }[] = [];
 for (const s of list) {
   const t0 = performance.now();
-  const run = runScenario(s, { fps, detectEvery, tracker: trackerConfig });
+  const run = runScenario(s, { fps, detectEvery, tracker: trackerConfig, imu: useImu ? imuOpts : null });
   const m = computeMetrics(run);
   const failures = checkExpectations(s, m);
   results.push({ metrics: m, failures, renderS: run.renderMs / 1000, detectS: run.detectMs / 1000 });
@@ -57,7 +61,7 @@ const cm = (x: number | null | undefined) => (x === null || x === undefined || !
 const lines: string[] = [];
 lines.push(`# P0-07 synthetic bench (SYNTHETIC, not a device measurement)`);
 lines.push('');
-lines.push(`Date ${new Date().toISOString()}, ${fps} fps, marker detection every ${detectEvery} frame(s) while tracking, render 640×480 → tracking 320×240, Node ${process.version}.`);
+lines.push(`Date ${new Date().toISOString()}${label ? `, label ${label}` : ''}, IMU ${useImu ? 'synthetic 60 Hz (sim/imu.ts)' + (Object.keys(imuOpts).length ? ' ' + JSON.stringify(imuOpts) : '') : 'off'}, ${fps} fps, marker detection every ${detectEvery} frame(s) while tracking, render 640×480 → tracking 320×240, Node ${process.version}.`);
 lines.push('');
 lines.push('| scenario | ok | coverage | ATE rms / max, cm | rot mean / p95, ° | RPE 1 s, cm / ° | tracked w/o marker, s / m | end err, cm | scale drift | err per m | losses / recoveries | drift at re-acq., cm (true, cm) | conflicts | frame p50 / p95, ms |');
 lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
@@ -85,9 +89,8 @@ const md = lines.join('\n');
 console.log(md);
 mkdirSync(outDir, { recursive: true });
 const stamp = new Date().toISOString().slice(0, 10);
-const label = opt('--label', '');
 const base = join(outDir, `synthetic-${quick ? 'quick-' : ''}${label ? label + '-' : ''}${stamp}`);
-writeFileSync(`${base}.json`, JSON.stringify({ synthetic: true, label, fps, detectEvery, trackerConfig, node: process.version, results }, null, 1));
+writeFileSync(`${base}.json`, JSON.stringify({ synthetic: true, label, fps, detectEvery, trackerConfig, imu: useImu ? { ...imuOpts } : null, node: process.version, results }, null, 1));
 writeFileSync(`${base}.md`, md + '\n');
 console.error(`written ${base}.{json,md}`);
 process.exit(results.some((r) => r.failures.length) ? 1 : 0);

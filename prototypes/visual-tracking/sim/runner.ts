@@ -11,6 +11,7 @@ import { VisualTracker, type FrameOutput, type MarkerInput, type PriorLandmark, 
 import type { Rt } from '../src/geometry.ts';
 import { grayToRgba, renderBlurred, renderGray } from './scene.ts';
 import { MARKER_ID, MARKER_SIZE_M, type Scenario } from './scenarios.ts';
+import { simulateImu, type SimImuOptions } from './imu.ts';
 
 export interface RunOptions {
   fps?: number;
@@ -25,6 +26,8 @@ export interface RunOptions {
   /** Stop after this many seconds (quick runs). */
   maxSeconds?: number;
   tracker?: Partial<TrackerConfig>;
+  /** Feed a synthetic IMU stream (sim/imu.ts) to the tracker; samples stamped ≤ frame time are delivered before each frame. */
+  imu?: SimImuOptions | null;
   /** Start from a prior map (relocalisation by descriptors) instead of the marker. */
   prior?: readonly PriorLandmark[];
   onFrame?: (f: FrameRecord) => void;
@@ -81,6 +84,8 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
   let detectMs = 0;
   let heapMax = 0;
   const dur = Math.min(s.traj.duration, o.maxSeconds ?? Infinity);
+  const imu = o.imu ? simulateImu(s.traj, { screenAngleDeg: o.tracker?.screenAngleDeg ?? 0, ...o.imu }) : [];
+  let imuK = 0;
   const n = Math.floor(dur * fps) + 1;
   let lastImg: Uint8ClampedArray | null = null;
   for (let i = 0; i < n; i++) {
@@ -119,6 +124,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
     }
     detectMs += performance.now() - t0;
 
+    while (imuK < imu.length && imu[imuK]!.tMs <= tMs) tracker.addImu(imu[imuK++]!);
     const deliver = (ts: number) => {
       const out = tracker.process({ tMs: ts, gray: half!, K, markers });
       const { tracks: _drop, ...rest } = out;

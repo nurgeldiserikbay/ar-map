@@ -1,4 +1,5 @@
 import basicSsl from '@vitejs/plugin-basic-ssl';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { arucoCompat } from '../marker-core/vite-plugin.ts';
 
@@ -10,5 +11,11 @@ export default defineConfig(({ mode }) => ({
   optimizeDeps: { exclude: ['js-aruco2'] },
   worker: { format: 'es', plugins: () => [arucoCompat()] },
   server: { port: 5175, fs: { allow: ['..', '../../bench', '../marker-core'] } },
-  build: { target: 'es2022', sourcemap: true, chunkSizeWarningLimit: 800 },
+  build: {
+    target: 'es2022',
+    sourcemap: true,
+    chunkSizeWarningLimit: 800,
+    // Two pages: the demo (index.html) and the device test bench (lab.html).
+    rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), lab: fileURLToPath(new URL('./lab.html', import.meta.url)) } },
+  },
 }));

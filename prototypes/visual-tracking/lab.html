@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ws: wss:" />
+    <title>AR Map · стенд трекинга (A51 / Note 13 Pro)</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color-scheme: dark; }
+      body { margin: 0; background: #111; color: #eee; }
+      main { padding: 16px; max-width: 680px; margin: 0 auto; }
+      h2 { margin: 8px 0; }
+      h3 { margin: 16px 0 6px; font-size: 16px; }
+      label { display: block; margin: 8px 0 4px; font-size: 14px; color: #bbb; }
+      input, select, button { font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+      input, select { width: 100%; box-sizing: border-box; }
+      input[type='checkbox'] { width: auto; }
+      button { margin: 4px 4px 4px 0; cursor: pointer; }
+      button.primary { background: #2563eb; border-color: #2563eb; }
+      pre { white-space: pre-wrap; font-size: 12px; background: #000; padding: 8px; border-radius: 8px; max-height: 260px; overflow: auto; }
+      .row2 { display: flex; gap: 8px; }
+      .check { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 14px; color: #ccc; }
+      .card { background: #1e293b; border-radius: 10px; padding: 10px 12px; margin: 8px 0; font-size: 14px; }
+      .card b { display: block; margin-bottom: 4px; }
+      .ok { color: #4ade80; } .warn { color: #facc15; } .bad { color: #f87171; }
+      table { border-collapse: collapse; width: 100%; font-size: 13px; }
+      td { padding: 3px 6px; border-bottom: 1px solid #333; vertical-align: top; }
+      #cam { display: none; position: fixed; inset: 0; background: #000; }
+      #cam video, #cam canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+      #cam canvas { pointer-events: none; }
+      #hud { position: absolute; top: 0; left: 0; right: 0; padding: 6px 8px; background: rgba(0,0,0,.6); font-size: 12px; white-space: pre-line; pointer-events: none; font-variant-numeric: tabular-nums; }
+      #hint { position: absolute; left: 0; right: 0; bottom: 64px; padding: 6px 10px; background: rgba(37,99,235,.75); font-size: 14px; display: none; }
+      #panel { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.65); padding: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
+      #panel button { padding: 8px 9px; font-size: 13px; margin: 0; }
+      small { color: #999; }
+    </style>
+  </head>
+  <body>
+    <main id="setup">
+      <h2>Стенд трекинга: Galaxy A51 и Redmi Note 13 Pro</h2>
+      <p>
+        Замеры трекинга без ARCore на телефоне: кадры/с, задержка, память, размер карты, дрейф, время восстановления и релокализации.
+        Работает и на телефонах без ARCore. Кадры камеры не покидают телефон; отчёт (JSON без изображений) сохраняется только кнопкой.
+      </p>
+
+      <h3>1. Телефон</h3>
+      <select id="profile"></select>
+      <div id="profileNote" class="card"></div>
+      <div id="caps" class="card">Проверка возможностей…</div>
+
+      <h3>2. Маркер</h3>
+      <label for="markerId">Номер (0–249, ARUCO_MIP_36h12) и сторона чёрного квадрата, см</label>
+      <div class="row2">
+        <input id="markerId" type="number" value="0" min="0" max="249" inputmode="numeric" />
+        <input id="markerCm" type="number" value="17" step="0.1" inputmode="decimal" />
+      </div>
+      <p><a id="markerLink" href="#" download>Скачать маркер (SVG) для печати</a></p>
+      <label for="hfov">Угол обзора по горизонтали, ° (пусто = оценить по маркеру)</label>
+      <input id="hfov" type="number" step="0.1" inputmode="decimal" placeholder="авто" />
+
+      <h3>3. Тест</h3>
+      <select id="test"></select>
+      <div id="testNote" class="card"></div>
+
+      <h3>4. Что включено (сравнение «до / после» на телефоне)</h3>
+      <select id="variant">
+        <option value="after">После: VIO + loop closure + адаптивная производительность</option>
+        <option value="before">До: только визуальная одометрия (как в P0-07)</option>
+        <option value="vio-only">Только VIO (без loop closure)</option>
+      </select>
+      <p><small>Для сравнения пройдите один и тот же тест дважды: «До» и «После». В отчёте записан вариант.</small></p>
+
+      <button id="start" class="primary">Начать тест</button>
+      <pre id="log"></pre>
+      <p><small>Стенд P0-07 · <a href="./">обычная страница трекинга</a> · <a href="../">все прототипы</a></small></p>
+    </main>
+    <div id="cam">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="hud">…</div>
+      <div id="hint"></div>
+      <div id="panel">
+        <button id="stop">Стоп и итог</button>
+        <button id="mark">Метка</button>
+        <button id="saveMap">Запомнить карту</button>
+        <button id="reloc">Релокализация</button>
+        <button id="report">Отчёт JSON</button>
+      </div>
+    </div>
+    <script type="module" src="./src/lab.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,16 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {poolConfig,verifyDbRole} from './postgres.mjs';
+test('remote database enforces TLS, loopback development only',()=>{
+ const c=poolConfig('postgresql://api:password@db.example.invalid/armap');
+ assert.deepEqual(c.ssl,{rejectUnauthorized:true});assert.equal(c.max,8);assert.equal(c.statement_timeout,5000);
+ assert.equal(poolConfig('postgresql://api:password@127.0.0.1/armap').ssl,false);
+ assert.throws(()=>poolConfig('postgresql://api:password@db.example.invalid/armap?sslmode=disable'),/INVALID_DATABASE_CONFIG/);
+ assert.throws(()=>poolConfig('postgresql://api@db.example.invalid/armap'),/INVALID_DATABASE_CONFIG/);
+});
+test('role guard rejects privilege escalation and wrong role',async()=>{
+ const safe={direct_login:true,allowed:true,other_role:false,owner_role:false,elevated:false,direct_table:false};
+ const db=rows=>({query:async()=>({rows})});
+ await verifyDbRole(db([safe]),'ar_map_api');
+ for(const delta of [{allowed:false},{other_role:true},{owner_role:true},{elevated:true},{direct_table:true},{direct_login:false}])await assert.rejects(verifyDbRole(db([{...safe,...delta}]),'ar_map_api'),/UNSAFE_DATABASE_ROLE/);
+});

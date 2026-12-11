@@ -65,10 +65,12 @@ describe('visual-tracking in Chromium with a fake camera', () => {
       await page.waitForFunction(() => /карта \(без маркера\)/.test(document.getElementById('status')?.textContent ?? ''), null, { timeout: 90_000 });
       const [download] = await Promise.all([page.waitForEvent('download'), page.click('#saveLog')]);
       const text = await (await download.createReadStream()).toArray().then((c: unknown[]) => Buffer.concat(c as Buffer[]).toString('utf8'));
-      const log = JSON.parse(text) as { format: string; frames: { source: string | null; pose: unknown }[]; intrinsics: { source: string } };
+      const log = JSON.parse(text) as { format: string; frames: { source: string | null; pose: unknown }[]; intrinsics: { source: string }; localBa: { impl: string; runs: number } | null };
       expect(log.format).toBe('ar-map/p0-07-session');
       expect(log.intrinsics.source).toBe('fixed');
       expect(log.frames.some((f) => f.source === 'map' && f.pose)).toBe(true);
+      // The worker loaded the C++ core as WebAssembly: the local BA runs there (this short clip may not trigger a BA window).
+      expect(log.localBa?.impl).toBe('wasm');
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

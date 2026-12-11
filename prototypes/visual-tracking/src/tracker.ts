@@ -56,6 +56,7 @@ import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from '.
 import { ransacPnP, refinePose, type Corr, type RefineResult } from './pnp.ts';
 import { rayParallaxDeg, triangulate } from './triangulate.ts';
 import { localBundleAdjust, type BaRotationPrior } from './ba.ts';
+import type { BaSolve } from './ba-wasm.ts';
 import { GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro, type ImuSample } from './imu.ts';
 import { InertialFilter, type VioConfig } from './vio.ts';
 import { correctChain } from './posegraph.ts';
@@ -536,7 +537,14 @@ export class VisualTracker {
   private gyroTick = 0;
   /** Window of BA keyframes: pose, observed landmarks (pixel), marker in view. */
   private baFrames: { tMs: number; T: Rt; obs: { lm: number; x: number; y: number }[]; anchored: boolean }[] = [];
-  baStats = { runs: 0, ms: 0, maxMs: 0 };
+  baStats = { runs: 0, ms: 0, maxMs: 0, msList: [] as number[] };
+  /** Local BA implementation: src/ba.ts by default, the C++/WASM core via setBaSolver (src/ba-wasm.ts). */
+  private baSolve: BaSolve = localBundleAdjust;
+
+  /** Swap the local BA implementation (same contract as src/ba.ts localBundleAdjust). */
+  setBaSolver(solve: BaSolve | null): void {
+    this.baSolve = solve ?? localBundleAdjust;
+  }
 
   constructor(cfg: Partial<TrackerConfig> = {}) {
     this.cfg = { ...DEFAULT_CONFIG, ...cfg };
@@ -1446,11 +1454,13 @@ export class VisualTracker {
         rotPriors.push({ i, j: i + 1, rel: mmul(Rb, mT(a.T.R)), sigma: Math.sqrt((sb * dt) ** 2 + n2 * dt + 1e-6) });
       }
     }
-    const res = localBundleAdjust({ K, poses: W.map((fr) => fr.T), poseFixed, points, pointFixed, obs: obsAll, rotPriors, sigmaPx: c.assumedSigmaPx, huberPx: c.reprojPx, iterations: 5 });
+    const res = this.baSolve({ K, poses: W.map((fr) => fr.T), poseFixed, points, pointFixed, obs: obsAll, rotPriors, sigmaPx: c.assumedSigmaPx, huberPx: c.reprojPx, iterations: 5 });
     const ms = performance.now() - t0;
     this.baStats.runs++;
     this.baStats.ms += ms;
     this.baStats.maxMs = Math.max(this.baStats.maxMs, ms);
+    this.baStats.msList.push(ms);
+    if (this.baStats.msList.length > 4096) this.baStats.msList.shift();
     if (!(res.cost < res.cost0) || res.outliers > obsAll.length * 0.2) return null;
     // Sanity: a local adjustment nudges; a jump means the window was ill-posed.
     const jump = rtDistance(W[W.length - 1]!.T, res.poses[res.poses.length - 1]!);

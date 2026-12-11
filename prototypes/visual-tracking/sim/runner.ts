@@ -7,6 +7,7 @@ import { MarkerDetector } from '../../marker-core/src/detector.ts';
 import { scaleIntrinsics, scalePx, type Intrinsics } from '../src/camera.ts';
 import { downsample, makeGray, type Gray } from '../src/image.ts';
 import { refineMarkerCorners } from '../src/marker.ts';
+import type { BaSolve } from '../src/ba-wasm.ts';
 import { VisualTracker, type FrameOutput, type MarkerInput, type PriorLandmark, type TrackerConfig } from '../src/tracker.ts';
 import type { Rt } from '../src/geometry.ts';
 import { grayToRgba, renderBlurred, renderGray } from './scene.ts';
@@ -31,6 +32,8 @@ export interface RunOptions {
   /** Start from a prior map (relocalisation by descriptors) instead of the marker. */
   prior?: readonly PriorLandmark[];
   onFrame?: (f: FrameRecord) => void;
+  /** Local BA implementation (default src/ba.ts; src/ba-wasm.ts for the C++/WASM core). */
+  ba?: BaSolve;
   /** Called after every tracker.process() (map building). */
   onTracker?: (t: VisualTracker, f: FrameRecord) => void;
 }
@@ -53,6 +56,8 @@ export interface RunResult {
   renderMs: number;
   detectMs: number;
   heapMaxMB: number;
+  /** Local BA calls: count and time of each, ms (this machine). */
+  ba: { runs: number; msList: number[] };
 }
 
 function rng(seed: number): () => number {
@@ -75,6 +80,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
   const K = scaleIntrinsics(Kfull, W / 2, H / 2);
   const tracker = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, seed: o.seed ?? 1, ...o.tracker });
   if (o.prior) tracker.loadPriorMap(o.prior);
+  if (o.ba) tracker.setBaSolver(o.ba);
   const det = new MarkerDetector();
   const r = rng(o.seed ?? 1);
   const frames: FrameRecord[] = [];
@@ -138,5 +144,5 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
     if (s.repeat && i % s.repeat.sameTimestampEvery === 0) deliver(tMs);
     if (i % 20 === 0) heapMax = Math.max(heapMax, process.memoryUsage().heapUsed);
   }
-  return { scenario: s.name, frames, K, fps, renderMs, detectMs, heapMaxMB: heapMax / 2 ** 20 };
+  return { scenario: s.name, frames, K, fps, renderMs, detectMs, heapMaxMB: heapMax / 2 ** 20, ba: { runs: tracker.baStats.runs, msList: [...tracker.baStats.msList] } };
 }

@@ -10,4 +10,5 @@ emcmake cmake -S "$here" -B "$build" -DCMAKE_BUILD_TYPE=Release >/dev/null
 cmake --build "$build" --parallel
 mkdir -p "$here/gen"
 cp "$build/ar_map_core.mjs" "$build/ar_map_core.wasm" "$here/gen/"
+cp "$here/src/ar_map_core.d.mts" "$here/gen/ar_map_core.d.mts"
 echo "core wasm: $(wc -c < "$here/gen/ar_map_core.wasm") bytes wasm, $(wc -c < "$here/gen/ar_map_core.mjs") bytes js ($(emcc --version | head -1 | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1))"

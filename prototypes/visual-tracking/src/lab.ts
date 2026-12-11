@@ -169,6 +169,10 @@ const imuRate = new RateMeter();
 let profile: DeviceProfile = profileById('default');
 let test: TestDef = TESTS[0]!;
 let variant = 'after';
+/** Local BA: C++/WASM by default; ?ba=ts for an A/B run with the TypeScript BA. */
+const baParam: 'ts' | 'wasm' = new URLSearchParams(location.search).get('ba') === 'ts' ? 'ts' : 'wasm';
+let baImpl: 'ts' | 'wasm' | null = null;
+const baMs: number[] = [];
 let markerCm = 17;
 let t0 = 0;
 let stopTimer: number | null = null;
@@ -205,6 +209,8 @@ let camInfo: { w: number; h: number; fps: number | null } | null = null;
 
 function resetStats(): void {
   samples.length = 0;
+  baMs.length = 0;
+  baImpl = null;
   sentTimes.clear();
   sent = dropped = 0;
   heapMaxMB = landmarksMax = 0;
@@ -264,6 +270,7 @@ async function start(): Promise<void> {
     detectEvery: 2,
     recordGray: false,
     adaptive: variant === 'after' ? { targetFps: profile.targetFps, startLevel: profile.startLevel } : null,
+    ba: baParam,
   };
   post(cfg);
   running = true;
@@ -332,6 +339,11 @@ function onReply(r: FromWorker): void {
   landmarksMax = Math.max(landmarksMax, o.stats.landmarks);
   if (samples.length < 20_000)
     samples.push({ t: Math.round(o.tMs - t0), workerMs: +r.workerMs.toFixed(1), latencyMs: +(now - tCap).toFixed(1), state: o.state, source: o.source, landmarks: o.stats.landmarks, level: r.perf?.level ?? null, vio: o.imu.vio });
+  if (r.ba.impl !== baImpl) {
+    baImpl = r.ba.impl;
+    log(`локальный BA: ${baImpl === 'wasm' ? 'C++/WASM' : 'TypeScript'}`);
+  }
+  if (r.ba.ms !== null && baMs.length < 20_000) baMs.push(+r.ba.ms.toFixed(2));
   for (const e of o.events) eventCounts[e] = (eventCounts[e] ?? 0) + 1;
   if (o.events.length) log(o.events.join(', '));
   if (o.drift) drift.push({ t: Math.round(o.tMs - t0), ...pick(o.drift, ['driftM', 'driftDeg', 'pathM', 'gapMs', 'accepted']) });
@@ -390,6 +402,7 @@ function summary() {
     loops,
     marks,
     events: { ...eventCounts },
+    localBa: { impl: baImpl, requested: baParam, runs: baMs.length, msP50: pct(baMs, 50), msP95: pct(baMs, 95), msMax: baMs.length ? Math.max(...baMs) : null },
     perfLevels: [...new Set(samples.map((s) => s.level).filter((x) => x !== null))],
     imu: last ? { ...last.out.imu, api: imuSource?.info.api ?? 'off', measuredHz: +imuRate.hz.toFixed(0) } : null,
   };
@@ -435,7 +448,7 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
   $('hud').textContent = [
     `${test.label} · ${variant} · ${el.toFixed(0)} с${test.seconds ? ` / ${test.seconds}` : ''}`,
     `${STATE_RU[o.state] ?? o.state}${o.source ? ' · ' + o.source : ''}${o.consistency === 'conflict' ? ' · КОНФЛИКТ' : ''} · ${o.markerVisible ? 'маркер в кадре' : `без маркера ${(o.sinceMarker.ms / 1000).toFixed(0)} с, ${o.sinceMarker.pathM.toFixed(2)} м`}`,
-    `${sm.fps ?? '—'} кадр/с · обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс · задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс · пропуски ${(sm.droppedShare * 100).toFixed(0)} %`,
+    `${sm.fps ?? '—'} кадр/с · обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс · задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс · пропуски ${(sm.droppedShare * 100).toFixed(0)} % · BA ${sm.localBa.impl ?? '—'} ${sm.localBa.runs ? `p95 ${sm.localBa.msP95.toFixed(1)} мс` : ''}`,
     `карта ${o.stats.landmarks} т. (≈${((o.stats.landmarks * 216) / 1024).toFixed(0)} КБ) · память ${sm.heapMaxMB ?? '—'} МБ${perf ? ` · уровень ${perf.level}/${PERF_LEVELS.length - 1} (${perf.avgMs?.toFixed(0) ?? '—'} из ${perf.budgetMs.toFixed(0)} мс)` : ''}`,
     `IMU ${imuSource?.info.api ?? 'выкл'} ${imuRate.hz.toFixed(0)} Гц · VIO ${o.imu.vio}${o.imu.offsetMs !== null ? ` · сдвиг ${o.imu.offsetMs.toFixed(0)} мс` : ''}`,
     `потери ${sm.losses}${sm.recoveryMs.length ? `, восстановление ${(pct(sm.recoveryMs, 50) / 1000).toFixed(2)} с (медиана)` : ''} · петли ${loops.filter((l) => l.accepted).length}/${loops.length} · дрейф: ${drift.filter((d) => d.accepted).map((d) => (d.driftM * 100).toFixed(1) + ' см').join(', ') || '—'}`,
@@ -492,7 +505,7 @@ function stop(): void {
   const sm = summary();
   log(
     `ИТОГ «${test.label}» (${variant}): ${sm.fps ?? '—'} кадр/с, обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс, задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс, ` +
-      `пропуски ${(sm.droppedShare * 100).toFixed(0)} %, память ${sm.heapMaxMB ?? '—'} МБ, карта ${sm.landmarksMax} т., потери ${sm.losses}, восстановление ${sm.recoveryMs.join(', ') || '—'} мс, ` +
+      `пропуски ${(sm.droppedShare * 100).toFixed(0)} %, локальный BA ${sm.localBa.impl ?? '—'} (${sm.localBa.runs} выз., p95 ${sm.localBa.runs ? sm.localBa.msP95.toFixed(1) : '—'} мс), память ${sm.heapMaxMB ?? '—'} МБ, карта ${sm.landmarksMax} т., потери ${sm.losses}, восстановление ${sm.recoveryMs.join(', ') || '—'} мс, ` +
       `релокализация ${sm.relocalizationMs.join(', ') || '—'} мс, петли ${loops.filter((l) => l.accepted).length}, дрейф ${drift.map((d) => (d.driftM * 100).toFixed(1)).join(', ') || '—'} см. Сохраните отчёт кнопкой ниже.`,
   );
   lastReport = report();

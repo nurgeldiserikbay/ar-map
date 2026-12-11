@@ -19,7 +19,7 @@ INSERT INTO resource_quotas SELECT 'space_members',space_id,count(*),128 FROM sp
 INSERT INTO resource_quotas SELECT 'candidate_count',space_id,count(*),512 FROM candidates GROUP BY space_id;
 INSERT INTO resource_quotas SELECT 'candidate_bytes',space_id,sum(bytes::bigint),536870912 FROM candidates GROUP BY space_id;
 INSERT INTO resource_quotas SELECT 'anchor_count',space_id,count(*),10000 FROM anchors GROUP BY space_id;
-INSERT INTO resource_quotas SELECT 'anchor_edits',space_id,count(*),100000 FROM anchor_edits GROUP BY space_id;
+INSERT INTO resource_quotas SELECT 'anchor_edits',space_id,count(*),100000 FROM anchor_edits WHERE NOT deleted GROUP BY space_id;
 
 CREATE FUNCTION reserve_resource(p_kind text,p_scope text,p_units bigint,p_default bigint)
 RETURNS void LANGUAGE plpgsql SET search_path=pg_catalog,ar_map,pg_temp AS $$
@@ -41,7 +41,7 @@ BEGIN
   PERFORM reserve_resource('candidate_count',NEW.space_id,1,512);
   PERFORM reserve_resource('candidate_bytes',NEW.space_id,NEW.bytes,536870912);
  WHEN 'anchors' THEN PERFORM reserve_resource('anchor_count',NEW.space_id,1,10000);
- WHEN 'anchor_edits' THEN PERFORM reserve_resource('anchor_edits',NEW.space_id,1,100000);
+ WHEN 'anchor_edits' THEN IF NOT NEW.deleted THEN PERFORM reserve_resource('anchor_edits',NEW.space_id,1,100000); END IF;
  ELSE RAISE EXCEPTION 'unexpected quota source';
  END CASE;
  RETURN NEW;

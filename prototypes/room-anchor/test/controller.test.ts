@@ -195,7 +195,8 @@ describe('RoomController: printed markers', () => {
     const s2 = setup(kv, 'run-2');
     const B: Pose = { t: [0, 0, 0], q: qFromYaw(0) };
     s2.c.onSessionStart(0);
-    s2.c.onMarkerObservations([obs(1, compose(B, mB)), obs(2, compose(B, mC))], 100);
+    // Room localized by markers 0 and 2: independent of marker 1.
+    s2.c.onMarkerObservations([obs(0, compose(B, mA)), obs(2, compose(B, mC))], 100);
     const moved: Pose = { t: [2.6, 0, -0.9], q: qFromYaw(-0.7) };
     let r = null;
     for (let i = 0; i < 5; i++) r = s2.c.checkMarkers([obs(1, compose(B, moved))]) ?? r;
@@ -203,6 +204,46 @@ describe('RoomController: printed markers', () => {
     expect(s2.store.load('room-a')!.markers.find((m) => m.markerId === 1)!.status).toBe('suspect');
     for (let i = 0; i < 5; i++) r = s2.c.checkMarkers([obs(1, compose(B, mB))]) ?? r;
     expect(r!.message).toMatch(/restored/);
+  });
+
+  it('a suspect marker is not restored by a frame that it helped to establish', () => {
+    const kv = new MemoryKV();
+    roomWithMarkers(kv);
+    const s2 = setup(kv, 'run-2');
+    s2.c.onSessionStart(0);
+    s2.c.onMarkerObservations([obs(1, mB), obs(2, mC)], 100); // frame from markers 1 and 2
+    let r = null;
+    for (let i = 0; i < 5; i++) r = s2.c.checkMarkers([obs(1, { t: [2.9, 0, -0.6], q: qFromYaw(-0.7) })]) ?? r;
+    expect(s2.store.load('room-a')!.markers.find((m) => m.markerId === 1)!.status).toBe('suspect');
+    r = null;
+    for (let i = 0; i < 10; i++) r = s2.c.checkMarkers([obs(1, mB)]) ?? r;
+    expect(r).toBeNull();
+    expect(s2.store.load('room-a')!.markers.find((m) => m.markerId === 1)!.status).toBe('suspect');
+  });
+
+  it('two disagreeing markers → no frame, nothing demoted', () => {
+    const kv = new MemoryKV();
+    roomWithMarkers(kv);
+    const s2 = setup(kv, 'run-2');
+    s2.c.onSessionStart(0);
+    const shift: Pose = { t: [0.5, 0, 0], q: qFromYaw(0) };
+    // Only 0 and 1 visible, 1 moved: 2 markers disagree → conflict, nothing demoted.
+    const r = s2.c.onMarkerObservations([obs(0, mA), obs(1, compose(shift, mB))], 100)!;
+    expect(r.ok).toBe(false);
+    expect(s2.c.frame).toBeNull();
+    expect(s2.store.load('room-a')!.markers.every((m) => m.status === 'active')).toBe(true);
+  });
+
+  it('duplicate ids in one frame are ignored, not counted twice', () => {
+    const kv = new MemoryKV();
+    roomWithMarkers(kv);
+    const s2 = setup(kv, 'run-2');
+    s2.c.onSessionStart(0);
+    const shift: Pose = { t: [0.5, 0, 0], q: qFromYaw(0) };
+    const r = s2.c.onMarkerObservations([obs(1, compose(shift, mB)), obs(1, compose(shift, mB)), obs(0, mA)], 100)!;
+    expect(r.message).toMatch(/#1 seen twice: ignored/);
+    expect(r.message).toMatch(/single marker, not verified/);
+    apply(s2.c.frame!, [0, 0, 0]).forEach((v) => expect(Math.abs(v)).toBeLessThan(1e-9));
   });
 
   it('re-binding creates a new version and retires the old one', () => {

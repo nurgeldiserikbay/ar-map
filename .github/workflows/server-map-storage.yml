@@ -46,6 +46,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_anchor_lifecycle.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/010_spatial_feed.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_spatial_feed.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/011_blob_metadata.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/test_blob_metadata.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

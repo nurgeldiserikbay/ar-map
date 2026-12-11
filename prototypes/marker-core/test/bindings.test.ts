@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MarkerDriftMonitor, activeBindings, bindMarker, maximalCliques, relocalize, setStatus, type MarkerBinding, type MarkerObservation } from '../src/bindings.ts';
+import { DEFAULT_DICTIONARY, MarkerDriftMonitor, activeBindings, bindMarker, bindingsConsistent, maximalCliques, newInstanceId, parseBinding, relocalize, setStatus, type MarkerBinding, type MarkerObservation } from '../src/bindings.ts';
 import { compose, norm, qFromYaw, sub, type Pose } from '../src/math.ts';
 
 const T = '2026-12-11T10:00:00Z';
@@ -37,6 +37,61 @@ describe('bindMarker', () => {
   it('rejects nonsense input', () => {
     expect(() => bindMarker([], { markerId: -1, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(0, 0, 0) }, T)).toThrow();
     expect(() => bindMarker([], { markerId: 1, sizeM: 5, surface: 'floor', roomFromMarker: flat(0, 0, 0) }, T)).toThrow();
+  });
+});
+
+describe('binding identity (spatial-frames-v1: dictionary + physical instance)', () => {
+  const isPose = (p: unknown): p is Pose => typeof p === 'object' && p !== null;
+  it('a first binding gets the default dictionary and a random instance id', () => {
+    const bs = room();
+    expect(bs.every((b) => b.dictionary === DEFAULT_DICTIONARY)).toBe(true);
+    expect(bs.every((b) => /^mi-[0-9a-f]{16}$/.test(b.instanceId))).toBe(true);
+    expect(new Set(bs.map((b) => b.instanceId)).size).toBe(3);
+    expect(bindingsConsistent(bs)).toBe(true);
+  });
+  it('re-binding the same sheet keeps its instance; a new print gets a new one', () => {
+    let bs = room();
+    const first = bs[1]!.instanceId;
+    bs = bindMarker(bs, { markerId: 2, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(2.3, 0, 0.5) }, T).bindings;
+    expect(bs.filter((b) => b.markerId === 2).map((b) => b.instanceId)).toEqual([first, first]);
+    const fresh = newInstanceId();
+    bs = bindMarker(bs, { markerId: 2, instanceId: fresh, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(2.3, 0, 0.5) }, T).bindings;
+    const two = bs.filter((b) => b.markerId === 2);
+    expect(two.map((b) => [b.version, b.instanceId, b.status])).toEqual([
+      [1, first, 'retired'],
+      [2, first, 'retired'],
+      [3, fresh, 'active'],
+    ]);
+    expect(bindingsConsistent(bs)).toBe(true);
+  });
+  it('an instance id cannot move to another printed id, and bad input is refused', () => {
+    const bs = room();
+    expect(() => bindMarker(bs, { markerId: 9, instanceId: bs[0]!.instanceId, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(0, 0, 0) }, T)).toThrow(/another marker/);
+    expect(() => bindMarker(bs, { markerId: 9, instanceId: 'bad id!', sizeM: 0.17, surface: 'floor', roomFromMarker: flat(0, 0, 0) }, T)).toThrow();
+    expect(() => bindMarker(bs, { markerId: 9, sizeM: 0.17, surface: 'floor', roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 3] } }, T)).toThrow();
+    expect(() => bindMarker(bs, { dictionary: 'DICT_4X4_50' as never, markerId: 9, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(0, 0, 0) }, T)).toThrow(/dictionary/);
+    expect(bindingsConsistent([...bs, { ...bs[0]!, markerId: 9 }])).toBe(false);
+  });
+  it('observations of another dictionary do not match', () => {
+    const bs = room();
+    const o = { ...observe(bs[0]!), dictionary: 'OTHER' as never };
+    expect(relocalize(bs, [o]).kind).toBe('none');
+  });
+  it('used bindings carry provenance: dictionary, instance and version', () => {
+    const bs = room();
+    const r = relocalize(bs, [observe(bs[0]!), observe(bs[1]!)]);
+    expect(r.kind === 'ok' && r.used).toEqual([
+      { dictionary: DEFAULT_DICTIONARY, markerId: 1, instanceId: bs[0]!.instanceId, version: 1 },
+      { dictionary: DEFAULT_DICTIONARY, markerId: 2, instanceId: bs[1]!.instanceId, version: 1 },
+    ]);
+  });
+  it('parseBinding: legacy records get a per-version instance, new records must carry both fields', () => {
+    const { dictionary: _d, instanceId: _i, ...legacy } = room()[0]!;
+    expect(parseBinding(legacy, isPose, { legacy: true })).toMatchObject({ dictionary: DEFAULT_DICTIONARY, instanceId: 'legacy-1-v1' });
+    expect(parseBinding(legacy, isPose)).toBeNull();
+    expect(parseBinding({ ...legacy, dictionary: 'DICT_4X4_50', instanceId: 'mi-1' }, isPose)).toBeNull();
+    expect(parseBinding({ ...legacy, dictionary: DEFAULT_DICTIONARY, instanceId: 'mi-1' }, isPose, { legacy: true })).toBeNull();
+    expect(parseBinding(room()[0]!, isPose)).not.toBeNull();
   });
 });
 
@@ -80,8 +135,8 @@ describe('relocalize', () => {
     const r = relocalize(bs, [{ ...observe(bs[3]!) }, { ...observe(bs[2]!), sizeM: 0.2 }]);
     expect(r.kind).toBe('ok');
     if (r.kind === 'ok') {
-      expect(r.used).toEqual([{ markerId: 1, version: 2 }]);
-      expect(r.sizeMismatch).toEqual([{ markerId: 3, version: 1 }]);
+      expect(r.used).toMatchObject([{ markerId: 1, version: 2 }]);
+      expect(r.sizeMismatch).toMatchObject([{ markerId: 3, version: 1 }]);
     }
   });
 });
@@ -103,11 +158,11 @@ describe('relocalize: consensus regressions (uncertainty-v1 §Marker consensus)'
     const movedB = flat(2.4, 0.3, 0.5);
     // Old behaviour: B twice agreed with itself → group of 2 → "verified" moved frame.
     const r = relocalize(bs, [observe(bs[1]!, movedB), observe(bs[1]!, movedB), observe(bs[0]!)]);
-    expect(r.rejected).toEqual([{ markerId: 2, reason: 'duplicate-observation' }]);
+    expect(r.rejected).toMatchObject([{ markerId: 2, reason: 'duplicate-observation' }]);
     expect(r.kind).toBe('ok');
     if (r.kind !== 'ok') return;
     expect(r.consistency).toBe('unverified');
-    expect(r.used).toEqual([{ markerId: 1, version: 1 }]);
+    expect(r.used).toMatchObject([{ markerId: 1, version: 1 }]);
     expect(norm(sub(r.sessionFromRoom.t, sessionFromRoom.t))).toBeLessThan(1e-9);
   });
 
@@ -115,13 +170,13 @@ describe('relocalize: consensus regressions (uncertainty-v1 §Marker consensus)'
     const bs = room();
     const r = relocalize(bs, [observe(bs[0]!), observe(bs[0]!)]);
     expect(r.kind).toBe('none');
-    expect(r.rejected).toEqual([{ markerId: 1, reason: 'duplicate-observation' }]);
+    expect(r.rejected).toMatchObject([{ markerId: 1, reason: 'duplicate-observation' }]);
   });
 
   it('two non-retired bindings of one id are ambiguous and excluded', () => {
     const bs = [...room(), { ...room()[1]!, version: 7 }];
     const r = relocalize(bs, [observe(bs[0]!), observe(bs[1]!), observe(bs[2]!)]);
-    expect(r.rejected).toEqual([{ markerId: 2, reason: 'ambiguous-binding' }]);
+    expect(r.rejected).toMatchObject([{ markerId: 2, reason: 'ambiguous-binding' }]);
     expect(r.kind === 'ok' && r.used.map((u) => u.markerId)).toEqual([1, 3]);
   });
 
@@ -189,7 +244,7 @@ describe('relocalize: consensus regressions (uncertainty-v1 §Marker consensus)'
     const bad: MarkerObservation = { ...observe(bs[1]!), sessionFromMarker: { t: [NaN, 0, 0], q: [0, 0, 0, 1] } };
     const nonUnit: MarkerObservation = { ...observe(bs[2]!), sessionFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 2] } };
     const r = relocalize(bs, [observe(bs[0]!), bad, nonUnit]);
-    expect(r.rejected).toEqual([
+    expect(r.rejected).toMatchObject([
       { markerId: 2, reason: 'invalid-pose' },
       { markerId: 3, reason: 'invalid-pose' },
     ]);

@@ -5,14 +5,17 @@
  * deleted with one call (`deleteRoom`). Stored JSON is re-validated on load,
  * because localStorage can be edited or corrupted.
  */
-import { parseBinding, type MarkerBinding } from '../../marker-core/src/bindings.ts';
+import { bindingsConsistent, parseBinding, type MarkerBinding } from '../../marker-core/src/bindings.ts';
 import { poseIsFinite, type Pose } from '../../marker-core/src/math.ts';
 
 /**
  * 2 (2026-12-11): `marker` → versioned `markers[]` (marker-core/bindings.ts).
- * Schema 1 rooms are migrated on load; saving writes schema 2.
+ * 3 (2026-12-11): each binding carries `dictionary` and `instanceId`
+ * (spatial-frames-v1). Schema 1 and 2 rooms were written only by this
+ * prototype with ARUCO_MIP_36h12, so they are migrated on load (instance
+ * `legacy-<id>-v<version>`); anything else is rejected. Saving writes schema 3.
  */
-export const STORE_SCHEMA = 2 as const;
+export const STORE_SCHEMA = 3 as const;
 const KEY_PREFIX = 'ar-map.proto.room.v1.';
 const ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 export const MAX_ANCHORS_PER_ROOM = 200;
@@ -78,7 +81,7 @@ export function parseRoom(json: string): StoredRoom | null {
   }
   if (typeof x !== 'object' || x === null) return null;
   const r = x as Omit<Partial<StoredRoom>, 'schema'> & { schema?: number; marker?: unknown };
-  if ((r.schema !== 1 && r.schema !== STORE_SCHEMA) || !RELOC_METHODS.includes(r.method as RelocMethod)) return null;
+  if ((r.schema !== 1 && r.schema !== 2 && r.schema !== STORE_SCHEMA) || !RELOC_METHODS.includes(r.method as RelocMethod)) return null;
   if (typeof r.roomId !== 'string' || !isValidId(r.roomId)) return null;
   if (typeof r.createdAt !== 'string' || typeof r.baselineM !== 'number' || !Number.isFinite(r.baselineM)) return null;
   if (!Array.isArray(r.anchors) || r.anchors.length > MAX_ANCHORS_PER_ROOM) return null;
@@ -99,6 +102,7 @@ export function parseRoom(json: string): StoredRoom | null {
       const b = parseBinding(
         m && { markerId: m.id, version: 1, sizeM: m.sizeM, surface: 'floor', roomFromMarker: m.roomFromMarker, boundAt: r.createdAt, status: 'active' },
         isPose,
+        { legacy: true },
       );
       if (!b) return null;
       markers.push(b);
@@ -106,11 +110,11 @@ export function parseRoom(json: string): StoredRoom | null {
   } else {
     if (!Array.isArray(r.markers) || r.markers.length > MAX_MARKERS_PER_ROOM) return null;
     for (const m of r.markers as unknown[]) {
-      const b = parseBinding(m, isPose);
+      const b = parseBinding(m, isPose, { legacy: r.schema === 2 });
       if (!b) return null;
-      if (markers.some((o) => o.markerId === b.markerId && (o.version === b.version || (o.status !== 'retired' && b.status !== 'retired')))) return null;
       markers.push(b);
     }
+    if (!bindingsConsistent(markers)) return null;
   }
   return {
     schema: STORE_SCHEMA,

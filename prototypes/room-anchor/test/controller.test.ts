@@ -289,11 +289,31 @@ describe('store validation', () => {
     const goodMarker = { ...badMarker, marker: { id: 4, sizeM: 0.17, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } } };
     // Schema 1 rooms are migrated to versioned bindings.
     const migrated = parseRoom(JSON.stringify(goodMarker))!;
-    expect(migrated.schema).toBe(2);
+    expect(migrated.schema).toBe(3);
     expect(migrated.markers).toEqual([
-      { markerId: 4, version: 1, sizeM: 0.17, surface: 'floor', roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] }, boundAt: 'x', status: 'active' },
+      {
+        dictionary: 'ARUCO_MIP_36h12',
+        markerId: 4,
+        instanceId: 'legacy-4-v1',
+        version: 1,
+        sizeM: 0.17,
+        surface: 'floor',
+        roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] },
+        boundAt: 'x',
+        status: 'active',
+      },
     ]);
-    // Schema 2: duplicate active versions of one id are rejected.
+    // Schema 2 (no dictionary / instance): migrated with per-version legacy instances.
+    const { dictionary: _d, instanceId: _i, ...v2b } = migrated.markers[0]!;
+    const v2 = { ...migrated, schema: 2, markers: [{ ...v2b, status: 'retired' }, { ...v2b, version: 2 }] };
+    expect(parseRoom(JSON.stringify(v2))!.markers.map((m) => m.instanceId)).toEqual(['legacy-4-v1', 'legacy-4-v2']);
+    // A schema 2 record that already claims the new fields is not a known producer: rejected.
+    expect(parseRoom(JSON.stringify({ ...v2, markers: [migrated.markers[0]] }))).toBeNull();
+    // Schema 3 without the new fields: rejected, not guessed.
+    expect(parseRoom(JSON.stringify({ ...migrated, markers: [v2b] }))).toBeNull();
+    // One instance id under two printed ids: rejected.
+    expect(parseRoom(JSON.stringify({ ...migrated, markers: [migrated.markers[0], { ...migrated.markers[0], markerId: 5 }] }))).toBeNull();
+    // Schema 3: duplicate active versions of one id are rejected.
     const dup = { ...migrated, markers: [migrated.markers[0], { ...migrated.markers[0], version: 2 }] };
     expect(parseRoom(JSON.stringify(dup))).toBeNull();
     expect(parseRoom(JSON.stringify({ ...dup, markers: [{ ...migrated.markers[0], status: 'retired' }, dup.markers[1]] }))?.markers).toHaveLength(2);

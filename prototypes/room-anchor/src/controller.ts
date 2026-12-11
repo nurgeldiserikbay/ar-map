@@ -22,6 +22,7 @@ import {
   MarkerDriftMonitor,
   activeBindings,
   bindMarker,
+  DEFAULT_DICTIONARY,
   relocalize,
   setStatus,
   type MarkerObservation,
@@ -222,7 +223,7 @@ export class RoomController {
     this.frameFrom = { kind: 'markers', ids: new Set(r.used.map((u) => u.markerId)), consistent: r.consistency === 'consistent' };
     // Only a consistent consensus (≥ 2 active markers) may demote another marker.
     const demote = r.consistency === 'consistent' ? r.outliers : [];
-    for (const o of demote) this.room.markers = setStatus(this.room.markers, o.markerId, o.version, 'suspect');
+    for (const o of demote) this.room.markers = setStatus(this.room.markers, o.markerId, o.version, 'suspect', o.dictionary);
     if (demote.length) this.store.save(this.room);
     if (this.attempt && !this.attempt.done) {
       this.attempt.done = true;
@@ -287,17 +288,18 @@ export class RoomController {
     if (!this.room || !this.frame) return null;
     let res: Result | null = null;
     for (const o of obs) {
-      const b = this.room.markers.find((x) => x.markerId === o.markerId && x.status !== 'retired');
+      const dict = o.dictionary ?? DEFAULT_DICTIONARY;
+      const b = this.room.markers.find((x) => x.dictionary === dict && x.markerId === o.markerId && x.status !== 'retired');
       if (!b || Math.abs(o.sizeM - b.sizeM) / b.sizeM > DEFAULT_TOLERANCE.sizeRel) continue;
       let m = this.drift.get(b.markerId);
       if (!m) this.drift.set(b.markerId, (m = new MarkerDriftMonitor()));
       const d = m.push(b, this.frame, o);
       if (d.state === 'moved' && b.status === 'active') {
-        this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'suspect');
+        this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'suspect', b.dictionary);
         this.store.save(this.room);
         res = fail(`marker #${b.markerId} is ${(d.posM * 100).toFixed(0)} cm / ${d.yawDeg.toFixed(1)}° away from where it was bound: marked suspect. Re-bind it if it was moved on purpose.`);
       } else if (d.state === 'consistent' && b.status === 'suspect' && this.independentOf(b.markerId)) {
-        this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'active');
+        this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'active', b.dictionary);
         this.store.save(this.room);
         res = ok(`marker #${b.markerId} agrees with the room again: restored`);
       }

@@ -24,10 +24,35 @@ import type { Surface } from './surface.ts';
 export type BindingStatus = 'active' | 'suspect' | 'retired';
 export const BINDING_STATUSES: readonly BindingStatus[] = ['active', 'suspect', 'retired'];
 
+/**
+ * Marker dictionaries the detector supports. A printed id is only meaningful
+ * together with its dictionary (spatial-frames-v1 §Frame graph).
+ */
+export const MARKER_DICTIONARIES = ['ARUCO_MIP_36h12'] as const;
+export type MarkerDictionary = (typeof MARKER_DICTIONARIES)[number];
+export const DEFAULT_DICTIONARY: MarkerDictionary = 'ARUCO_MIP_36h12';
+const INSTANCE_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+export const isValidInstanceId = (x: unknown): x is string => typeof x === 'string' && INSTANCE_RE.test(x);
+
+/** Random opaque id of one physical print (not derived from the marker id: the printed id is not unique). */
+export function newInstanceId(): string {
+  const b = new Uint8Array(8);
+  globalThis.crypto.getRandomValues(b);
+  return 'mi-' + [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+
 export interface MarkerBinding {
-  /** ArUco id (dictionary ARUCO_MIP_36h12). */
+  dictionary: MarkerDictionary;
+  /** ArUco id within `dictionary`. The same id can be printed many times. */
   markerId: number;
-  /** 1, 2, … per markerId within a room. */
+  /**
+   * Identity of the physical print this binding refers to. Kept across
+   * versions when the same sheet is re-bound (moved); a new print of the same
+   * id gets a new instance. Legacy records get `legacy-<id>-v<version>`:
+   * their instance is unknown and is not merged across versions.
+   */
+  instanceId: string;
+  /** 1, 2, … per (dictionary, markerId) within a room. */
   version: number;
   /** Side of the black square, metres, as measured on the print. */
   sizeM: number;
@@ -40,6 +65,8 @@ export interface MarkerBinding {
 }
 
 export interface MarkerObservation {
+  /** Defaults to DEFAULT_DICTIONARY. */
+  dictionary?: MarkerDictionary;
   markerId: number;
   sizeM: number;
   /** Gravity-aligned marker frame in session (or camera-gravity) coordinates. */
@@ -63,21 +90,52 @@ export function activeBindings(bs: readonly MarkerBinding[]): MarkerBinding[] {
   return bs.filter((b) => b.status !== 'retired');
 }
 
+const sameMarker = (b: MarkerBinding, dictionary: MarkerDictionary, markerId: number) => b.dictionary === dictionary && b.markerId === markerId;
+
+export interface BindInput {
+  dictionary?: MarkerDictionary;
+  markerId: number;
+  /**
+   * The physical print. Omitted: the latest version's instance (the same
+   * sheet, re-bound after a move) or a new random one for a first binding.
+   * Pass `newInstanceId()` when a new sheet replaces the old one.
+   */
+  instanceId?: string;
+  sizeM: number;
+  surface: Surface;
+  roomFromMarker: Pose;
+}
+
 /**
- * Bind (or re-bind) a marker. Any non-retired binding of the same id is
- * retired; the new one gets the next version. Returns a new list.
+ * Bind (or re-bind) a marker. Any non-retired binding of the same
+ * (dictionary, id) is retired; the new one gets the next version. Returns a
+ * new list. Re-binding is an explicit user action (it changes where the room
+ * is), never an automatic reaction to a disagreement.
  */
-export function bindMarker(
-  bs: readonly MarkerBinding[],
-  input: { markerId: number; sizeM: number; surface: Surface; roomFromMarker: Pose },
-  nowIso: string,
-): { bindings: MarkerBinding[]; binding: MarkerBinding } {
+export function bindMarker(bs: readonly MarkerBinding[], input: BindInput, nowIso: string): { bindings: MarkerBinding[]; binding: MarkerBinding } {
+  const dictionary = input.dictionary ?? DEFAULT_DICTIONARY;
+  if (!MARKER_DICTIONARIES.includes(dictionary)) throw new RangeError('unsupported marker dictionary');
   if (!Number.isInteger(input.markerId) || input.markerId < 0 || input.markerId > 1000) throw new RangeError('invalid marker id');
   if (!(input.sizeM > 0.02 && input.sizeM < 2)) throw new RangeError('invalid marker size');
-  const prev = bs.filter((b) => b.markerId === input.markerId);
+  if (!isValidPose(input.roomFromMarker)) throw new RangeError('invalid marker pose');
+  const prev = bs.filter((b) => sameMarker(b, dictionary, input.markerId));
   const version = prev.reduce((m, b) => Math.max(m, b.version), 0) + 1;
-  const binding: MarkerBinding = { ...input, version, boundAt: nowIso, status: 'active' };
-  const next = bs.map((b) => (b.markerId === input.markerId && b.status !== 'retired' ? { ...b, status: 'retired' as const } : b));
+  const latest = prev.find((b) => b.version === version - 1);
+  const instanceId = input.instanceId ?? latest?.instanceId ?? newInstanceId();
+  if (!isValidInstanceId(instanceId)) throw new RangeError('invalid instance id');
+  if (bs.some((b) => b.instanceId === instanceId && !sameMarker(b, dictionary, input.markerId))) throw new RangeError('instance id already belongs to another marker');
+  const binding: MarkerBinding = {
+    dictionary,
+    markerId: input.markerId,
+    instanceId,
+    version,
+    sizeM: input.sizeM,
+    surface: input.surface,
+    roomFromMarker: input.roomFromMarker,
+    boundAt: nowIso,
+    status: 'active',
+  };
+  const next = bs.map((b) => (sameMarker(b, dictionary, input.markerId) && b.status !== 'retired' ? { ...b, status: 'retired' as const } : b));
   next.push(binding);
   // Keep the list bounded: drop the oldest retired versions first.
   while (next.length > MAX_BINDINGS_PER_ROOM) {
@@ -88,8 +146,14 @@ export function bindMarker(
   return { bindings: next, binding };
 }
 
-export function setStatus(bs: readonly MarkerBinding[], markerId: number, version: number, status: BindingStatus): MarkerBinding[] {
-  return bs.map((b) => (b.markerId === markerId && b.version === version ? { ...b, status } : b));
+export function setStatus(
+  bs: readonly MarkerBinding[],
+  markerId: number,
+  version: number,
+  status: BindingStatus,
+  dictionary: MarkerDictionary = DEFAULT_DICTIONARY,
+): MarkerBinding[] {
+  return bs.map((b) => (sameMarker(b, dictionary, markerId) && b.version === version ? { ...b, status } : b));
 }
 
 /** Room-in-session candidate implied by one observation of one binding. */
@@ -123,7 +187,9 @@ function meanFrame(ps: readonly Pose[]): Pose {
 }
 
 export interface UsedBinding {
+  dictionary: MarkerDictionary;
   markerId: number;
+  instanceId: string;
   version: number;
 }
 export interface Outlier extends UsedBinding {
@@ -141,6 +207,7 @@ export interface Outlier extends UsedBinding {
  */
 export type RejectReason = 'duplicate-observation' | 'ambiguous-binding' | 'invalid-pose' | 'size';
 export interface Rejected {
+  dictionary: MarkerDictionary;
   markerId: number;
   reason: RejectReason;
 }
@@ -236,37 +303,41 @@ export function maximalCliques(n: number, adj: (i: number, j: number) => boolean
 export function relocalize(bs: readonly MarkerBinding[], obs: readonly MarkerObservation[], tol: Tolerance = DEFAULT_TOLERANCE): RelocOutcome {
   const sizeMismatch: UsedBinding[] = [];
   const rejected: Rejected[] = [];
-  const count = new Map<number, number>();
-  for (const o of obs) count.set(o.markerId, (count.get(o.markerId) ?? 0) + 1);
+  const key = (dictionary: MarkerDictionary | undefined, markerId: number) => `${dictionary ?? DEFAULT_DICTIONARY}#${markerId}`;
+  const count = new Map<string, number>();
+  for (const o of obs) count.set(key(o.dictionary, o.markerId), (count.get(key(o.dictionary, o.markerId)) ?? 0) + 1);
   const cands: { b: MarkerBinding; frame: Pose }[] = [];
-  const seen = new Set<number>();
+  const seen = new Set<string>();
   for (const o of obs) {
-    if (seen.has(o.markerId)) continue;
-    seen.add(o.markerId);
-    const live = bs.filter((x) => x.markerId === o.markerId && x.status !== 'retired');
+    const dictionary = o.dictionary ?? DEFAULT_DICTIONARY;
+    const k = key(dictionary, o.markerId);
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const live = bs.filter((x) => sameMarker(x, dictionary, o.markerId) && x.status !== 'retired');
     if (live.length === 0) continue;
-    if (count.get(o.markerId)! > 1) {
-      rejected.push({ markerId: o.markerId, reason: 'duplicate-observation' });
+    const reject = (reason: RejectReason) => rejected.push({ dictionary, markerId: o.markerId, reason });
+    if (count.get(k)! > 1) {
+      reject('duplicate-observation');
       continue;
     }
     if (live.length > 1) {
-      rejected.push({ markerId: o.markerId, reason: 'ambiguous-binding' });
+      reject('ambiguous-binding');
       continue;
     }
     const b = live[0]!;
     if (!isValidPose(o.sessionFromMarker) || !isValidPose(b.roomFromMarker) || !Number.isFinite(o.sizeM)) {
-      rejected.push({ markerId: o.markerId, reason: 'invalid-pose' });
+      reject('invalid-pose');
       continue;
     }
     if (Math.abs(o.sizeM - b.sizeM) / b.sizeM > tol.sizeRel) {
-      sizeMismatch.push({ markerId: b.markerId, version: b.version });
-      rejected.push({ markerId: o.markerId, reason: 'size' });
+      sizeMismatch.push({ dictionary, markerId: b.markerId, instanceId: b.instanceId, version: b.version });
+      reject('size');
       continue;
     }
     cands.push({ b, frame: candidateFrame(b, o) });
   }
   if (cands.length > MAX_OBSERVATIONS) throw new RangeError(`too many markers in one frame (> ${MAX_OBSERVATIONS})`);
-  const id = (c: { b: MarkerBinding }) => ({ markerId: c.b.markerId, version: c.b.version });
+  const id = (c: { b: MarkerBinding }): UsedBinding => ({ dictionary: c.b.dictionary, markerId: c.b.markerId, instanceId: c.b.instanceId, version: c.b.version });
   const isActive = (j: number) => cands[j]!.b.status === 'active';
   if (cands.length === 0) return { kind: 'none', sizeMismatch, rejected };
   if (cands.length === 1) {
@@ -343,8 +414,14 @@ export class MarkerDriftMonitor {
   }
 }
 
-/** Validate one stored binding (localStorage can be edited or corrupted). */
-export function parseBinding(x: unknown, isPose: (p: unknown) => p is Pose): MarkerBinding | null {
+/**
+ * Validate one stored binding (localStorage can be edited or corrupted).
+ * `legacy`: a record written by store schema ≤ 2 of this prototype, which
+ * only ever used DEFAULT_DICTIONARY and had no instance id — those are filled
+ * in (known producer convention). Any other record without them, or with an
+ * unknown dictionary, is rejected rather than guessed.
+ */
+export function parseBinding(x: unknown, isPose: (p: unknown) => p is Pose, opts: { legacy?: boolean } = {}): MarkerBinding | null {
   if (typeof x !== 'object' || x === null) return null;
   const b = x as Partial<MarkerBinding>;
   if (!Number.isInteger(b.markerId) || b.markerId! < 0 || b.markerId! > 1000) return null;
@@ -354,8 +431,18 @@ export function parseBinding(x: unknown, isPose: (p: unknown) => p is Pose): Mar
   if (!isPose(b.roomFromMarker)) return null;
   if (typeof b.boundAt !== 'string' || b.boundAt.length > 40) return null;
   if (!BINDING_STATUSES.includes(b.status as BindingStatus)) return null;
+  let dictionary = b.dictionary;
+  let instanceId = b.instanceId;
+  if (opts.legacy) {
+    if (dictionary !== undefined || instanceId !== undefined) return null;
+    dictionary = DEFAULT_DICTIONARY;
+    instanceId = `legacy-${b.markerId}-v${b.version}`;
+  }
+  if (!MARKER_DICTIONARIES.includes(dictionary as MarkerDictionary) || !isValidInstanceId(instanceId)) return null;
   return {
+    dictionary: dictionary as MarkerDictionary,
     markerId: b.markerId!,
+    instanceId,
     version: b.version!,
     sizeM: b.sizeM,
     surface: b.surface,
@@ -363,4 +450,29 @@ export function parseBinding(x: unknown, isPose: (p: unknown) => p is Pose): Mar
     boundAt: b.boundAt,
     status: b.status as BindingStatus,
   };
+}
+
+/**
+ * Consistency of a whole binding list: unique (dictionary, id, version), at
+ * most one non-retired binding per (dictionary, id), and an instance id never
+ * shared by two different (dictionary, id).
+ */
+export function bindingsConsistent(bs: readonly MarkerBinding[]): boolean {
+  const seen = new Set<string>();
+  const live = new Set<string>();
+  const owner = new Map<string, string>();
+  for (const b of bs) {
+    const m = `${b.dictionary}#${b.markerId}`;
+    const v = `${m}@${b.version}`;
+    if (seen.has(v)) return false;
+    seen.add(v);
+    if (b.status !== 'retired') {
+      if (live.has(m)) return false;
+      live.add(m);
+    }
+    const o = owner.get(b.instanceId);
+    if (o !== undefined && o !== m) return false;
+    owner.set(b.instanceId, m);
+  }
+  return true;
 }

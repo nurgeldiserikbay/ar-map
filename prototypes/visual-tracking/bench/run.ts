@@ -1,0 +1,74 @@
+/**
+ * SYNTHETIC measurement bench for P0-07.
+ *
+ *   npm run bench                      # all scenarios, writes results/synthetic-<date>.{json,md}
+ *   npm run bench -- walk-1m walk-3m   # selected scenarios
+ *   npm run bench -- --quick           # CI: shorter, fewer frames
+ *   npm run bench -- --fps 15 --detect-every 3 --out path
+ *
+ * Every number here is from rendered images with exact ground truth. It is
+ * NOT a phone measurement and must not be reported as one (docs/p0-07).
+ */
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { scenarios } from '../sim/scenarios.ts';
+import { runScenario } from '../sim/runner.ts';
+import { computeMetrics, type Metrics } from './metrics.ts';
+import { checkExpectations } from './expect.ts';
+
+const args = process.argv.slice(2);
+const flag = (name: string) => args.includes(name);
+const opt = (name: string, def: string) => {
+  const i = args.indexOf(name);
+  return i >= 0 && args[i + 1] ? args[i + 1]! : def;
+};
+const quick = flag('--quick');
+const fps = Number(opt('--fps', quick ? '15' : '20'));
+const detectEvery = Number(opt('--detect-every', '1'));
+const valued = new Set(['--fps', '--detect-every', '--out']);
+const names = args.filter((a, i) => !a.startsWith('--') && !valued.has(args[i - 1] ?? ''));
+const outDir = opt('--out', join(import.meta.dirname, 'results'));
+
+const list = scenarios().filter((s) => !names.length || names.includes(s.name));
+if (!list.length) {
+  console.error(`no scenarios match ${names.join(', ')}`);
+  process.exit(2);
+}
+
+const results: { metrics: Metrics; failures: string[]; renderS: number; detectS: number }[] = [];
+for (const s of list) {
+  const t0 = performance.now();
+  const run = runScenario(s, { fps, detectEvery });
+  const m = computeMetrics(run);
+  const failures = checkExpectations(s, m);
+  results.push({ metrics: m, failures, renderS: run.renderMs / 1000, detectS: run.detectMs / 1000 });
+  console.error(`${s.name}: ${failures.length ? 'FAIL ' + failures.join('; ') : 'ok'} (${((performance.now() - t0) / 1000).toFixed(0)} s)`);
+}
+
+const f = (x: number | null | undefined, d = 3) => (x === null || x === undefined || !Number.isFinite(x) ? '—' : x.toFixed(d));
+const cm = (x: number | null | undefined) => (x === null || x === undefined || !Number.isFinite(x) ? '—' : (x * 100).toFixed(1));
+const lines: string[] = [];
+lines.push(`# P0-07 synthetic bench (SYNTHETIC, not a device measurement)`);
+lines.push('');
+lines.push(`Date ${new Date().toISOString()}, ${fps} fps, marker detection every ${detectEvery} frame(s) while tracking, render 640×480 → tracking 320×240, Node ${process.version}.`);
+lines.push('');
+lines.push('| scenario | ok | coverage | ATE rms / max, cm | rot mean / p95, ° | RPE 1 s, cm / ° | tracked w/o marker, s / m | end err, cm | scale drift | err per m | losses / recoveries | drift at re-acq., cm (true, cm) | conflicts | frame p50 / p95, ms |');
+lines.push('|---|---|---|---|---|---|---|---|---|---|---|---|---|---|');
+for (const { metrics: m, failures } of results) {
+  const ex = m.excursions[0];
+  const de = m.driftEvents.filter((d) => d.accepted);
+  lines.push(
+    `| ${m.scenario} | ${failures.length ? '**FAIL**' : 'ok'} | ${(m.coverage * 100).toFixed(0)} % | ${cm(m.ateRmsM)} / ${cm(m.ateMaxM)} | ${f(m.rotErrMeanDeg, 2)} / ${f(m.rotErrP95Deg, 2)} | ${cm(m.rpeTransM)} / ${f(m.rpeRotDeg, 2)} | ${ex ? `${f(ex.trackedS, 1)} / ${f(ex.trackedPathM, 2)} (${ex.endedBy})` : '—'} | ${ex ? cm(ex.endErrM) : '—'} | ${ex?.scaleDrift != null ? (ex.scaleDrift * 100).toFixed(1) + ' %' : '—'} | ${ex?.errPerM != null ? (ex.errPerM * 100).toFixed(1) + ' %' : '—'} | ${m.losses} / ${m.recoveries}${m.meanRecoveryMs != null ? ` (${f(m.meanRecoveryMs / 1000, 1)} s)` : ''} | ${de.map((d) => `${cm(d.driftM)} (${cm(d.trueErrBeforeM)})`).join(', ') || '—'} | ${m.conflicts} | ${f(m.frameMsP50, 1)} / ${f(m.frameMsP95, 1)} |`,
+  );
+}
+lines.push('');
+for (const { metrics: m, failures } of results) if (failures.length) lines.push(`- ${m.scenario}: ${failures.join('; ')}`);
+const md = lines.join('\n');
+console.log(md);
+mkdirSync(outDir, { recursive: true });
+const stamp = new Date().toISOString().slice(0, 10);
+const base = join(outDir, `synthetic-${quick ? 'quick-' : ''}${stamp}`);
+writeFileSync(`${base}.json`, JSON.stringify({ synthetic: true, fps, detectEvery, node: process.version, results }, null, 1));
+writeFileSync(`${base}.md`, md + '\n');
+console.error(`written ${base}.{json,md}`);
+process.exit(results.some((r) => r.failures.length) ? 1 : 0);

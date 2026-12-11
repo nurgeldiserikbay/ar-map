@@ -1,0 +1,77 @@
+/**
+ * End-to-end in headless Chromium with a fake camera: page → getUserMedia →
+ * tracking worker (marker + VO) → overlay → session log export. Not a device
+ * test: it proves the browser plumbing (worker bundle with js-aruco2, frame
+ * transfer, dropping when busy, export) on the production build.
+ *
+ * Run: npm run build && npm run e2e   (needs Playwright + Chromium).
+ */
+import { execSync } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
+import { preview, type PreviewServer } from 'vite';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { MARKER_ID, MARKER_SIZE_M } from '../sim/scenarios.ts';
+import { FAKE, writeY4m } from './fake-camera.ts';
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type PW = { chromium: { launch(o: { args: string[] }): Promise<any> } };
+function loadPlaywright(): PW {
+  const req = createRequire(import.meta.url);
+  try {
+    return req('playwright') as PW;
+  } catch {
+    return req(join(execSync('npm root -g').toString().trim(), 'playwright')) as PW;
+  }
+}
+
+const OUT = join(import.meta.dirname, '.out');
+const Y4M = join(OUT, 'walk.y4m');
+let server: PreviewServer;
+let url = '';
+
+beforeAll(async () => {
+  mkdirSync(OUT, { recursive: true });
+  writeY4m(Y4M);
+  server = await preview({ root: join(import.meta.dirname, '..'), preview: { port: 0, strictPort: false, host: '127.0.0.1' }, logLevel: 'warn' });
+  const addr = server.httpServer.address();
+  url = `http://localhost:${typeof addr === 'object' && addr ? addr.port : 4173}/`;
+}, 120_000);
+
+afterAll(async () => {
+  await server?.close();
+});
+
+describe('visual-tracking in Chromium with a fake camera', () => {
+  it('initialises on the marker, tracks from the map after the marker leaves, exports the session log', async () => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${Y4M}`],
+    });
+    try {
+      const page = await browser.newPage({ viewport: { width: 412, height: 860 }, acceptDownloads: true });
+      const errors: string[] = [];
+      page.on('pageerror', (e: unknown) => errors.push(String(e)));
+      page.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
+      await page.goto(url);
+      await page.fill('#markerId', String(MARKER_ID));
+      await page.fill('#markerCm', String(MARKER_SIZE_M * 100));
+      await page.selectOption('#width', '640');
+      await page.fill('#hfov', String(FAKE.hfovDeg));
+      await page.selectOption('#detectEvery', '1');
+      await page.click('#start');
+      await page.waitForFunction(() => /маркер \+ карта/.test(document.getElementById('status')?.textContent ?? ''), null, { timeout: 60_000 });
+      await page.waitForFunction(() => /карта \(без маркера\)/.test(document.getElementById('status')?.textContent ?? ''), null, { timeout: 90_000 });
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('#saveLog')]);
+      const text = await (await download.createReadStream()).toArray().then((c: unknown[]) => Buffer.concat(c as Buffer[]).toString('utf8'));
+      const log = JSON.parse(text) as { format: string; frames: { source: string | null; pose: unknown }[]; intrinsics: { source: string } };
+      expect(log.format).toBe('ar-map/p0-07-session');
+      expect(log.intrinsics.source).toBe('fixed');
+      expect(log.frames.some((f) => f.source === 'map' && f.pose)).toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+});

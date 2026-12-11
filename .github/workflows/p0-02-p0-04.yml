@@ -20,7 +20,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -61,6 +61,22 @@ jobs:
           npm run build
       - name: camera-marker — end-to-end in headless Chromium with a fake camera
         working-directory: prototypes/camera-marker
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: visual-tracking (P0-07) — install, typecheck, test, build
+        working-directory: prototypes/visual-tracking
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: visual-tracking — quick synthetic bench (behaviour gates)
+        working-directory: prototypes/visual-tracking
+        run: npm run bench -- --quick --out "$RUNNER_TEMP/vt-bench" walk-1m low-texture wrong-marker moved-marker
+      - name: visual-tracking — end-to-end in headless Chromium with a fake camera
+        working-directory: prototypes/visual-tracking
         run: |
           npm install --no-save playwright@1.63.0
           npx playwright install --with-deps chromium

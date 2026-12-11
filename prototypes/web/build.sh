@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Static test build of all prototypes into one folder (default prototypes/web/dist):
-#   /index.html, /room-anchor/, /camera-marker/
+#   /index.html, /room-anchor/, /camera-marker/, /visual-tracking/
 # Every prototype uses relative paths (vite base './'), so the folder can be served from any sub-path.
 # Source maps are removed: a public test site must not ship the original sources.
 set -euo pipefail
@@ -8,7 +8,7 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 out="${1:-$root/prototypes/web/dist}"
 rm -rf "$out"
 mkdir -p "$out"
-for p in room-anchor camera-marker; do
+for p in room-anchor camera-marker visual-tracking; do
   (cd "$root/prototypes/$p" && npm run build --silent)
   cp -r "$root/prototypes/$p/dist" "$out/$p"
 done

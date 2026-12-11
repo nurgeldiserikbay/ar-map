@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' ws: wss:" />
+    <title>AR Map · визуальный трекинг без ARCore (P0-07)</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color-scheme: dark; }
+      body { margin: 0; background: #111; color: #eee; }
+      main { padding: 16px; max-width: 640px; margin: 0 auto; }
+      label { display: block; margin: 8px 0 4px; font-size: 14px; color: #bbb; }
+      input, select, button { font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+      input, select { width: 100%; box-sizing: border-box; }
+      input[type='checkbox'] { width: auto; }
+      button { margin: 4px 4px 4px 0; cursor: pointer; }
+      button.primary { background: #2563eb; border-color: #2563eb; }
+      pre { white-space: pre-wrap; font-size: 12px; background: #000; padding: 8px; border-radius: 8px; max-height: 240px; overflow: auto; }
+      .row2 { display: flex; gap: 8px; }
+      .check { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; font-size: 14px; color: #ccc; }
+      #cam { display: none; position: fixed; inset: 0; background: #000; }
+      #cam video, #cam canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+      #cam canvas { pointer-events: none; }
+      #status { position: absolute; top: 0; left: 0; right: 0; padding: 8px; background: rgba(0,0,0,.55); font-size: 13px; white-space: pre-line; pointer-events: none; font-variant-numeric: tabular-nums; }
+      #panel { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.6); padding: 8px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+      #panel button { padding: 8px 10px; font-size: 14px; margin: 0; }
+      small { color: #999; }
+    </style>
+  </head>
+  <body>
+    <main id="setup">
+      <h2>Визуальный трекинг без ARCore</h2>
+      <p>
+        Экспериментальный прототип P0-07 для телефонов без ARCore (например, Redmi Note 13 Pro 4G; Galaxy A51 как слабое устройство).
+        Маркер на полу задаёт систему координат и метрический масштаб; после этого телефон отслеживается по деталям обстановки,
+        даже когда маркера уже нет в кадре. Это визуальная одометрия, а не полный SLAM: ошибка накапливается и исправляется,
+        когда маркер снова виден.
+      </p>
+      <p><small>Кадры обрабатываются только на телефоне. Без отметки «записывать кадры» они нигде не сохраняются.</small></p>
+      <label for="markerId">Маркер: номер (0–249, ARUCO_MIP_36h12) и сторона чёрного квадрата, см</label>
+      <div class="row2">
+        <input id="markerId" type="number" value="0" min="0" max="249" inputmode="numeric" />
+        <input id="markerCm" type="number" value="17" step="0.1" inputmode="decimal" />
+      </div>
+      <p><a id="markerLink" href="#" download="marker.svg">Скачать маркер для печати (SVG)</a> <small>Распечатайте без масштабирования и измерьте чёрный квадрат линейкой.</small></p>
+      <label for="width">Разрешение обработки (ширина, px). Меньше = быстрее, больше = дальше видно маркер</label>
+      <select id="width">
+        <option value="320">320 (Galaxy A51 и слабее)</option>
+        <option value="480" selected>480</option>
+        <option value="640">640</option>
+      </select>
+      <label for="hfov">Угол обзора камеры по горизонтали, ° (пусто = оценить по маркеру: покачайте телефон вокруг маркера)</label>
+      <input id="hfov" type="number" step="0.1" inputmode="decimal" placeholder="авто" />
+      <label for="detectEvery">Искать маркер во время трекинга: каждый N-й кадр</label>
+      <select id="detectEvery">
+        <option value="1">каждый кадр</option>
+        <option value="3" selected>каждый 3-й</option>
+        <option value="6">каждый 6-й</option>
+      </select>
+      <label for="correction">Когда маркер снова виден и найден дрейф</label>
+      <select id="correction">
+        <option value="smooth" selected>плавно перевести изображение (0,4 с)</option>
+        <option value="reset">сразу прыгнуть</option>
+      </select>
+      <div class="check"><input id="recImu" type="checkbox" /><label for="recImu">Записывать акселерометр и гироскоп (для исследования IMU)</label></div>
+      <div class="check">
+        <input id="recFrames" type="checkbox" />
+        <label for="recFrames">Записывать кадры камеры для тестового набора (серые, до 20 с). Я согласен: запись остаётся на телефоне, пока я сам не сохраню файл. Не снимайте людей и личные вещи.</label>
+      </div>
+      <button id="start" class="primary">Запустить камеру</button>
+      <pre id="log"></pre>
+      <p><small>Сборка прототипа visual-tracking · <a href="../">все прототипы</a></small></p>
+    </main>
+    <div id="cam">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+      <div id="status">…</div>
+      <div id="panel">
+        <button id="stop">Стоп</button>
+        <button id="reset">Сброс карты</button>
+        <button id="saveLog">Журнал (JSON)</button>
+        <button id="saveRec" disabled>Запись кадров</button>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

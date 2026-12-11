@@ -1,0 +1,51 @@
+// Reference transport, shared contract layer; no camera or engine dependencies.
+const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
+const gen=x=>Number.isSafeInteger(x)&&x>=0;
+const vec=(a,n,m)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(x=>Number.isFinite(x)&&Math.abs(x)<=m);
+const rigid=(t,q)=>vec(t,3,1000)&&vec(q,4,1)&&Math.abs(Math.hypot(...q)-1)<=1e-6;
+export class SdkTransportError extends Error{
+ constructor(code,retryable=false){super(code);this.code=code;this.retryable=retryable}
+}
+const fail=(code,retryable=false)=>{throw new SdkTransportError(code,retryable)};
+export const LOCAL_CONVENTION='ar-map/local-rh-y-up/v1';
+export function createAnchorClient({baseUrl,context,getToken,fetchImpl=globalThis.fetch,timeoutMs=10000}){
+ let u;try{u=new URL(baseUrl)}catch{fail('INVALID_ARGUMENT')}
+ if(u.username||u.password||u.search||u.hash||u.pathname!=='/'||!(u.protocol==='https:'||(u.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(u.hostname))))fail('INVALID_ARGUMENT');
+ if(!context||![context.spaceId,context.mapId,context.frameId,context.mapRevision].every(id)||!gen(context.generation)||typeof getToken!=='function'||typeof fetchImpl!=='function'||!Number.isInteger(timeoutMs)||timeoutMs<1||timeoutMs>60000)fail('INVALID_ARGUMENT');
+ const c=Object.freeze({...context});
+ const path=u.origin+'/v1/spaces/'+c.spaceId+'/maps/'+c.mapId+'/anchors';
+ async function request(url,options,signal){
+  if(signal?.aborted)fail('CANCELLED');
+  const deadline=AbortSignal.timeout(timeoutMs);
+  const combined=signal?AbortSignal.any([signal,deadline]):deadline;
+  try{
+   // Token provider must itself honor the supplied abort signal.
+   const token=await getToken(combined);
+   if(combined.aborted)fail(signal?.aborted?'CANCELLED':'NETWORK',!signal?.aborted);
+   if(typeof token!=='string'||token.length<43||token.length>128||/[^A-Za-z0-9_-]/.test(token))fail('UNAUTHORIZED');
+   const r=await fetchImpl(url,{...options,headers:{...options.headers,authorization:'Bearer '+token},redirect:'error',credentials:'omit',cache:'no-store',signal:combined});
+   if(combined.aborted)fail(signal?.aborted?'CANCELLED':'NETWORK',!signal?.aborted);
+   if(!r.ok){await r.body?.cancel();if(r.status===401||r.status===403)fail('UNAUTHORIZED');if(r.status===404)fail('NOT_FOUND');if(r.status===409)fail('CONFLICT');if(r.status===429)fail('RATE_LIMITED',true);if(r.status>=500)fail('NETWORK',true);fail('INVALID_ARGUMENT')}
+   if(!r.body)fail('INTERNAL');
+   const reader=r.body.getReader();let size=0;const chunks=[];
+   try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16384){await reader.cancel();fail('INTERNAL')}chunks.push(value)}}finally{reader.releaseLock()}
+   const bytes=new Uint8Array(size);let at=0;for(const chunk of chunks){bytes.set(chunk,at);at+=chunk.byteLength}
+   if(combined.aborted)fail(signal?.aborted?'CANCELLED':'NETWORK',!signal?.aborted);
+   try{return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes))}catch{fail('INTERNAL')}
+  }catch(e){if(signal?.aborted)fail('CANCELLED');if(deadline.aborted)fail('NETWORK',true);if(e instanceof SdkTransportError)throw e;fail('NETWORK',true)}
+ }
+ return Object.freeze({
+  async create(input,signal){
+   if(!input||!id(input.idempotencyKey)||!rigid(input.t,input.q))fail('INVALID_ARGUMENT');
+   const d=await request(path,{method:'POST',headers:{'content-type':'application/json','idempotency-key':input.idempotencyKey},body:JSON.stringify({schema:2,convention:'RH_Y_UP',frameId:c.frameId,mapRevision:c.mapRevision,generation:c.generation,t:input.t,q:input.q})},signal);
+   if(!d||!id(d.anchorId)||typeof d.replayed!=='boolean')fail('INTERNAL');return {anchorId:d.anchorId,replayed:d.replayed};
+  },
+  async resolve(anchorId,signal){
+   if(!id(anchorId))fail('INVALID_ARGUMENT');
+   const d=await request(path+'/'+anchorId,{method:'GET'},signal);
+   if(!d||d.schema!==2||d.convention!=='RH_Y_UP'||d.anchorId!==anchorId||d.spaceId!==c.spaceId||d.mapId!==c.mapId||!id(d.createdRevision)||!id(d.mapRevision)||!id(d.frameId)||typeof d.generation!=='string'||!/^(0|[1-9][0-9]*)$/.test(d.generation)||!gen(Number(d.generation))||!rigid(d.t,d.q)||d.covariance6!==null)fail('INTERNAL');
+   if(d.frameId!==c.frameId||d.mapRevision!==c.mapRevision||Number(d.generation)!==c.generation)fail('REVISION_MISMATCH');
+   return {id:anchorId,pose:{parent:{kind:'map',id:c.frameId,revision:c.mapRevision,convention:LOCAL_CONVENTION},child:{kind:'anchor',id:anchorId,revision:d.createdRevision,convention:LOCAL_CONVENTION},t:d.t,q:d.q},createdRevision:d.createdRevision,mapRevision:c.mapRevision,generation:c.generation,covariance6:null};
+  }
+ });
+}

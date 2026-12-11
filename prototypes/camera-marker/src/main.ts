@@ -467,7 +467,7 @@ $<HTMLInputElement>('roomFile').addEventListener('change', (ev) => {
     pipeline.bindings = r.markers;
     store.save(r);
     $<HTMLInputElement>('roomId').value = r.roomId;
-    log(`room ${r.roomId}: ${r.markers.filter((m) => m.status !== 'retired').length} marker(s), ${r.anchors.length} anchor(s)`);
+    log(`room ${r.roomId}: ${r.markers.filter((m) => m.status !== 'retired').length} marker(s), ${r.anchors.length} anchor(s) — unsigned file: untrusted until you confirm it is yours`);
   });
 });
 

@@ -1,6 +1,7 @@
 BEGIN;
 SET LOCAL ROLE ar_map_owner;
-SET LOCAL search_path=pg_catalog,ar_map,pg_temp;
+-- DDL creation namespace first; runtime functions retain pg_catalog first.
+SET LOCAL search_path=ar_map,pg_catalog,pg_temp;
 -- Space membership is global to a space, not a per-project ACL.
 -- Only a trusted administrator may share an existing space with another project.
 CREATE TABLE space_admin_events (

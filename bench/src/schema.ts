@@ -68,6 +68,15 @@ export interface RelocalizationRecord {
   /** From the start of the attempt (session ready) until a room frame is available. null on failure. */
   timeToRelocalizeMs: number | null;
   failureReason?: string;
+  /** Marker methods: markers whose estimates formed the accepted frame. */
+  markersUsed?: number;
+  /** Marker methods: markers seen but rejected as outliers (probably moved). */
+  markersRejected?: number;
+  /**
+   * Marker methods: true when ≥ 2 independent markers agreed. A frame from a
+   * single marker cannot detect that the marker itself was moved.
+   */
+  verified?: boolean;
 }
 
 export interface AnchorErrorRecord {
@@ -130,6 +139,53 @@ export interface PerfRecord {
   charging?: boolean;
   /** Battery temperature in °C, entered manually from `adb shell dumpsys battery`. */
   batteryTempC?: number;
+  /** How camera pixels reached the detector: WebXR sync readPixels, WebXR async (PBO + fence), or a plain <video>. */
+  cameraPath?: CameraPath;
+  /** Main-thread time spent getting one camera image to the detector, ms. */
+  cameraReadMsP50?: number;
+  cameraReadMsP95?: number;
+  /** Detector time per image (in the worker), ms. */
+  detectMsP50?: number;
+  detectMsP95?: number;
+  /** Images processed by the detector in the window. */
+  detectFrames?: number;
+}
+
+export type CameraPath = 'xr-sync' | 'xr-async' | 'video';
+export const CAMERA_PATHS: readonly CameraPath[] = ['xr-sync', 'xr-async', 'video'];
+
+export type MarkerSurface = 'floor' | 'wall' | 'free';
+
+/**
+ * Marker detection range: the phone is held still at a tape-measured
+ * distance from the marker for a fixed number of camera frames.
+ * Added 2026-12-11 (additive, schema stays v1; older analyzers reject it).
+ */
+export interface MarkerRangeRecord {
+  kind: 'marker-range';
+  v: typeof SCHEMA_VERSION;
+  runId: string;
+  t: string;
+  markerId: number;
+  /** Side of the black square, metres, measured on the print. */
+  sizeM: number;
+  surface: MarkerSurface;
+  /** Ground truth: camera → marker centre, metres, measured with a tape. */
+  distanceM: number;
+  /** Ground truth, optional: angle between the line of sight and the marker normal, degrees. */
+  viewAngleDeg?: number;
+  /** Detector input size (after downscaling), pixels. */
+  imageWidth: number;
+  imageHeight: number;
+  /** Images given to the detector during the hold. */
+  frames: number;
+  /** Images in which this marker id was found. */
+  detectedFrames: number;
+  /** Median distance estimated from the marker pose, metres (checks intrinsics/focal). */
+  distanceEstP50M?: number;
+  /** Where the intrinsics came from. */
+  intrinsics: 'xr-projection' | 'focal-estimate' | 'prior';
+  detectMsP50?: number;
 }
 
 export type BenchRecord =
@@ -138,6 +194,7 @@ export type BenchRecord =
   | AnchorErrorRecord
   | TapRepeatRecord
   | DriftRecord
-  | PerfRecord;
+  | PerfRecord
+  | MarkerRangeRecord;
 
 export type RecordKind = BenchRecord['kind'];

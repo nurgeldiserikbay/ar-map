@@ -17,9 +17,19 @@ import {
   type Pose,
   type Vec3,
 } from '../../marker-core/src/math.ts';
+import {
+  DEFAULT_TOLERANCE,
+  MarkerDriftMonitor,
+  activeBindings,
+  bindMarker,
+  relocalize,
+  setStatus,
+  type MarkerObservation,
+} from '../../marker-core/src/bindings.ts';
+import type { Surface } from '../../marker-core/src/surface.ts';
 import { PathLength, anchorErrorRoom, displacementToRoom } from './measure.ts';
 import { Recorder, isoNow, newId } from './recorder.ts';
-import { isValidId, type RoomStore, type StoredAnchor, type StoredRoom } from './store.ts';
+import { STORE_SCHEMA, isValidId, type RoomStore, type StoredAnchor, type StoredRoom } from './store.ts';
 
 export type Result = { ok: true; message: string } | { ok: false; message: string };
 const ok = (message: string): Result => ({ ok: true, message });
@@ -121,11 +131,12 @@ export class RoomController {
     this.frame = frame;
     if (!this.room) {
       this.room = {
-        schema: 1,
+        schema: STORE_SCHEMA,
         roomId: this.roomId,
         method: 'reference-points-2pt',
         createdAt: isoNow(this.now()),
         baselineM: baseline,
+        markers: [],
         anchors: [],
       };
       this.store.save(this.room);
@@ -155,32 +166,50 @@ export class RoomController {
   }
 
   /**
-   * A converged marker estimate (gravity-aligned marker frame in session
-   * coordinates, see marker.ts). Creates the room if none exists; otherwise
-   * relocalizes if the room has this marker attached and an attempt is open.
-   * Returns null when the estimate is not used (nothing to report).
+   * Converged marker estimates (gravity-aligned marker frames in session
+   * coordinates), one per marker id seen. Creates the room on the first marker
+   * if none exists; otherwise relocalizes by consensus of the bound markers
+   * (marker-core/bindings.ts). Markers that disagree with the consensus are
+   * marked `suspect`. Returns null when there is nothing to report.
    */
-  onMarkerEstimate(id: number, sizeM: number, sessionFromMarker: Pose, nowMs: number): Result | null {
+  onMarkerObservations(obs: readonly MarkerObservation[], nowMs: number, surfaceForNew: Surface = 'floor'): Result | null {
+    if (obs.length === 0) return null;
     if (!this.room) {
+      const first = obs[0]!;
+      const { bindings, binding } = bindMarker(
+        [],
+        { markerId: first.markerId, sizeM: first.sizeM, surface: surfaceForNew, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } },
+        isoNow(this.now()),
+      );
       this.room = {
-        schema: 1,
+        schema: STORE_SCHEMA,
         roomId: this.roomId,
         method: 'marker-aruco',
         createdAt: isoNow(this.now()),
         baselineM: 0,
-        marker: { id, sizeM, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } },
+        markers: bindings,
         anchors: [],
       };
-      this.frame = sessionFromMarker;
+      this.frame = first.sessionFromMarker;
       this.store.save(this.room);
-      return ok(`room "${this.roomId}" created on marker #${id}. Press "re-register" before measuring.`);
+      return ok(`room "${this.roomId}" created on marker #${binding.markerId} v${binding.version}. Press "re-register" before measuring.`);
     }
-    const m = this.room.marker;
-    if (!m || m.id !== id || this.frame) return null;
-    if (Math.abs(m.sizeM - sizeM) > 1e-6) {
-      return fail(`marker size ${(sizeM * 100).toFixed(1)} cm differs from the stored ${(m.sizeM * 100).toFixed(1)} cm`);
+    if (this.frame) return null;
+    const r = relocalize(this.room.markers, obs);
+    if (r.kind === 'none') {
+      if (r.sizeMismatch.length) {
+        return fail(`marker ${r.sizeMismatch.map((m) => `#${m.markerId}`).join(', ')}: printed size differs from the bound one`);
+      }
+      return null;
     }
-    this.frame = compose(sessionFromMarker, invert(m.roomFromMarker));
+    if (r.kind === 'conflict') {
+      return fail(
+        `markers ${r.used.map((m) => `#${m.markerId}`).join(', ')} disagree by up to ${(r.spreadM * 100).toFixed(0)} cm: one of them was moved. Show a third marker or re-bind.`,
+      );
+    }
+    this.frame = r.sessionFromRoom;
+    for (const o of r.outliers) this.room.markers = setStatus(this.room.markers, o.markerId, o.version, 'suspect');
+    if (r.outliers.length) this.store.save(this.room);
     if (this.attempt && !this.attempt.done) {
       this.attempt.done = true;
       this.attempt.success = true;
@@ -194,20 +223,66 @@ export class RoomController {
         sessionKind: this.attempt.sessionKind,
         success: true,
         timeToRelocalizeMs: Math.max(0, nowMs - this.attempt.startMs),
+        markersUsed: r.used.length,
+        markersRejected: r.outliers.length,
+        verified: r.verified,
       });
     }
-    return ok(`relocalized by marker #${id}`);
+    const used = r.used.map((m) => `#${m.markerId} v${m.version}`).join(', ');
+    let msg = `relocalized by marker ${used}`;
+    if (!r.verified) msg += ' — single marker, not verified: if it was moved, the whole room moved with it';
+    if (r.outliers.length) {
+      msg += `. Marker ${r.outliers.map((o) => `#${o.markerId} (off by ${(o.posM * 100).toFixed(0)} cm, ${o.yawDeg.toFixed(1)}°)`).join(', ')} marked suspect`;
+    }
+    return ok(msg);
   }
 
-  /** Remember where a printed marker lies in the current room frame, so later sessions can relocalize by it. */
-  attachMarker(id: number, sizeM: number, sessionFromMarker: Pose): Result {
+  /**
+   * Bind a printed marker to the current room frame, so later sessions (or
+   * another phone, via export) can relocalize by it. Re-binding the same id
+   * creates a new version and retires the old one.
+   */
+  attachMarker(id: number, sizeM: number, surface: Surface, sessionFromMarker: Pose): Result {
     if (!this.room || !this.frame) return fail('register the room frame first');
     if (!Number.isInteger(id) || id < 0 || !(sizeM > 0.02 && sizeM < 2)) return fail('invalid marker');
     const roomFromMarker = compose(invert(this.frame), sessionFromMarker);
-    this.room.marker = { id, sizeM, roomFromMarker };
+    const { bindings, binding } = bindMarker(this.room.markers, { markerId: id, sizeM, surface, roomFromMarker }, isoNow(this.now()));
+    this.room.markers = bindings;
+    this.drift.delete(id);
     this.store.save(this.room);
     const yawDeg = (yawOf(roomFromMarker.q) * 180) / Math.PI;
-    return ok(`marker #${id} attached at ${horizontalNorm(roomFromMarker.t).toFixed(2)} m from origin, yaw ${yawDeg.toFixed(1)}°`);
+    return ok(
+      `marker #${id} v${binding.version} (${surface}) bound at ${horizontalNorm(roomFromMarker.t).toFixed(2)} m from origin, yaw ${yawDeg.toFixed(1)}°; ${activeBindings(this.room.markers).length} active marker(s)`,
+    );
+  }
+
+  private drift = new Map<number, MarkerDriftMonitor>();
+
+  /**
+   * While the room frame is known, compare each visible bound marker with
+   * where it should be. A marker that keeps disagreeing is marked suspect
+   * (it was moved); a suspect one that agrees again is restored.
+   */
+  checkMarkers(obs: readonly MarkerObservation[]): Result | null {
+    if (!this.room || !this.frame) return null;
+    let res: Result | null = null;
+    for (const o of obs) {
+      const b = this.room.markers.find((x) => x.markerId === o.markerId && x.status !== 'retired');
+      if (!b || Math.abs(o.sizeM - b.sizeM) / b.sizeM > DEFAULT_TOLERANCE.sizeRel) continue;
+      let m = this.drift.get(b.markerId);
+      if (!m) this.drift.set(b.markerId, (m = new MarkerDriftMonitor()));
+      const d = m.push(b, this.frame, o);
+      if (d.state === 'moved' && b.status === 'active') {
+        this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'suspect');
+        this.store.save(this.room);
+        res = fail(`marker #${b.markerId} is ${(d.posM * 100).toFixed(0)} cm / ${d.yawDeg.toFixed(1)}° away from where it was bound: marked suspect. Re-bind it if it was moved on purpose.`);
+      } else if (d.state === 'consistent' && b.status === 'suspect') {
+        this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'active');
+        this.store.save(this.room);
+        res = ok(`marker #${b.markerId} agrees with the room again: restored`);
+      }
+    }
+    return res;
   }
 
   /** Update R1/R2 when the platform refines its map (XRAnchor poses). Does not create records. */

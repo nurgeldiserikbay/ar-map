@@ -5,12 +5,18 @@
  * deleted with one call (`deleteRoom`). Stored JSON is re-validated on load,
  * because localStorage can be edited or corrupted.
  */
+import { parseBinding, type MarkerBinding } from '../../marker-core/src/bindings.ts';
 import { poseIsFinite, type Pose } from '../../marker-core/src/math.ts';
 
-export const STORE_SCHEMA = 1 as const;
+/**
+ * 2 (2026-12-11): `marker` → versioned `markers[]` (marker-core/bindings.ts).
+ * Schema 1 rooms are migrated on load; saving writes schema 2.
+ */
+export const STORE_SCHEMA = 2 as const;
 const KEY_PREFIX = 'ar-map.proto.room.v1.';
 const ID_RE = /^[A-Za-z0-9_.:-]{1,100}$/;
 export const MAX_ANCHORS_PER_ROOM = 200;
+export const MAX_MARKERS_PER_ROOM = 64;
 
 export interface KV {
   getItem(key: string): string | null;
@@ -32,15 +38,6 @@ export interface StoredAnchor {
 export type RelocMethod = 'reference-points-2pt' | 'marker-aruco';
 export const RELOC_METHODS: readonly RelocMethod[] = ['reference-points-2pt', 'marker-aruco'];
 
-export interface StoredMarker {
-  /** ArUco id (dictionary ARUCO_MIP_36h12). */
-  id: number;
-  /** Side of the black square, metres, as measured on the print. */
-  sizeM: number;
-  /** Gravity-aligned marker frame expressed in the room frame. */
-  roomFromMarker: Pose;
-}
-
 export interface StoredRoom {
   schema: typeof STORE_SCHEMA;
   roomId: string;
@@ -49,8 +46,8 @@ export interface StoredRoom {
   createdAt: string;
   /** Horizontal R1–R2 distance at creation, metres (0 for marker-created rooms). Re-registration warns if it differs a lot. */
   baselineM: number;
-  /** Printed marker attached to this room, if any. Lets any room be relocalized by marker. */
-  marker?: StoredMarker;
+  /** Printed markers bound to this room, all versions (retired ones kept for traceability). */
+  markers: MarkerBinding[];
   anchors: StoredAnchor[];
 }
 
@@ -58,7 +55,7 @@ export function isValidId(id: string): boolean {
   return ID_RE.test(id);
 }
 
-function isPose(x: unknown): x is Pose {
+export function isPose(x: unknown): x is Pose {
   if (typeof x !== 'object' || x === null) return false;
   const p = x as { t?: unknown; q?: unknown };
   return (
@@ -80,8 +77,8 @@ export function parseRoom(json: string): StoredRoom | null {
     return null;
   }
   if (typeof x !== 'object' || x === null) return null;
-  const r = x as Partial<StoredRoom>;
-  if (r.schema !== STORE_SCHEMA || !RELOC_METHODS.includes(r.method as RelocMethod)) return null;
+  const r = x as Omit<Partial<StoredRoom>, 'schema'> & { schema?: number; marker?: unknown };
+  if ((r.schema !== 1 && r.schema !== STORE_SCHEMA) || !RELOC_METHODS.includes(r.method as RelocMethod)) return null;
   if (typeof r.roomId !== 'string' || !isValidId(r.roomId)) return null;
   if (typeof r.createdAt !== 'string' || typeof r.baselineM !== 'number' || !Number.isFinite(r.baselineM)) return null;
   if (!Array.isArray(r.anchors) || r.anchors.length > MAX_ANCHORS_PER_ROOM) return null;
@@ -94,13 +91,26 @@ export function parseRoom(json: string): StoredRoom | null {
     if (typeof s.createdAt !== 'string' || !isPose(s.poseRoom)) return null;
     anchors.push({ anchorId: s.anchorId, targetId: s.targetId, createdAt: s.createdAt, poseRoom: s.poseRoom });
   }
-  let marker: StoredMarker | undefined;
-  if (r.marker !== undefined) {
-    const m = r.marker as Partial<StoredMarker> | null;
-    if (!m || !Number.isInteger(m.id) || m.id! < 0 || m.id! > 1000) return null;
-    if (typeof m.sizeM !== 'number' || !(m.sizeM > 0.02 && m.sizeM < 2)) return null;
-    if (!isPose(m.roomFromMarker)) return null;
-    marker = { id: m.id!, sizeM: m.sizeM, roomFromMarker: m.roomFromMarker };
+  const markers: MarkerBinding[] = [];
+  if (r.schema === 1) {
+    // v1: at most one marker {id, sizeM, roomFromMarker}, always on the floor.
+    if (r.marker !== undefined) {
+      const m = r.marker as { id?: unknown; sizeM?: unknown; roomFromMarker?: unknown } | null;
+      const b = parseBinding(
+        m && { markerId: m.id, version: 1, sizeM: m.sizeM, surface: 'floor', roomFromMarker: m.roomFromMarker, boundAt: r.createdAt, status: 'active' },
+        isPose,
+      );
+      if (!b) return null;
+      markers.push(b);
+    }
+  } else {
+    if (!Array.isArray(r.markers) || r.markers.length > MAX_MARKERS_PER_ROOM) return null;
+    for (const m of r.markers as unknown[]) {
+      const b = parseBinding(m, isPose);
+      if (!b) return null;
+      if (markers.some((o) => o.markerId === b.markerId && (o.version === b.version || (o.status !== 'retired' && b.status !== 'retired')))) return null;
+      markers.push(b);
+    }
   }
   return {
     schema: STORE_SCHEMA,
@@ -108,9 +118,14 @@ export function parseRoom(json: string): StoredRoom | null {
     method: r.method as RelocMethod,
     createdAt: r.createdAt,
     baselineM: r.baselineM,
-    ...(marker ? { marker } : {}),
+    markers,
     anchors,
   };
+}
+
+/** Room as portable JSON (no images, no location): lets another phone use the same markers and anchors. */
+export function exportRoom(room: StoredRoom): string {
+  return JSON.stringify(room);
 }
 
 export class RoomStore {

@@ -136,40 +136,96 @@ describe('RoomController: create → persist → relocalize → measure', () => 
   });
 });
 
-describe('RoomController: printed marker', () => {
-  // Marker lying on the floor in the room at (0.8, 0, 0.5), printed +X along room yaw 0.3 rad.
-  const roomFromMarker: Pose = { t: [0.8, 0, 0.5], q: qFromYaw(0.3) };
+describe('RoomController: printed markers', () => {
+  // Markers in the room (ground truth): A on the floor, B on the floor, C on a wall. Gravity-aligned frames.
+  const mA: Pose = { t: [0.8, 0, 0.5], q: qFromYaw(0.3) };
+  const mB: Pose = { t: [2.5, 0, -1.0], q: qFromYaw(-0.7) };
+  const mC: Pose = { t: [0, 1.4, -2.0], q: qFromYaw(0) };
+  const obs = (markerId: number, sessionFromMarker: Pose, sizeM = 0.17) => ({ markerId, sizeM, sessionFromMarker });
 
-  it('attaches a marker to a reference-point room and relocalizes by it after restart', () => {
-    const kv = new MemoryKV();
+  function roomWithMarkers(kv: MemoryKV) {
     const A: Pose = { t: [0.4, -1.4, -0.3], q: qFromYaw(0.8) };
     const s1 = setup(kv, 'run-1');
     s1.c.onSessionStart(0);
     s1.c.setMark('R1', apply(A, R1), 0);
     s1.c.setMark('R2', apply(A, R2), 0);
     s1.c.createAnchor('T1', apply(A, T1));
-    expect(s1.c.attachMarker(0, 0.17, compose(A, roomFromMarker)).message).toMatch(/attached/);
+    expect(s1.c.attachMarker(0, 0.17, 'floor', compose(A, mA)).message).toMatch(/#0 v1 \(floor\) bound/);
+    expect(s1.c.attachMarker(1, 0.17, 'floor', compose(A, mB)).ok).toBe(true);
+    expect(s1.c.attachMarker(2, 0.17, 'wall', compose(A, mC)).message).toMatch(/3 active/);
     s1.c.onSessionEnd();
+  }
 
+  it('relocalizes by one marker after restart, but reports it as unverified', () => {
+    const kv = new MemoryKV();
+    roomWithMarkers(kv);
     const B: Pose = { t: [-1, -1.5, 2], q: qFromYaw(-2.0) };
     const s2 = setup(kv, 'run-2');
     s2.c.onSessionStart(1000);
-    expect(s2.c.onMarkerEstimate(5, 0.17, compose(B, roomFromMarker), 1500)).toBeNull(); // other id: ignored
-    expect(s2.c.onMarkerEstimate(0, 0.2, compose(B, roomFromMarker), 1500)!.ok).toBe(false); // wrong size
-    expect(s2.c.onMarkerEstimate(0, 0.17, compose(B, roomFromMarker), 2200)!.ok).toBe(true);
+    expect(s2.c.onMarkerObservations([obs(5, compose(B, mA))], 1500)).toBeNull(); // unknown id: ignored
+    expect(s2.c.onMarkerObservations([obs(0, compose(B, mA), 0.2)], 1500)!.ok).toBe(false); // wrong size
+    const r = s2.c.onMarkerObservations([obs(0, compose(B, mA))], 2200)!;
+    expect(r.ok).toBe(true);
+    expect(r.message).toMatch(/not verified/);
     const shown = s2.c.anchorsInSession()[0]!.pose.t;
     apply(B, T1).forEach((v, i) => expect(shown[i]).toBeCloseTo(v, 9));
-    const reloc = s2.rec.all().find((r) => r.kind === 'reloc');
-    expect(reloc).toMatchObject({ success: true, timeToRelocalizeMs: 1200 });
+    const reloc = s2.rec.all().find((x) => x.kind === 'reloc');
+    expect(reloc).toMatchObject({ success: true, timeToRelocalizeMs: 1200, markersUsed: 1, markersRejected: 0, verified: false });
+    parseJsonl(s2.rec.toJsonl()); // still valid bench records
+  });
+
+  it('a moved marker does not move the room: it is outvoted and marked suspect', () => {
+    const kv = new MemoryKV();
+    roomWithMarkers(kv);
+    const B: Pose = { t: [-1, -1.5, 2], q: qFromYaw(-2.0) };
+    const s2 = setup(kv, 'run-2');
+    s2.c.onSessionStart(1000);
+    const movedA: Pose = { t: [1.2, 0, 0.6], q: qFromYaw(0.5) }; // somebody pushed marker 0
+    const r = s2.c.onMarkerObservations([obs(0, compose(B, movedA)), obs(1, compose(B, mB)), obs(2, compose(B, mC))], 2000)!;
+    expect(r.message).toMatch(/#0 \(off by/);
+    const shown = s2.c.anchorsInSession()[0]!.pose.t;
+    apply(B, T1).forEach((v, i) => expect(shown[i]).toBeCloseTo(v, 9));
+    expect(s2.store.load('room-a')!.markers.find((m) => m.markerId === 0)!.status).toBe('suspect');
+    expect(s2.rec.all().find((x) => x.kind === 'reloc')).toMatchObject({ markersUsed: 2, markersRejected: 1, verified: true });
+  });
+
+  it('detects a marker moved during the session and restores it when it is back', () => {
+    const kv = new MemoryKV();
+    roomWithMarkers(kv);
+    const s2 = setup(kv, 'run-2');
+    const B: Pose = { t: [0, 0, 0], q: qFromYaw(0) };
+    s2.c.onSessionStart(0);
+    s2.c.onMarkerObservations([obs(1, compose(B, mB)), obs(2, compose(B, mC))], 100);
+    const moved: Pose = { t: [2.6, 0, -0.9], q: qFromYaw(-0.7) };
+    let r = null;
+    for (let i = 0; i < 5; i++) r = s2.c.checkMarkers([obs(1, compose(B, moved))]) ?? r;
+    expect(r!.ok).toBe(false);
+    expect(s2.store.load('room-a')!.markers.find((m) => m.markerId === 1)!.status).toBe('suspect');
+    for (let i = 0; i < 5; i++) r = s2.c.checkMarkers([obs(1, compose(B, mB))]) ?? r;
+    expect(r!.message).toMatch(/restored/);
+  });
+
+  it('re-binding creates a new version and retires the old one', () => {
+    const kv = new MemoryKV();
+    roomWithMarkers(kv);
+    const s2 = setup(kv, 'run-2');
+    s2.c.onSessionStart(0);
+    s2.c.onMarkerObservations([obs(1, mB), obs(2, mC)], 100);
+    expect(s2.c.attachMarker(0, 0.17, 'floor', { t: [1, 0, 1], q: qFromYaw(0) }).message).toMatch(/#0 v2/);
+    const m0 = s2.store.load('room-a')!.markers.filter((m) => m.markerId === 0);
+    expect(m0.map((m) => [m.version, m.status])).toEqual([
+      [1, 'retired'],
+      [2, 'active'],
+    ]);
   });
 
   it('creates a room on a marker when none exists', () => {
     const { c, store } = setup();
     c.onSessionStart(0);
     const S: Pose = { t: [0.5, -1.3, 0.2], q: qFromYaw(1.0) };
-    expect(c.onMarkerEstimate(3, 0.17, S, 10)!.message).toMatch(/created on marker #3/);
+    expect(c.onMarkerObservations([obs(3, S)], 10)!.message).toMatch(/created on marker #3 v1/);
     expect(store.load('room-a')?.method).toBe('marker-aruco');
-    expect(store.load('room-a')?.marker?.id).toBe(3);
+    expect(store.load('room-a')?.markers[0]?.markerId).toBe(3);
     expect(c.frame).toEqual(S);
   });
 });
@@ -190,6 +246,16 @@ describe('store validation', () => {
     const badMarker = { ...badQuat, anchors: [], marker: { id: -1, sizeM: 0.17, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } } };
     expect(parseRoom(JSON.stringify(badMarker))).toBeNull();
     const goodMarker = { ...badMarker, marker: { id: 4, sizeM: 0.17, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } } };
-    expect(parseRoom(JSON.stringify(goodMarker))?.marker?.id).toBe(4);
+    // Schema 1 rooms are migrated to versioned bindings.
+    const migrated = parseRoom(JSON.stringify(goodMarker))!;
+    expect(migrated.schema).toBe(2);
+    expect(migrated.markers).toEqual([
+      { markerId: 4, version: 1, sizeM: 0.17, surface: 'floor', roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] }, boundAt: 'x', status: 'active' },
+    ]);
+    // Schema 2: duplicate active versions of one id are rejected.
+    const dup = { ...migrated, markers: [migrated.markers[0], { ...migrated.markers[0], version: 2 }] };
+    expect(parseRoom(JSON.stringify(dup))).toBeNull();
+    expect(parseRoom(JSON.stringify({ ...dup, markers: [{ ...migrated.markers[0], status: 'retired' }, dup.markers[1]] }))?.markers).toHaveLength(2);
+    expect(parseRoom(JSON.stringify({ ...migrated, markers: [{ ...migrated.markers[0], surface: 'ceiling' }] }))).toBeNull();
   });
 });

@@ -1,5 +1,5 @@
 /** Synthetic scene helpers shared by the tests: exact pinhole projection in WebXR view axes. */
-import { apply, cross, invert, norm, quatFromMatrix, scale, type Pose, type Vec3 } from '../src/math.ts';
+import { apply, compose, cross, invert, norm, qRotate, quatFromMatrix, scale, type Pose, type Vec3 } from '../src/math.ts';
 import { markerCorners, type Intrinsics, type Pt } from '../src/pose.ts';
 import { gauss } from '../../../bench/src/synthetic.ts';
 
@@ -59,4 +59,43 @@ export function cornersPx(K: Intrinsics, frameFromView: Pose, frameFromMarker: P
 export function percentile(xs: number[], p: number): number {
   const s = [...xs].sort((a, b) => a - b);
   return s[Math.min(s.length - 1, Math.max(0, Math.ceil((p / 100) * s.length) - 1))]!;
+}
+
+/**
+ * Render a grey RGBA image of a marker (with its white quiet zone) on a grey
+ * background by casting a ray through every pixel. Camera pose in WebXR view
+ * axes. No blur, no noise: detection range from this is an upper bound.
+ */
+export function renderMarker(K: Intrinsics, frameFromView: Pose, frameFromMarker: Pose, sizeM: number, grid: number[][]): Uint8ClampedArray {
+  const n = grid.length;
+  const img = new Uint8ClampedArray(K.width * K.height * 4);
+  const markerFromView = compose(invert(frameFromMarker), frameFromView);
+  const o = markerFromView.t;
+  const h = sizeM / 2;
+  const quiet = sizeM / n; // one module of white around the black border
+  for (let v = 0; v < K.height; v++) {
+    for (let u = 0; u < K.width; u++) {
+      const dv: Vec3 = [(u + 0.5 - K.cx) / K.fx, -(v + 0.5 - K.cy) / K.fy, -1];
+      const d = qRotate(markerFromView.q, dv);
+      let g = 150;
+      if (Math.abs(d[2]) > 1e-12) {
+        const lam = -o[2] / d[2];
+        if (lam > 0) {
+          const x = o[0] + lam * d[0];
+          const y = o[1] + lam * d[1];
+          if (Math.abs(x) <= h && Math.abs(y) <= h) {
+            const c = Math.min(n - 1, Math.floor(((x + h) / sizeM) * n));
+            const r = Math.min(n - 1, Math.floor(((h - y) / sizeM) * n));
+            g = grid[r]![c] ? 235 : 20;
+          } else if (Math.abs(x) <= h + quiet && Math.abs(y) <= h + quiet) {
+            g = 235;
+          }
+        }
+      }
+      const k = (v * K.width + u) * 4;
+      img[k] = img[k + 1] = img[k + 2] = g;
+      img[k + 3] = 255;
+    }
+  }
+  return img;
 }

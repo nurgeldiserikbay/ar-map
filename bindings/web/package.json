@@ -1,0 +1,25 @@
+{
+  "name": "@ar-map/core-wasm",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WebAssembly build of the portable C++20 core (core/, C ABI v1) with a typed TypeScript adapter and an on-device conformance page",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build:wasm": "scripts/build-wasm.sh",
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "e2e": "vitest run --config vitest.e2e.config.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.0.0",
+    "vitest": "^5.1.0"
+  }
+}

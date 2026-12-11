@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- 'wasm-unsafe-eval' is the narrow CSP permission to compile WebAssembly; it does not allow eval(). -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'" />
+    <title>AR Map · ядро C++ в WebAssembly</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color-scheme: dark; }
+      body { margin: 0; background: #111; color: #eee; }
+      main { padding: 16px; max-width: 640px; margin: 0 auto; }
+      button { font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #2563eb; background: #2563eb; color: #eee; margin: 4px 4px 4px 0; }
+      table { border-collapse: collapse; width: 100%; font-size: 13px; }
+      td, th { border-bottom: 1px solid #333; padding: 4px; text-align: left; }
+      .ok { color: #4ade80; } .fail { color: #f87171; }
+      pre { white-space: pre-wrap; font-size: 12px; background: #000; padding: 8px; border-radius: 8px; max-height: 260px; overflow: auto; }
+      small { color: #aaa; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h2>Ядро C++20 в WebAssembly</h2>
+      <p>Проверка, что общее ядро (<code>core/</code>, C ABI v1) работает в браузере этого телефона: контрольные векторы систем координат, сверка с TypeScript-реализацией прототипов и скорость вызовов. Камера и сеть не используются.</p>
+      <div id="summary">Загрузка…</div>
+      <h3>Контрольные векторы</h3>
+      <table id="vectors"><tr><th>вектор</th><th>ошибка</th><th>допуск</th><th></th></tr></table>
+      <h3>Сверка с TypeScript</h3>
+      <div id="cross"></div>
+      <h3>Скорость вызова, нс</h3>
+      <table id="timing"><tr><th>операция</th><th>WASM</th><th>TS</th></tr></table>
+      <p><button id="copy" disabled>Скопировать отчёт (JSON)</button> <button id="rerun" disabled>Повторить</button></p>
+      <pre id="report"></pre>
+      <p><small><a href="../">← все прототипы</a></small></p>
+    </main>
+    <script type="module" src="./demo/main.ts"></script>
+  </body>
+</html>

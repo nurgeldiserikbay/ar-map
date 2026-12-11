@@ -3,6 +3,7 @@ import {createHash,timingSafeEqual} from 'node:crypto';
 import {submitMap,IngestionError} from './ingestion.mjs';
 import {submitAnchor,getAnchor} from './anchors.mjs';
 import {revokeOwnSession} from './sessions.mjs';
+import {administerSpace} from './spaces.mjs';
 import {manageMap} from './management.mjs';
 import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
@@ -34,6 +35,20 @@ export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
    if(req.url==='/v1/session'&&req.method==='DELETE'){
     const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
     await revokeOwnSession({db,token});res.writeHead(204);res.end();return;
+   }
+   const admin=/^\/v1\/spaces(?:\/([A-Za-z0-9_-]{1,80})(?:\/(maps|members)(?:\/([A-Za-z0-9_-]{1,80}))?)?)?$/.exec(req.url??'');
+   if(admin){
+    const [,spaceId,resource,targetId]=admin;
+    let action;
+    if(!spaceId&&req.method==='POST')action='create';
+    if(spaceId&&!resource&&req.method==='DELETE')action='revoke';
+    if(resource==='maps'&&!targetId&&req.method==='POST')action='map';
+    if(resource==='members'&&targetId&&req.method==='PUT')action='member';
+    if(resource==='members'&&targetId&&req.method==='DELETE')action='remove';
+    if(!action)fail(405,'METHOD');
+    const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
+    const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
+    json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
    }
    const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors)(?:\/([A-Za-z0-9_-]{1,80}))?$/.exec(req.url??'');
    if(!route)fail(404,'NOT_FOUND');

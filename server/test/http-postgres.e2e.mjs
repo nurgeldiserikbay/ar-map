@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
+import {mkdtemp,rm,readdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createFileBlobCache} from '../src/blob-cache.mjs';
 import {createDbPool,verifyDbRole} from '../src/postgres.mjs';
 import {createMapServer} from '../src/http.mjs';
 import {issueVerifiedSession} from '../src/sessions.mjs';
@@ -13,7 +17,9 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  await assert.rejects(api.query('SELECT * FROM ar_map.sessions'),{code:'42501'});
  const owner=await issueVerifiedSession({db:identity,principal:{projectId:'e2e',actorId:'owner'}});
  const player=await issueVerifiedSession({db:identity,principal:{projectId:'e2e',actorId:'player'}});
- const server=createMapServer({db:api});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const cacheDir=await mkdtemp(join(tmpdir(),'armap-e2e-blob-'));t.after(()=>rm(cacheDir,{recursive:true,force:true}));
+ const blobCache=await createFileBlobCache(cacheDir);
+ const server=createMapServer({db:api,blobCache});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r))});
  const base='http://127.0.0.1:'+server.address().port;
  async function call(path,token,method='GET',body,headers={}){
@@ -39,6 +45,8 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  const head=await call(path+'/head',player.token);assert.equal(head.status,200);
  assert.equal(head.headers.get('x-map-revision'),published.revisionId);
  const raw=Buffer.from(await head.arrayBuffer());assert.equal(raw.toString(),JSON.stringify(draft));assert.equal(head.headers.get('x-map-sha256'),createHash('sha256').update(raw).digest('hex'));
+ assert.equal((await readdir(cacheDir)).length,1);
+ const cached=await call(path+'/head',owner.token);assert.equal(cached.status,200);assert.deepEqual(Buffer.from(await cached.arrayBuffer()),raw);
  const context={spaceId,mapId,frameId,mapRevision:published.revisionId,generation:1};
  const client=createAnchorClient({baseUrl:base,context,getToken:async()=>player.token});
  const observer=createAnchorClient({baseUrl:base,context,getToken:async()=>owner.token});

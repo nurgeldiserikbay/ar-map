@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {submitMap,IngestionError} from './ingestion.mjs';
 import {submitAnchor,getAnchor} from './anchors.mjs';
+import {revokeOwnSession} from './sessions.mjs';
 import {manageMap} from './management.mjs';
 import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
@@ -30,6 +31,10 @@ export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
   active++;
   try{
    if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{status:'ok'});return}
+   if(req.url==='/v1/session'&&req.method==='DELETE'){
+    const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
+    await revokeOwnSession({db,token});res.writeHead(204);res.end();return;
+   }
    const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors)(?:\/([A-Za-z0-9_-]{1,80}))?$/.exec(req.url??'');
    if(!route)fail(404,'NOT_FOUND');
    const [,spaceId,mapId,action,anchorId]=route;

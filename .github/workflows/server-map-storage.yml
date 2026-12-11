@@ -36,6 +36,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_management_api.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/005_anchors.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_anchors.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/006_sessions.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/test_sessions.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

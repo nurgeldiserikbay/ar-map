@@ -1,0 +1,43 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL search_path=ar_map,pg_catalog;
+INSERT INTO projects(id) VALUES('p'),('q');
+INSERT INTO spaces(id,scope) VALUES('s','home');
+INSERT INTO project_spaces VALUES('p','s'),('q','s');
+INSERT INTO space_members VALUES('s','a','contributor'),('s','o','owner');
+INSERT INTO maps(space_id,id,frame_id) VALUES('s','m','f');
+INSERT INTO project_actors(project_id,actor_id,child_mode,adult_write_consent) VALUES('p','a',false,true),('p','o',false,true),('q','a',false,true);
+SET LOCAL ROLE ar_map_identity;
+SELECT ar_map.issue_session('p','a','sa',repeat('a',64),900);
+SELECT ar_map.issue_session('p','o','so',repeat('b',64),900);
+SELECT ar_map.issue_session('q','a','sq',repeat('c',64),900);
+RESET ROLE;
+SET LOCAL ROLE ar_map_api;
+DO $$
+DECLARE t double precision[]:=ARRAY[1.,2.,3.];q double precision[]:=ARRAY[0.,0.,0.,1.]; f jsonb;
+BEGIN
+ f:=ar_map.read_spatial_feed(repeat('a',64),'s','m',NULL,NULL,10);
+ IF f->>'status'<>'reset' OR f->>'cursor'<>'0' THEN RAISE EXCEPTION 'bootstrap';END IF;
+ PERFORM ar_map.ingest_candidate(repeat('a',64),'s','m','f',NULL,0,'device','k1','c1',convert_to('{}','UTF8'));
+ PERFORM ar_map.manage_review(repeat('b',64),'s','m','c1',true);
+ PERFORM ar_map.manage_publish(repeat('b',64),'s','m','c1',NULL,0,'r1');
+ f:=ar_map.read_spatial_feed(repeat('a',64),'s','m',0,0,10);
+ IF f->>'status'<>'reset' OR f->>'generation'<>'1' THEN RAISE EXCEPTION 'map change';END IF;
+ PERFORM ar_map.create_anchor(repeat('a',64),'s','m','f','r1',1,t,q,'ak','a1');
+ PERFORM ar_map.create_anchor(repeat('a',64),'s','m','f','r1',1,t,q,'ak','duplicate');
+ BEGIN PERFORM ar_map.create_anchor(repeat('a',64),'s','m','f','r1',1,t,q,'rollback','tmp');RAISE EXCEPTION 'rollback test' USING ERRCODE='P1234';EXCEPTION WHEN SQLSTATE 'P1234' THEN NULL;END;
+ PERFORM ar_map.mutate_anchor(repeat('a',64),'s','m','a1','r1',1,1,false,t,q);
+ PERFORM ar_map.mutate_anchor(repeat('a',64),'s','m','a1','r1',1,2,true,NULL,NULL);
+ f:=ar_map.read_spatial_feed(repeat('a',64),'s','m',1,0,2);
+ IF f->>'cursor'<>'2' OR f->>'hasMore'<>'true' OR f#>>'{events,0,kind}'<>'create' OR f#>>'{events,1,kind}'<>'update' THEN RAISE EXCEPTION 'first page';END IF;
+ f:=ar_map.read_spatial_feed(repeat('a',64),'s','m',1,2,10);
+ IF f->>'cursor'<>'3' OR f->>'hasMore'<>'false' OR f#>>'{events,0,kind}'<>'delete' THEN RAISE EXCEPTION 'second page';END IF;
+ f:=ar_map.read_spatial_feed(repeat('c',64),'s','m',1,0,10);
+ IF f->>'cursor'<>'0' OR jsonb_array_length(f->'events')<>0 THEN RAISE EXCEPTION 'project leak';END IF;
+ BEGIN PERFORM ar_map.read_spatial_feed(repeat('a',64),'s','m',1,4,10);RAISE EXCEPTION 'future cursor';EXCEPTION WHEN SQLSTATE '22023' THEN NULL;END;
+ BEGIN PERFORM 1 FROM ar_map.anchor_feed_events;RAISE EXCEPTION 'direct access';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ PERFORM ar_map.revoke_session(repeat('a',64));
+ BEGIN PERFORM ar_map.read_spatial_feed(repeat('a',64),'s','m',1,0,10);RAISE EXCEPTION 'revoked';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+END $$;
+RESET ROLE;
+ROLLBACK;

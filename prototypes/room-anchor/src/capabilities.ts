@@ -5,7 +5,7 @@
  */
 
 export const REQUIRED_FEATURES = ['hit-test', 'local-floor'] as const;
-export const OPTIONAL_FEATURES = ['anchors', 'dom-overlay'] as const;
+export const OPTIONAL_FEATURES = ['anchors', 'dom-overlay', 'camera-access'] as const;
 
 export interface DeviceInfo {
   model: string;

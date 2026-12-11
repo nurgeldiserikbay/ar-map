@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyze } from '../../../bench/src/analyze.ts';
 import { parseJsonl } from '../../../bench/src/validate.ts';
 import { RoomController } from '../src/controller.ts';
-import { apply, qFromYaw, type Pose, type Vec3 } from '../src/math.ts';
+import { apply, compose, qFromYaw, type Pose, type Vec3 } from '../src/math.ts';
 import { Recorder, makeRunRecord } from '../src/recorder.ts';
 import { MemoryKV, RoomStore, parseRoom } from '../src/store.ts';
 
@@ -136,6 +136,44 @@ describe('RoomController: create → persist → relocalize → measure', () => 
   });
 });
 
+describe('RoomController: printed marker', () => {
+  // Marker lying on the floor in the room at (0.8, 0, 0.5), printed +X along room yaw 0.3 rad.
+  const roomFromMarker: Pose = { t: [0.8, 0, 0.5], q: qFromYaw(0.3) };
+
+  it('attaches a marker to a reference-point room and relocalizes by it after restart', () => {
+    const kv = new MemoryKV();
+    const A: Pose = { t: [0.4, -1.4, -0.3], q: qFromYaw(0.8) };
+    const s1 = setup(kv, 'run-1');
+    s1.c.onSessionStart(0);
+    s1.c.setMark('R1', apply(A, R1), 0);
+    s1.c.setMark('R2', apply(A, R2), 0);
+    s1.c.createAnchor('T1', apply(A, T1));
+    expect(s1.c.attachMarker(0, 0.17, compose(A, roomFromMarker)).message).toMatch(/attached/);
+    s1.c.onSessionEnd();
+
+    const B: Pose = { t: [-1, -1.5, 2], q: qFromYaw(-2.0) };
+    const s2 = setup(kv, 'run-2');
+    s2.c.onSessionStart(1000);
+    expect(s2.c.onMarkerEstimate(5, 0.17, compose(B, roomFromMarker), 1500)).toBeNull(); // other id: ignored
+    expect(s2.c.onMarkerEstimate(0, 0.2, compose(B, roomFromMarker), 1500)!.ok).toBe(false); // wrong size
+    expect(s2.c.onMarkerEstimate(0, 0.17, compose(B, roomFromMarker), 2200)!.ok).toBe(true);
+    const shown = s2.c.anchorsInSession()[0]!.pose.t;
+    apply(B, T1).forEach((v, i) => expect(shown[i]).toBeCloseTo(v, 9));
+    const reloc = s2.rec.all().find((r) => r.kind === 'reloc');
+    expect(reloc).toMatchObject({ success: true, timeToRelocalizeMs: 1200 });
+  });
+
+  it('creates a room on a marker when none exists', () => {
+    const { c, store } = setup();
+    c.onSessionStart(0);
+    const S: Pose = { t: [0.5, -1.3, 0.2], q: qFromYaw(1.0) };
+    expect(c.onMarkerEstimate(3, 0.17, S, 10)!.message).toMatch(/created on marker #3/);
+    expect(store.load('room-a')?.method).toBe('marker-aruco');
+    expect(store.load('room-a')?.marker?.id).toBe(3);
+    expect(c.frame).toEqual(S);
+  });
+});
+
 describe('store validation', () => {
   it('ignores corrupted or tampered rooms', () => {
     expect(parseRoom('nope')).toBeNull();
@@ -149,5 +187,9 @@ describe('store validation', () => {
       anchors: [{ anchorId: 'a', targetId: 'T1', createdAt: 'x', poseRoom: { t: [0, 0, 0], q: [0, 0, 0, 2] } }],
     };
     expect(parseRoom(JSON.stringify(badQuat))).toBeNull();
+    const badMarker = { ...badQuat, anchors: [], marker: { id: -1, sizeM: 0.17, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } } };
+    expect(parseRoom(JSON.stringify(badMarker))).toBeNull();
+    const goodMarker = { ...badMarker, marker: { id: 4, sizeM: 0.17, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } } };
+    expect(parseRoom(JSON.stringify(goodMarker))?.marker?.id).toBe(4);
   });
 });

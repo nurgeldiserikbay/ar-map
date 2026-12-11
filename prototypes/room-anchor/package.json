@@ -5,7 +5,9 @@
   "description": "P0-02 vertical prototype: create, persist and re-find an anchor in one room (WebXR, Android Chrome)",
   "type": "module",
   "license": "UNLICENSED",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "dev": "vite --host",
     "dev:https": "vite --host --mode https",
@@ -15,6 +17,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "js-aruco2": "2.0.0",
     "three": "^0.187.0"
   },
   "devDependencies": {

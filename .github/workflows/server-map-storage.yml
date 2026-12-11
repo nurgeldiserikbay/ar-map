@@ -30,7 +30,9 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_map_storage.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/002_ingestion.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_ingestion.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/003_read_api.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/test_read_api.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test server/src/ingestion.test.mjs contracts/map-v1.test.mjs
+      - run: node --test server/src/*.test.mjs contracts/map-v1.test.mjs

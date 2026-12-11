@@ -1,0 +1,22 @@
+{
+  "name": "@ar-map/integration-tests",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cross-module tests: visual tracking → SDK web session → engine axes, and map → server (Postgres) → anchors-v2 → SDK → engine. SYNTHETIC camera data only.",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/pg": "^8.15.0",
+    "pg": "^8.16.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.0"
+  }
+}

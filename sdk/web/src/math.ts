@@ -33,3 +33,18 @@ export function normalizeAngle(a: number): number {
   else if (a > Math.PI) a -= 2 * Math.PI;
   return a;
 }
+
+export const IDENTITY_POSE: RigidPose = { t: [0, 0, 0], q: [0, 0, 0, 1] };
+
+/** a ∘ b: T_x_from_z = T_x_from_y ∘ T_y_from_z. */
+export function composePose(a: RigidPose, b: RigidPose): RigidPose {
+  const r = qRotate(a.q, b.t);
+  return { t: [a.t[0] + r[0], a.t[1] + r[1], a.t[2] + r[2]], q: qMul(a.q, b.q) };
+}
+
+/** T_y_from_x of T_x_from_y. */
+export function invertPose(p: RigidPose): RigidPose {
+  const qi: Quat = [-p.q[0], -p.q[1], -p.q[2], p.q[3]];
+  const t = qRotate(qi, p.t);
+  return { t: [-t[0], -t[1], -t[2]], q: qi };
+}

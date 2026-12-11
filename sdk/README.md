@@ -18,16 +18,19 @@
 | `capabilities()` | `capabilities()` | `Capabilities()` |
 | `subscribePose` / `subscribeState` → отписка | функция отписки | `IDisposable` |
 | `localize(input, signal)` | `Promise`, `AbortSignal` | `Task`, `CancellationToken` |
-| `createAnchor`, `resolveAnchor`, `nearbyAnchors`, `checkScene` | `UNSUPPORTED` | `Unsupported` |
+| `createAnchor`, `resolveAnchor` | anchors-v2 через транспорт `contracts/sdk-anchor-client.mjs`, если заданы `context` и `anchors`; иначе `UNSUPPORTED` | `Unsupported` (ещё не перенесено) |
+| `nearbyAnchors`, `checkScene` | `UNSUPPORTED` (на сервере нет) | `Unsupported` |
 | `stop()` | `Promise<void>`, повторный вызов безопасен | `StopAsync()` |
-| вход кадров (в контракте нет) | `push(FrameSample)`, `tick(ms)` | `Push(FrameSample)`, `Tick(ms)`, `Pump()` в `Update` |
+| вход провайдера (sdk-server-v1 §3) | `push(FrameSample)`, `tick(ms)` | `Push(FrameSample)`, `Tick(ms)`, `Pump()` в `Update` |
+| VO P0-07 как провайдер | `voFrameSample(out)`, `voCameraPose(out)` | нет |
 
 Правила одинаковые и проверены одинаковыми тестами:
 - **STANDARD**, когда платформа даёт трекинг мира (WebXR, другой SLAM, AR Foundation): поза комнаты держится, пока мир отслеживается. Потеря трекинга мира её сбрасывает, следующая фиксация открывает новую эпоху.
 - **LIGHT marker-relative** без трекинга мира: поза есть, только пока видна метка. После этого она держится `freezeMs` (300 мс) как `limited`, затем `lost`. Экстраполяции нет.
 - `calibrated: false`, `covariance6: null`. `consistent` означает согласие двух и более меток, а не подлинность.
 - Доставляется только последнее состояние и последняя поза. После `stop` обработчики не вызываются, ожидающий `localize` отменяется.
-- Серверные вызовы возвращают `UNSUPPORTED`. Сервер якорей (`anchors-v2`) уже есть, но клиент к нему — следующий шаг, после согласования формы входов (ниже).
+- **VO как STANDARD.** Визуальная одометрия P0-07 подаётся как трекинг мира: рамка сессии = рамка VO = рамка карты. Камеру игра ставит по `voCameraPose` через тот же `poseToEngine` (графическая камера −Z вперёд становится камерой движка +Z вперёд). Подробно: `docs/testing/cross-module.md`.
+- **Якоря (web).** С `context: MapContext` и `anchors` (транспорт из `createAnchorClient`) `createAnchor` шлёт `T_map_from_anchor` и сразу читает якорь обратно. `resolveAnchor` отклоняет запись другой ревизии или рамки (`REVISION_MISMATCH`). `stop()` обрывает запросы в полёте. Позу из рамки сессии переводит `anchorPoseFromSession`. FrameRef карты — `frameId`, а не `mapId`.
 
 Оси: обе игры (Babylon.js по умолчанию и Unity) левые, с +Y вверх и +Z вперёд, поэтому перевод один: `S = diag(1,1,-1)`, `t' = S t`, `q' = (-qx, -qy, qz, qw)`. Сцена Babylon с `useRightHandedSystem = true` использует `handedness: 'rh'`.
 
@@ -58,22 +61,18 @@ session.SubscribePose(e => {
 Перевести позу в свои игровые понятия (корень ёлки в virtual-world, `PlaceFrame` в PetFriend) игра делает у себя.
 
 ## Предложения к контракту (для ChatGPT)
-Что понадобилось обёрткам и чего нет в `sdk-v1.md`. Сейчас это закрыто минимальными типами с пометкой «чтение обёртки» (`sdk-types.ts`, `SdkTypes.cs`).
-1. **Форма `CapabilitySnapshot`.** Предлагаю `{ flags: Record<Flag, {status, reason?}>, mode, submode?, reason?, epoch }`.
-2. **Формы `LocalizationRequest`, `AnchorCreate`, `AnchorRecord`, `NearbyQuery`, `AnchorPage`, `SceneCheckRequest/Result`.** Сейчас они описаны только словами. Для `AnchorCreate` и `AnchorRecord` предлагаю взять поля из `anchors-v2.md` (`frameId`, `mapRevision`, `generation`, `convention`).
-3. **Вход провайдера.** Как платформа подаёт кадры и трекинг мира в сессию (`push(FrameSample)`). Сейчас это расширение обёртки.
-4. **Поток событий в Unity.** Контракт говорит «платформенные правила владения». Предлагаю записать в контракт, что в Unity события приходят только из `Pump()` на главном потоке.
-5. **Строка `convention`.** Обёртки пишут `ar-map/local-rh-y-up/v1`, а `anchors-v2` использует `RH_Y_UP`. Нужен один реестр имён.
-6. **Поза в осях движка.** Нужен ли в контракте готовый вывод в оси движка (`engine: 'lh-y-up'`), или перевод остаётся задачей обёртки.
+Пункты 1–6 закрыты в `docs/contracts/sdk-server-v1.md`. Web-обёртка переведена на эти формы (`MapContext`, `AnchorCreate`, `AnchorRecord`, `NOT_FOUND`, `NearbyQuery`, `SceneCheckRequest`). Unity ещё на старых типах, это следующий шаг.
 
 ## Ограничения
 - Не запускалось в играх и на телефонах.
 - Слой Unity (`UnityConvert`) в CI не компилируется, потому что нужна лицензия Unity. Локально он собран против заглушек UnityEngine.
 - В Unity нет согласия нескольких меток: `RoomFix.FromSingleMarker` всегда `unverified`.
+- Unity не переведена на `sdk-server-v1`: нет якорей и входа VO.
 - Подключение к PetFriend всё ещё упирается в ADR-043 в petfriend-docs («своя платформа позиционирования не строится»).
 
 ## Проверка
 ```bash
-cd sdk/web && npm ci && npm run typecheck && npm test        # 25 тестов
+cd sdk/web && npm ci && npm run typecheck && npm test        # 34 теста
 cd sdk/unity/CoreTests && dotnet test                         # 17 тестов
 ```
+Сквозные цепочки с сервером и Postgres: `tests/integration`, см. `docs/testing/cross-module.md`.

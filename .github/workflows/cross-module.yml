@@ -1,0 +1,68 @@
+name: Cross-module (VO → SDK → engine, map → server → anchors → SDK)
+on:
+  pull_request:
+    paths:
+      - 'sdk/web/**'
+      - 'prototypes/visual-tracking/src/**'
+      - 'prototypes/visual-tracking/sim/**'
+      - 'prototypes/visual-tracking/bench/**'
+      - 'prototypes/marker-core/src/**'
+      - 'contracts/**'
+      - 'server/**'
+      - 'tests/integration/**'
+      - '.github/workflows/cross-module.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'sdk/web/**'
+      - 'prototypes/visual-tracking/src/**'
+      - 'prototypes/visual-tracking/sim/**'
+      - 'prototypes/visual-tracking/bench/**'
+      - 'prototypes/marker-core/src/**'
+      - 'contracts/**'
+      - 'server/**'
+      - 'tests/integration/**'
+      - '.github/workflows/cross-module.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: armap
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: armap
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U armap -d armap"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: armap
+      PGPASSWORD: test-only-password
+      PGDATABASE: armap
+      # The Postgres chain must run here, never be skipped.
+      ARMAP_REQUIRE_DB: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply server migrations (all, in order)
+        run: for f in server/db/0*.sql; do echo "$f"; psql -q -v ON_ERROR_STOP=1 -f "$f"; done
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The simulator runs the real marker detector, which resolves js-aruco2 from marker-core.
+      - name: marker-core — install
+        working-directory: prototypes/marker-core
+        run: npm ci
+      - name: integration — install, typecheck, test
+        working-directory: tests/integration
+        run: |
+          npm ci
+          npm run typecheck
+          npm test

@@ -9,6 +9,7 @@ import {createDbPool,verifyDbRole} from '../src/postgres.mjs';
 import {createRequestGuard} from '../src/request-limits.mjs';
 import {createMapServer} from '../src/http.mjs';
 import {issueVerifiedSession} from '../src/sessions.mjs';
+import {createSpatialSyncClient} from '../../contracts/spatial-sync-client.mjs';
 import {createAnchorClient} from '../../contracts/sdk-anchor-client.mjs';
 test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, revocation',{timeout:45000},async t=>{
  const api=createDbPool(process.env.AR_MAP_TEST_API_URL),identity=createDbPool(process.env.AR_MAP_TEST_IDENTITY_URL);
@@ -61,6 +62,10 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  const context={spaceId,mapId,frameId,mapRevision:published.revisionId,generation:1};
  const client=createAnchorClient({baseUrl:base,context,getToken:async()=>player.token});
  const observer=createAnchorClient({baseUrl:base,context,getToken:async()=>owner.token});
+ const sync=createSpatialSyncClient({baseUrl:base,context,getToken:async()=>owner.token});t.after(()=>sync.close());
+ const playerSync=createSpatialSyncClient({baseUrl:base,context,getToken:async()=>player.token});t.after(()=>playerSync.close());
+ assert.deepEqual((await sync.refresh()).anchors,[]);
+ assert.deepEqual((await playerSync.refresh()).anchors,[]);
  const bootstrap=await checked(path+'/changes',owner.token,'GET',undefined,200);assert.equal(bootstrap.status,'reset');assert.equal(bootstrap.cursor,'0');
  const stream=await call(path+'/stream?generation=1&cursor=0',owner.token);
  assert.equal(stream.status,200);assert.match(stream.headers.get('content-type'),/text\/event-stream/);
@@ -72,15 +77,20 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  }
  assert.ok(event.includes(anchor.anchorId));await reader.cancel();
  assert.deepEqual((await observer.resolve(anchor.anchorId)).pose.t,[1,2,3]);
+ assert.equal((await sync.refresh()).anchors[0].id,anchor.anchorId);
  const patch={mapRevision:published.revisionId,generation:1,anchorVersion:'1',t:[2,3,4],q:[0,0,0,1]};
  const updates=await Promise.all([call(path+'/anchors/'+anchor.anchorId,player.token,'PATCH',patch),call(path+'/anchors/'+anchor.anchorId,player.token,'PATCH',patch)]);
  assert.deepEqual(updates.map(r=>r.status).sort(),[200,409]);await Promise.all(updates.map(r=>r.arrayBuffer()));
  assert.deepEqual((await observer.resolve(anchor.anchorId)).pose.t,[2,3,4]);
+ const synchronized=await sync.refresh();assert.deepEqual(synchronized.anchors[0].pose.t,[2,3,4]);assert.equal(synchronized.anchors[0].anchorVersion,'2');
+ assert.equal((await playerSync.refresh()).anchors.length,1);
  const changes=await checked(path+'/changes?generation=1&cursor=0',owner.token,'GET',undefined,200);
  assert.deepEqual(changes.events.map(e=>e.kind),['create','update']);
  await checked(path+'/anchors/'+anchor.anchorId,player.token,'DELETE',{mapRevision:published.revisionId,generation:1,anchorVersion:'2'},200);
  await assert.rejects(observer.resolve(anchor.anchorId),{code:'NOT_FOUND'});
+ assert.deepEqual((await sync.refresh()).anchors,[]);
  assert.equal((await call('/v1/session',player.token,'DELETE')).status,204);
  assert.equal((await call(path+'/head',player.token)).status,403);
  await assert.rejects(client.resolve(anchor.anchorId),{code:'UNAUTHORIZED'});
+ await assert.rejects(playerSync.refresh(),{code:'UNAUTHORIZED'});assert.deepEqual(playerSync.snapshot().anchors,[]);
 });

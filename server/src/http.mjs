@@ -1,20 +1,21 @@
 import {createServer} from 'node:http';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {submitMap,IngestionError} from './ingestion.mjs';
+import {manageMap} from './management.mjs';
 import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
 const digest=x=>createHash('sha256').update(x).digest('hex');
 const tokenOf=x=>typeof x==='string'&&/^Bearer [A-Za-z0-9_-]{43,128}$/.test(x)?x.slice(7):null;
 const json=(res,status,value)=>{const b=Buffer.from(JSON.stringify(value));res.writeHead(status,{'content-type':'application/json; charset=utf-8','content-length':b.length,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b)};
-async function bodyOf(req,deadlineMs){
+async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  const length=req.headers['content-length'];
- if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>MAX_MAP_BYTES))fail(413,'BODY_SIZE');
+ if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>maxBytes))fail(413,'BODY_SIZE');
  if(req.headers['content-encoding']&&req.headers['content-encoding']!=='identity')fail(415,'ENCODING');
  if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers['content-type']??''))fail(415,'CONTENT_TYPE');
  const chunks=[];let total=0;
  // Destroy stalled requests rather than leaving sockets occupied indefinitely.
  const timer=setTimeout(()=>req.destroy(),deadlineMs);
- try{for await(const chunk of req){total+=chunk.length;if(total>MAX_MAP_BYTES){req.destroy();fail(413,'BODY_SIZE')}chunks.push(chunk)}}
+ try{for await(const chunk of req){total+=chunk.length;if(total>maxBytes){req.destroy();fail(413,'BODY_SIZE')}chunks.push(chunk)}}
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
@@ -28,7 +29,7 @@ export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
   active++;
   try{
    if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{status:'ok'});return}
-   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head)$/.exec(req.url??'');
+   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback)$/.exec(req.url??'');
    if(!route)fail(404,'NOT_FOUND');
    const [,spaceId,mapId,action]=route;
    const authorization=req.headers.authorization,token=tokenOf(authorization);
@@ -39,6 +40,10 @@ export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
     const bytes=await bodyOf(req,bodyTimeoutMs);
     const result=await submitMap({db,authorization,spaceId,mapId,idempotencyKey:req.headers['idempotency-key'],generation:Number(gen),bytes});
     json(res,result.replayed?200:202,result);return;
+   }
+   if(['review','publish','rollback'].includes(action)&&req.method==='POST'){
+    const bytes=await bodyOf(req,bodyTimeoutMs,4096);
+    json(res,200,await manageMap({db,digest:digest(token),spaceId,mapId,action,bytes}));return;
    }
    if(action==='head'&&req.method==='GET'){
     let result;try{result=await db.query('SELECT * FROM ar_map.read_published_map($1,$2,$3)',[digest(token),spaceId,mapId])}

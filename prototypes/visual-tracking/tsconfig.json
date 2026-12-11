@@ -9,6 +9,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
+    "allowJs": true,
+    "checkJs": false,
     "types": ["node", "vite/client"]
   },
   "include": ["src", "sim", "test", "bench", "e2e", "vite.config.ts", "vitest.e2e.config.ts", "../marker-core/src/js-aruco2.d.ts"]

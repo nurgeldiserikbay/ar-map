@@ -13,7 +13,10 @@ npm run bench            # 11 синтетических сценариев → 
 npm run bench -- --quick walk-1m moved-marker
 npm run replay -- rec.vtrec     # запись с телефона через трекер в Node (без эталона)
 npm run build && npm run e2e    # headless Chromium с поддельной камерой (нужен Playwright)
+npm run mapbench                 # построение карт → bench/results/map-synthetic-<дата>.{md,json}
 npm run dev                      # http://localhost:5175
 ```
 
 Записи `.vtrec` содержат кадры камеры: только с согласия, только локально, в git не добавлять.
+
+Построение карт из трекинга и выгрузка в map-draft-v1: [docs/map-building.md](../../docs/map-building.md).

@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'bench/**'
+      - 'contracts/**'
+      - 'schemas/**'
+      - 'server/src/**'
       - 'prototypes/**'
       - 'core/**'
       - 'bindings/web/**'
@@ -13,6 +16,9 @@ on:
     branches: [main]
     paths:
       - 'bench/**'
+      - 'contracts/**'
+      - 'schemas/**'
+      - 'server/src/**'
       - 'prototypes/**'
       - 'core/**'
       - 'bindings/web/**'
@@ -84,6 +90,9 @@ jobs:
       - name: visual-tracking — quick synthetic bench (behaviour gates)
         working-directory: prototypes/visual-tracking
         run: npm run bench -- --quick --out "$RUNNER_TEMP/vt-bench" walk-1m low-texture wrong-marker moved-marker
+      - name: visual-tracking — map building quick bench (map-draft-v1, relocalisation)
+        working-directory: prototypes/visual-tracking
+        run: npm run mapbench -- --quick --out "$RUNNER_TEMP/vt-map" walk-1m
       - name: visual-tracking — end-to-end in headless Chromium with a fake camera
         working-directory: prototypes/visual-tracking
         run: |

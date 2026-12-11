@@ -25,7 +25,7 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
  let active=0;
  const server=createServer(async(req,res)=>{
@@ -33,7 +33,12 @@ export function createMapServer({db,blobCache=undefined,maxConcurrent=16,bodyTim
   res.setHeader('x-content-type-options','nosniff');
   if(active>=maxConcurrent){res.setHeader('connection','close');json(res,503,{code:'BUSY'});return}
   active++;
+  let handlerDone=false,responseDone=false,released=false;
+  const release=()=>{if(handlerDone&&responseDone&&!released){released=true;active--}};
+  const finished=()=>{responseDone=true;release()};
+  res.once('finish',finished);res.once('close',finished);
   try{
+   requestGuard?.peer(req.socket.remoteAddress);
    if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{status:'ok'});return}
    if(req.url==='/v1/session'&&req.method==='DELETE'){
     const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
@@ -50,6 +55,7 @@ export function createMapServer({db,blobCache=undefined,maxConcurrent=16,bodyTim
     if(resource==='members'&&targetId&&req.method==='DELETE')action='remove';
     if(!action)fail(405,'METHOD');
     const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
+    if(requestGuard)await requestGuard.actor(digest(token),'write');
     const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
     json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
    }
@@ -60,6 +66,7 @@ export function createMapServer({db,blobCache=undefined,maxConcurrent=16,bodyTim
    if(anchorId&&action!=='anchors')fail(404,'NOT_FOUND');
    const authorization=req.headers.authorization,token=tokenOf(authorization);
    if(!token)fail(401,'AUTH_REQUIRED');
+   if(requestGuard)await requestGuard.actor(digest(token),req.method==='GET'?'read':action==='drafts'?'upload':'write');
    if(action==='changes'&&req.method==='GET'&&!anchorId){
     json(res,200,await spatialFeed({db,digest:digest(token),spaceId,mapId,params:new URLSearchParams(queryString??'')}));return;
    }
@@ -96,10 +103,10 @@ export function createMapServer({db,blobCache=undefined,maxConcurrent=16,bodyTim
     res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':b.length,'x-map-revision':r.revision_id,'x-map-generation':generation,'x-map-sha256':r.digest,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b);return;
    }
    fail(405,'METHOD');
-  }catch(e){if(!res.destroyed&&!res.headersSent){res.setHeader('connection','close');json(res,e instanceof IngestionError?e.status:500,{code:e instanceof IngestionError?e.code:'INTERNAL'})}}
-  finally{active--}
+  }catch(e){if(!res.destroyed&&!res.headersSent){res.setHeader('connection','close');if(e instanceof IngestionError&&e.code==='RATE_LIMITED')res.setHeader('retry-after','60');json(res,e instanceof IngestionError?e.status:500,{code:e instanceof IngestionError?e.code:'INTERNAL'})}}
+  finally{handlerDone=true;if(res.destroyed||res.writableFinished)responseDone=true;release()}
  });
  server.headersTimeout=5000;server.requestTimeout=15000;server.keepAliveTimeout=2000;
- server.maxHeadersCount=32;
+ server.maxHeadersCount=32;server.maxConnections=256;server.maxRequestsPerSocket=100;server.setTimeout(15000,s=>s.destroy());
  return server;
 }

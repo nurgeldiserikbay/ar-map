@@ -32,8 +32,32 @@ export interface Metrics {
   driftEvents: { driftM: number; driftDeg: number; pathM: number; gapMs: number; accepted: boolean; trueErrBeforeM: number | null }[];
   frameMsP50: number;
   frameMsP95: number;
+  frameMsMax: number;
+  /** Frames per second the tracker alone could sustain at its mean frame time (1000 / mean), this machine. */
+  throughputFps: number;
   heapMaxMB: number;
+  /** Position error over frames posed WITHOUT the marker (map / relocalisation / inertial), metres. */
+  noMarkerAteRmsM: number;
+  noMarkerErrMaxM: number;
+  /** Rotation error over frames without the marker, mean degrees. */
+  noMarkerRotMeanDeg: number;
+  /** Every loss → recovery time, ms. */
+  recoveryMs: number[];
+  /** Largest map during the run. */
+  landmarksMax: number;
+  keyframesMax: number;
+  /** Rough in-memory size of the largest map (see MAP_BYTES_PER_LANDMARK), KB. */
+  mapKBEst: number;
+  /** Counts of tracker events over the run (initialized, lost, relocalized, loop-closed, …). */
+  events: Record<string, number>;
 }
+
+/**
+ * Bytes per landmark in the tracker's map: position 24 + descriptor 32 + ray
+ * accumulator 96 + bookkeeping ~64. An estimate for comparing runs, not a
+ * measured heap size (heapMaxMB is the measured Node heap).
+ */
+export const MAP_BYTES_PER_LANDMARK = 216;
 
 export interface Excursion {
   /** Seconds after the marker left the view that a pose was kept (until loss or re-acquisition). */
@@ -143,6 +167,14 @@ export function computeMetrics(run: RunResult): Metrics {
     });
 
   const times = fr.map((f) => f.out.timings.totalMs);
+  const usesMarkerF = (f: FrameRecord) => f.out.source === 'marker' || f.out.source === 'marker+map';
+  const noMk = withPose.filter((f) => !usesMarkerF(f));
+  const nmPe = noMk.map(posErr);
+  const nmRe = noMk.map(rotErr);
+  const events: Record<string, number> = {};
+  for (const f of fr) for (const e of f.out.events) events[e] = (events[e] ?? 0) + 1;
+  const landmarksMax = Math.max(0, ...fr.map((f) => f.out.stats.landmarks));
+  const meanMs = times.reduce((a, x) => a + x, 0) / Math.max(1, times.length);
   return {
     scenario: run.scenario,
     frames: fr.length,
@@ -163,6 +195,16 @@ export function computeMetrics(run: RunResult): Metrics {
     driftEvents,
     frameMsP50: pct(times, 50),
     frameMsP95: pct(times, 95),
+    frameMsMax: times.length ? Math.max(...times) : NaN,
+    throughputFps: meanMs > 0 ? 1000 / meanMs : NaN,
     heapMaxMB: run.heapMaxMB,
+    noMarkerAteRmsM: nmPe.length ? Math.sqrt(nmPe.reduce((a, x) => a + x * x, 0) / nmPe.length) : NaN,
+    noMarkerErrMaxM: nmPe.length ? Math.max(...nmPe) : NaN,
+    noMarkerRotMeanDeg: nmRe.length ? nmRe.reduce((a, x) => a + x, 0) / nmRe.length : NaN,
+    recoveryMs: recTimes,
+    landmarksMax,
+    keyframesMax: Math.max(0, ...fr.map((f) => f.out.stats.keyframes)),
+    mapKBEst: (landmarksMax * MAP_BYTES_PER_LANDMARK) / 1024,
+    events,
   };
 }

@@ -29,5 +29,31 @@ int main(){
  // Positive definite correlated innovation, analytic inverse of 2x2 block.
  c.v[1]=c.v[6]=.5;
  check(ar_cov_mahalanobis6(&c,r,&d)==AR_OK&&eq(d,13));
+ // Rank-one PSD with a very small leading diagonal and nonzero cross term:
+ // previous unpivoted LDL rejected this valid matrix.
+ ar_cov6 singular{};const double v[6]{1e-7,1,0,0,0,0};
+ for(int i=0;i<6;++i)for(int j=0;j<6;++j)singular.v[i*6+j]=v[i]*v[j];
+ check(ar_cov_validate(&singular)==AR_OK);
+ double rr[6]{2e-7,2,0,0,0,0};
+ check(ar_cov_mahalanobis_projected6(&singular,rr,1,1e-10,&d)==AR_OK&&eq(d,4));
+ rr[2]=.1;check(ar_cov_mahalanobis_projected6(&singular,rr,1,1e-5,&d)==AR_INVALID&&eq(d,4));
+ rr[2]=0;check(ar_cov_mahalanobis_projected6(&singular,rr,2,1e-10,&d)==AR_INVALID&&eq(d,4));
+ check(ar_cov_mahalanobis6(&singular,rr,&d)==AR_INVALID&&eq(d,4));
+ ar_cov6 zero{};check(ar_cov_mahalanobis_projected6(&zero,rr,1,1,&d)==AR_INVALID);
+ check(ar_cov_inverse(&p,&c,&out)==AR_OK&&ar_cov_transform(&inv,&c,&back)==AR_OK);
+ for(int i=0;i<36;++i)check(eq(out.v[i],back.v[i]));
+ // A polar/axial cross covariance changes sign under Unity reflection.
+ ar_cov6 mix{};for(int i=0;i<6;++i)mix.v[7*i]=2;
+ mix.v[3]=mix.v[18]=.7;
+ check(ar_cov_convert_basis(AR_LOCAL,AR_UNITY,&mix,&out)==AR_OK&&eq(out.v[3],-.7));
+ check(ar_cov_convert_basis(AR_UNITY,AR_LOCAL,&out,&back)==AR_OK);
+ for(int i=0;i<36;++i)check(eq(mix.v[i],back.v[i]));
+ // Eigen rank is independent of coordinate permutation and uniform scale.
+ for(double scale:{1e-200,1.0,1e200}){
+  ar_cov6 diag{};for(int i=0;i<5;++i)diag.v[7*i]=scale;
+  double scaled[6]{std::sqrt(scale),std::sqrt(scale),0,0,0,0};
+  check(ar_cov_mahalanobis_projected6(&diag,scaled,5,0,&d)==AR_OK&&eq(d,2));
+  diag.v[35]=-scale*.01;check(ar_cov_validate(&diag)==AR_INVALID);
+ }
  std::cout<<"uncertainty invariants passed\n";
 }

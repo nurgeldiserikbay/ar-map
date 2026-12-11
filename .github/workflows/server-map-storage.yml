@@ -50,6 +50,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_blob_metadata.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/012_resource_quotas.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_resource_quotas.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/013_request_limits.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/test_request_limits.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

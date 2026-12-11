@@ -1,5 +1,6 @@
 import {createServer} from 'node:http';
-import {createHash,timingSafeEqual} from 'node:crypto';
+import {createHash} from 'node:crypto';
+import {loadPublishedBlob} from './published-blob.mjs';
 import {submitMap,IngestionError} from './ingestion.mjs';
 import {submitAnchor,getAnchor} from './anchors.mjs';
 import {spatialFeed} from './spatial-feed.mjs';
@@ -24,7 +25,7 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
+export function createMapServer({db,blobCache=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
  let active=0;
  const server=createServer(async(req,res)=>{
@@ -91,14 +92,7 @@ export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
     json(res,200,await manageMap({db,digest:digest(token),spaceId,mapId,action,bytes}));return;
    }
    if(action==='head'&&req.method==='GET'){
-    let result;try{result=await db.query('SELECT * FROM ar_map.read_published_map($1,$2,$3)',[digest(token),spaceId,mapId])}
-    catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');fail(503,'UNAVAILABLE')}
-    if(result.rows.length===0)fail(404,'NOT_FOUND');
-    if(result.rows.length!==1)fail(503,'INTEGRITY');
-    const r=result.rows[0],b=r.body;
-    if(!Buffer.isBuffer(b)||b.length>MAX_MAP_BYTES||typeof r.digest!=='string'||!/^[0-9a-f]{64}$/.test(r.digest)||!timingSafeEqual(Buffer.from(digest(b)),Buffer.from(r.digest)))fail(503,'INTEGRITY');
-    const generation=String(r.generation);
-    if(typeof r.revision_id!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(r.revision_id)||!/^\d{1,19}$/.test(generation))fail(503,'INTEGRITY');
+    const r=await loadPublishedBlob({db,cache:blobCache,tokenDigest:digest(token),spaceId,mapId}),b=r.body,generation=r.generation;
     res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':b.length,'x-map-revision':r.revision_id,'x-map-generation':generation,'x-map-sha256':r.digest,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b);return;
    }
    fail(405,'METHOD');

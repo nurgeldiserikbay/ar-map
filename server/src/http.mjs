@@ -1,0 +1,61 @@
+import {createServer} from 'node:http';
+import {createHash,timingSafeEqual} from 'node:crypto';
+import {submitMap,IngestionError} from './ingestion.mjs';
+import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
+const fail=(status,code)=>{throw new IngestionError(status,code)};
+const digest=x=>createHash('sha256').update(x).digest('hex');
+const tokenOf=x=>typeof x==='string'&&/^Bearer [A-Za-z0-9_-]{43,128}$/.test(x)?x.slice(7):null;
+const json=(res,status,value)=>{const b=Buffer.from(JSON.stringify(value));res.writeHead(status,{'content-type':'application/json; charset=utf-8','content-length':b.length,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b)};
+async function bodyOf(req,deadlineMs){
+ const length=req.headers['content-length'];
+ if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>MAX_MAP_BYTES))fail(413,'BODY_SIZE');
+ if(req.headers['content-encoding']&&req.headers['content-encoding']!=='identity')fail(415,'ENCODING');
+ if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers['content-type']??''))fail(415,'CONTENT_TYPE');
+ const chunks=[];let total=0;
+ // Destroy stalled requests rather than leaving sockets occupied indefinitely.
+ const timer=setTimeout(()=>req.destroy(),deadlineMs);
+ try{for await(const chunk of req){total+=chunk.length;if(total>MAX_MAP_BYTES){req.destroy();fail(413,'BODY_SIZE')}chunks.push(chunk)}}
+ finally{clearTimeout(timer)}
+ return Buffer.concat(chunks,total);
+}
+export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
+ if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
+ let active=0;
+ const server=createServer(async(req,res)=>{
+  res.setHeader('cache-control','no-store');
+  res.setHeader('x-content-type-options','nosniff');
+  if(active>=maxConcurrent){res.setHeader('connection','close');json(res,503,{code:'BUSY'});return}
+  active++;
+  try{
+   if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{status:'ok'});return}
+   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head)$/.exec(req.url??'');
+   if(!route)fail(404,'NOT_FOUND');
+   const [,spaceId,mapId,action]=route;
+   const authorization=req.headers.authorization,token=tokenOf(authorization);
+   if(!token)fail(401,'AUTH_REQUIRED');
+   if(action==='drafts'&&req.method==='POST'){
+    const gen=req.headers['x-map-generation'];
+    if(typeof gen!=='string'||!/^\d{1,16}$/.test(gen)||!Number.isSafeInteger(Number(gen)))fail(400,'GENERATION');
+    const bytes=await bodyOf(req,bodyTimeoutMs);
+    const result=await submitMap({db,authorization,spaceId,mapId,idempotencyKey:req.headers['idempotency-key'],generation:Number(gen),bytes});
+    json(res,result.replayed?200:202,result);return;
+   }
+   if(action==='head'&&req.method==='GET'){
+    let result;try{result=await db.query('SELECT * FROM ar_map.read_published_map($1,$2,$3)',[digest(token),spaceId,mapId])}
+    catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');fail(503,'UNAVAILABLE')}
+    if(result.rows.length===0)fail(404,'NOT_FOUND');
+    if(result.rows.length!==1)fail(503,'INTEGRITY');
+    const r=result.rows[0],b=r.body;
+    if(!Buffer.isBuffer(b)||b.length>MAX_MAP_BYTES||typeof r.digest!=='string'||!/^[0-9a-f]{64}$/.test(r.digest)||!timingSafeEqual(Buffer.from(digest(b)),Buffer.from(r.digest)))fail(503,'INTEGRITY');
+    const generation=String(r.generation);
+    if(typeof r.revision_id!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(r.revision_id)||!/^\d{1,19}$/.test(generation))fail(503,'INTEGRITY');
+    res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':b.length,'x-map-revision':r.revision_id,'x-map-generation':generation,'x-map-sha256':r.digest,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b);return;
+   }
+   fail(405,'METHOD');
+  }catch(e){if(!res.destroyed&&!res.headersSent){res.setHeader('connection','close');json(res,e instanceof IngestionError?e.status:500,{code:e instanceof IngestionError?e.code:'INTERNAL'})}}
+  finally{active--}
+ });
+ server.headersTimeout=5000;server.requestTimeout=15000;server.keepAliveTimeout=2000;
+ server.maxHeadersCount=32;
+ return server;
+}

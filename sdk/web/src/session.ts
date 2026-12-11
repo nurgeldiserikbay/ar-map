@@ -18,10 +18,13 @@
  *  - Bounded queue: events are delivered asynchronously, latest wins; no
  *    callbacks after stop(); stop() is idempotent; pending localize() calls
  *    are cancelled.
- * Server-backed calls (anchors, nearby, scene check) are UNSUPPORTED here:
- * the HTTP API and the common SDK wrapper belong to ChatGPT's area.
+ * Server anchors (sdk-server-v1): with a MapContext and an anchor transport
+ * (ChatGPT's reference client contracts/sdk-anchor-client.mjs, or any object
+ * of the same shape) createAnchor / resolveAnchor go to the anchors-v2 API,
+ * bound to that context; without them they are UNSUPPORTED. Nearby and scene
+ * check stay UNSUPPORTED until the server has them (no fake results).
  */
-import { isRigid, type RigidPose } from './math.ts';
+import { composePose, invertPose, isRigid, type RigidPose } from './math.ts';
 import {
   ArMapSdkError,
   type AnchorCreate,
@@ -35,7 +38,9 @@ import {
   type CapabilityFlag,
   type CapabilitySnapshot,
   type FrameRef,
+  type MapContext,
   type PoseEstimate,
+  type SDKErrorCode,
   type TrackingState,
 } from './sdk-types.ts';
 
@@ -57,9 +62,24 @@ export interface FrameSample {
   fix: RoomFix;
 }
 
+/**
+ * Anchor transport bound to one MapContext: the shape of createAnchorClient()
+ * in contracts/sdk-anchor-client.mjs (ChatGPT). Errors carry a `code` of the
+ * contract's SDKError and `retryable`.
+ */
+export interface AnchorTransport {
+  create(input: { idempotencyKey: string; t: [number, number, number]; q: [number, number, number, number] }, signal?: AbortSignal): Promise<{ anchorId: string; replayed: boolean }>;
+  resolve(anchorId: string, signal?: AbortSignal): Promise<AnchorRecord>;
+}
+
 export interface MarkerSessionOptions {
-  mapId: string;
-  mapRevision: string;
+  /** Legacy local marker session: mapId doubles as an ephemeral frame id (sdk-server-v1 §2); nothing can be persisted. */
+  mapId?: string;
+  mapRevision?: string;
+  /** Server map context. Required for anchors; the map FrameRef id is then context.frameId. */
+  context?: MapContext;
+  /** Anchor transport created for the same context. */
+  anchors?: AnchorTransport;
   /** true: the platform supplies 6DoF world tracking (STANDARD); false: plain camera (LIGHT marker-relative). */
   worldTracking: boolean;
   /** LIGHT: how long the last marker pose is held after the marker leaves view, ms. Default 300. */
@@ -74,6 +94,23 @@ export interface MarkerSessionOptions {
 
 type PoseHandler = (p: PoseEstimate) => void;
 type StateHandler = (s: TrackingState) => void;
+
+const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const CODES: ReadonlySet<string> = new Set<SDKErrorCode>([
+  'UNSUPPORTED', 'PERMISSION_DENIED', 'TRACKING_LOST', 'REVISION_MISMATCH', 'CONFLICT', 'UNAUTHORIZED', 'RATE_LIMITED', 'NETWORK', 'INVALID_ARGUMENT', 'NOT_FOUND', 'CANCELLED', 'INTERNAL',
+]);
+
+/**
+ * T_map_from_anchor for AnchorCreate from a placement in the session frame
+ * (what a game sees: a hit point, the camera, an object it put down) and the
+ * current estimate T_session_from_map. sdk-server-v1 forbids sending the
+ * session pose itself.
+ */
+export function anchorPoseFromSession(estimate: PoseEstimate, sessionFromAnchor: RigidPose): RigidPose {
+  if (estimate.tracking !== 'tracking' && estimate.tracking !== 'limited') throw new ArMapSdkError('TRACKING_LOST', 'no current map pose');
+  if (!isRigid(sessionFromAnchor) || !isRigid(estimate.pose)) throw new ArMapSdkError('INVALID_ARGUMENT', 'pose is not rigid');
+  return composePose(invertPose(estimate.pose), sessionFromAnchor);
+}
 
 const FLAGS: readonly CapabilityFlag[] = [
   'camera',
@@ -96,7 +133,19 @@ function randomId(): string {
 }
 
 export class MarkerSpatialSession implements SpatialSession {
-  private readonly opts: Required<Omit<MarkerSessionOptions, 'schedule'>> & { schedule: (fn: () => void) => void };
+  private readonly opts: {
+    mapId: string;
+    mapRevision: string;
+    frameId: string;
+    worldTracking: boolean;
+    freezeMs: number;
+    source: string;
+    sessionId: string;
+    schedule: (fn: () => void) => void;
+  };
+  private readonly context: Readonly<MapContext> | null;
+  private readonly anchors: AnchorTransport | null;
+  private readonly inflight = new Set<AbortController>();
   private poseHandlers = new Set<PoseHandler>();
   private stateHandlers = new Set<StateHandler>();
   private waiters = new Set<{ resolve: (p: PoseEstimate) => void; reject: (e: unknown) => void }>();
@@ -116,12 +165,25 @@ export class MarkerSpatialSession implements SpatialSession {
   private lastCaptureMs = -Infinity;
 
   constructor(options: MarkerSessionOptions) {
-    if (!options.mapId || !options.mapRevision) throw new ArMapSdkError('INVALID_ARGUMENT', 'mapId and mapRevision are required');
+    const c = options.context;
+    if (c) {
+      if (![c.spaceId, c.mapId, c.frameId, c.mapRevision].every((x) => typeof x === 'string' && ID.test(x)) || !Number.isSafeInteger(c.generation) || c.generation < 0)
+        throw new ArMapSdkError('INVALID_ARGUMENT', 'invalid map context');
+      if ((options.mapId !== undefined && options.mapId !== c.mapId) || (options.mapRevision !== undefined && options.mapRevision !== c.mapRevision))
+        throw new ArMapSdkError('INVALID_ARGUMENT', 'mapId / mapRevision disagree with the context');
+    }
+    const mapId = c?.mapId ?? options.mapId;
+    const mapRevision = c?.mapRevision ?? options.mapRevision;
+    if (!mapId || !mapRevision) throw new ArMapSdkError('INVALID_ARGUMENT', 'mapId and mapRevision (or a context) are required');
+    if (options.anchors && !c) throw new ArMapSdkError('INVALID_ARGUMENT', 'an anchor transport needs a map context');
+    this.context = c ? Object.freeze({ ...c }) : null;
+    this.anchors = options.anchors ?? null;
     const freezeMs = options.freezeMs ?? 300;
     if (!(freezeMs >= 0) || !Number.isFinite(freezeMs)) throw new ArMapSdkError('INVALID_ARGUMENT', 'freezeMs must be a finite number ≥ 0');
     this.opts = {
-      mapId: options.mapId,
-      mapRevision: options.mapRevision,
+      mapId,
+      mapRevision,
+      frameId: c?.frameId ?? mapId,
       worldTracking: options.worldTracking,
       freezeMs,
       source: options.source ?? 'marker-core',
@@ -143,6 +205,7 @@ export class MarkerSpatialSession implements SpatialSession {
     flags.camera = { status: 'available' };
     flags.markerDetection = { status: 'available' };
     flags.persistentRelocalization = { status: 'available', reason: 'printed-marker bindings of one room' };
+    if (this.anchors) flags.sharedAnchors = { status: 'available', reason: 'configured anchors-v2 server, bound to the map context' };
     if (this.opts.worldTracking) {
       flags.metric6dof = { status: 'available', reason: 'platform world tracking' };
       flags.orientation = { status: 'available' };
@@ -233,7 +296,7 @@ export class MarkerSpatialSession implements SpatialSession {
     }
     const conv = LOCAL_CONVENTION;
     const parent: FrameRef = { kind: 'session', id: this.opts.sessionId, revision: String(this.epoch), convention: conv };
-    const child: FrameRef = { kind: 'map', id: this.opts.mapId, revision: this.opts.mapRevision, convention: conv };
+    const child: FrameRef = { kind: 'map', id: this.opts.frameId, revision: this.opts.mapRevision, convention: conv };
     const r = this.room;
     this.pending = {
       pose: { parent, child, t: [r.t[0], r.t[1], r.t[2]], q: [r.q[0], r.q[1], r.q[2], r.q[3]] },
@@ -281,6 +344,7 @@ export class MarkerSpatialSession implements SpatialSession {
   /** Resolves with the next tracking estimate of this session's map. */
   localize(input: LocalizationRequest = {}, signal?: AbortSignal): Promise<PoseEstimate> {
     if (this.stopped) return Promise.reject(new ArMapSdkError('CANCELLED', 'session stopped'));
+    if (input.spaceId !== undefined && input.spaceId !== this.context?.spaceId) return Promise.reject(new ArMapSdkError('INVALID_ARGUMENT', 'space is not the one this session is bound to'));
     if (input.mapId !== undefined && input.mapId !== this.opts.mapId) return Promise.reject(new ArMapSdkError('INVALID_ARGUMENT', 'map is not the one this session tracks'));
     if (signal?.aborted) return Promise.reject(new ArMapSdkError('CANCELLED', 'aborted'));
     return new Promise<PoseEstimate>((resolve, reject) => {
@@ -303,12 +367,60 @@ export class MarkerSpatialSession implements SpatialSession {
     });
   }
 
-  createAnchor(_input: AnchorCreate, _signal?: AbortSignal): Promise<AnchorRecord> {
-    return this.unsupported('createAnchor');
+  /**
+   * anchors-v2 create, then a read-back (sdk-server-v1 §2). input.t/q is
+   * T_map_from_anchor (use anchorPoseFromSession for a session-frame
+   * placement). After an ambiguous failure repeat with the same key and pose.
+   */
+  async createAnchor(input: AnchorCreate, signal?: AbortSignal): Promise<AnchorRecord> {
+    const tr = this.requireAnchors('createAnchor');
+    if (!input || typeof input.idempotencyKey !== 'string' || !ID.test(input.idempotencyKey) || !isRigid({ t: input.t, q: input.q }))
+      throw new ArMapSdkError('INVALID_ARGUMENT', 'createAnchor: idempotencyKey and a rigid T_map_from_anchor are required');
+    const receipt = await this.call((s) => tr.create({ idempotencyKey: input.idempotencyKey, t: [...input.t], q: [...input.q] }, s), signal);
+    return this.resolveAnchor(receipt.anchorId, signal);
   }
-  resolveAnchor(_id: string, _signal?: AbortSignal): Promise<AnchorRecord> {
-    return this.unsupported('resolveAnchor');
+
+  async resolveAnchor(id: string, signal?: AbortSignal): Promise<AnchorRecord> {
+    const tr = this.requireAnchors('resolveAnchor');
+    if (typeof id !== 'string' || !ID.test(id)) throw new ArMapSdkError('INVALID_ARGUMENT', 'invalid anchor id');
+    const a = await this.call((s) => tr.resolve(id, s), signal);
+    const c = this.context!;
+    // The transport checks this too; the session must not apply a pose of another map state.
+    if (a.mapRevision !== c.mapRevision || a.generation !== c.generation || a.pose.parent.kind !== 'map' || a.pose.parent.id !== c.frameId)
+      throw new ArMapSdkError('REVISION_MISMATCH', 'anchor does not belong to the session map context');
+    if (a.id !== id || a.pose.child.kind !== 'anchor' || !isRigid(a.pose)) throw new ArMapSdkError('INTERNAL', 'malformed anchor record');
+    return a;
   }
+
+  private requireAnchors(what: string): AnchorTransport {
+    if (this.stopped) throw new ArMapSdkError('CANCELLED', 'session stopped');
+    if (!this.anchors) throw new ArMapSdkError('UNSUPPORTED', `${what}: no anchor server configured for this session`);
+    return this.anchors;
+  }
+
+  /** Runs one transport call that stop() and the caller's signal both cancel; maps transport errors to SDK errors. */
+  private async call<T>(fn: (s: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) throw new ArMapSdkError('CANCELLED', 'aborted');
+    const ac = new AbortController();
+    const onAbort = () => ac.abort();
+    signal?.addEventListener('abort', onAbort, { once: true });
+    this.inflight.add(ac);
+    try {
+      const r = await fn(ac.signal);
+      if (ac.signal.aborted) throw new ArMapSdkError('CANCELLED', this.stopped ? 'session stopped' : 'aborted');
+      return r;
+    } catch (e) {
+      if (ac.signal.aborted) throw new ArMapSdkError('CANCELLED', this.stopped ? 'session stopped' : 'aborted');
+      if (e instanceof ArMapSdkError) throw e;
+      const code = (e as { code?: unknown })?.code;
+      if (typeof code === 'string' && CODES.has(code)) throw new ArMapSdkError(code as SDKErrorCode, `anchor transport: ${code}`, (e as { retryable?: boolean }).retryable === true);
+      throw new ArMapSdkError('INTERNAL', 'anchor transport failed');
+    } finally {
+      signal?.removeEventListener('abort', onAbort);
+      this.inflight.delete(ac);
+    }
+  }
+
   nearbyAnchors(_input: NearbyQuery, _signal?: AbortSignal): Promise<AnchorPage> {
     return this.unsupported('nearbyAnchors');
   }
@@ -316,7 +428,7 @@ export class MarkerSpatialSession implements SpatialSession {
     return this.unsupported('checkScene');
   }
   private unsupported(what: string): Promise<never> {
-    return Promise.reject(new ArMapSdkError(this.stopped ? 'CANCELLED' : 'UNSUPPORTED', `${what}: not provided by the local marker adapter (server API)`));
+    return Promise.reject(new ArMapSdkError(this.stopped ? 'CANCELLED' : 'UNSUPPORTED', `${what}: not implemented by the server yet (sdk-server-v1)`));
   }
 
   /** Idempotent. After the returned promise resolves no handler is called again. */
@@ -331,6 +443,8 @@ export class MarkerSpatialSession implements SpatialSession {
       for (const h of handlers) h('stopped');
       for (const w of [...this.waiters]) w.reject(new ArMapSdkError('CANCELLED', 'session stopped'));
       this.waiters.clear();
+      for (const ac of [...this.inflight]) ac.abort();
+      this.inflight.clear();
     }
     return Promise.resolve();
   }

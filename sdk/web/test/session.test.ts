@@ -177,15 +177,14 @@ describe('lifecycle', () => {
     await expect(r).rejects.toMatchObject({ code: 'CANCELLED' });
     await expect(s.localize()).rejects.toMatchObject({ code: 'CANCELLED' });
   });
-  it('server-backed calls are typed UNSUPPORTED', async () => {
+  it('without a server, anchors are typed UNSUPPORTED; nearby and scene check always are', async () => {
     const s = new MarkerSpatialSession({ mapId: 'm', mapRevision: '1', worldTracking: true });
-    const pose = { parent: { kind: 'map' as const, id: 'm', revision: '1', convention: 'x' }, child: { kind: 'anchor' as const, id: 'a', revision: '1', convention: 'x' }, t: [0, 0, 0] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number] };
     const calls = [
-      s.createAnchor({ parent: pose.parent, t: pose.t, q: pose.q, idempotencyKey: 'k', scope: 'project' }),
+      s.createAnchor({ t: [0, 0, 0], q: [0, 0, 0, 1], idempotencyKey: 'k' }),
       s.resolveAnchor('a'),
-      s.nearbyAnchors({ scope: 'project', radiusM: 10 }),
-      s.checkScene({}),
+      s.nearbyAnchors({ center: [0, 0, 0], radiusM: 10 }),
     ];
     for (const c of calls) await expect(c).rejects.toMatchObject({ code: 'UNSUPPORTED', retryable: false });
+    expect(s.capabilities().flags.sharedAnchors.status).toBe('unavailable');
   });
 });

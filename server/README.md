@@ -9,4 +9,6 @@ Resource budgets: see docs/contracts/resource-quotas-v1.md. HTTP 429 QUOTA_EXCEE
 
 Runtime enables request admission: peer limit MAP_PEER_LIMIT (default 600/min), shared actor read/write/upload windows, bounded connections. See docs/contracts/request-limits-v1.md; configure a trusted edge limiter for reverse-proxy deployments.
 
+Optional private S3-compatible replica: set MAP_S3_BUCKET and MAP_S3_REGION (for R2-like providers usually auto), optional MAP_S3_ENDPOINT (HTTPS origin only), MAP_S3_TIMEOUT_MS default 3000. Use the AWS SDK default credential chain, preferably workload identity. Mutually exclusive with MAP_BLOB_CACHE_DIR. Do not enable on private production data before provider lifecycle and privacy purge are verified. See docs/contracts/s3-storage-v1.md. No vendor account or bucket provisioned.
+
 Trusted project provisioning uses a separate ar_map_control login. See docs/contracts/project-control-v1.md. No public registration endpoint yet.

@@ -7,8 +7,10 @@
  * must be finite and within sane physical ranges.
  */
 import {
+  CAMERA_PATHS,
   SCHEMA_VERSION,
   type AnchorErrorRecord,
+  type MarkerRangeRecord,
   type BenchRecord,
   type DriftRecord,
   type PerfRecord,
@@ -93,6 +95,20 @@ function optNum(o: Obj, k: string, min: number, max: number): number | undefined
   return o[k] === undefined ? undefined : num(o, k, min, max);
 }
 
+function int(o: Obj, k: string, min: number, max: number): number {
+  const v = num(o, k, min, max);
+  if (!Number.isInteger(v)) throw new ValidationError(`"${k}" must be an integer`);
+  return v;
+}
+
+function optInt(o: Obj, k: string, min: number, max: number): number | undefined {
+  return o[k] === undefined ? undefined : int(o, k, min, max);
+}
+
+function optBool(o: Obj, k: string): boolean | undefined {
+  return o[k] === undefined ? undefined : bool(o, k);
+}
+
 function bool(o: Obj, k: string): boolean {
   const v = o[k];
   if (typeof v !== 'boolean') throw new ValidationError(`"${k}" must be a boolean`);
@@ -169,7 +185,11 @@ export function validateRecord(raw: unknown): BenchRecord {
       return rec;
     }
     case 'reloc': {
-      allowOnly(raw, [...COMMON, 'attemptId', 't', 'sessionKind', 'success', 'timeToRelocalizeMs', 'failureReason'], 'reloc');
+      allowOnly(
+        raw,
+        [...COMMON, 'attemptId', 't', 'sessionKind', 'success', 'timeToRelocalizeMs', 'failureReason', 'markersUsed', 'markersRejected', 'verified'],
+        'reloc',
+      );
       const success = bool(raw, 'success');
       const ttr = raw['timeToRelocalizeMs'];
       let timeToRelocalizeMs: number | null;
@@ -182,6 +202,9 @@ export function validateRecord(raw: unknown): BenchRecord {
         timeToRelocalizeMs = null;
       }
       const failureReason = optStr(raw, 'failureReason');
+      const markersUsed = optInt(raw, 'markersUsed', 0, 64);
+      const markersRejected = optInt(raw, 'markersRejected', 0, 64);
+      const verified = optBool(raw, 'verified');
       const rec: RelocalizationRecord = {
         kind,
         v,
@@ -192,6 +215,9 @@ export function validateRecord(raw: unknown): BenchRecord {
         success,
         timeToRelocalizeMs,
         ...(failureReason !== undefined && { failureReason }),
+        ...(markersUsed !== undefined && { markersUsed }),
+        ...(markersRejected !== undefined && { markersRejected }),
+        ...(verified !== undefined && { verified }),
       };
       return rec;
     }
@@ -256,9 +282,34 @@ export function validateRecord(raw: unknown): BenchRecord {
     case 'perf': {
       allowOnly(
         raw,
-        [...COMMON, 't', 'windowMs', 'frames', 'frameMsP50', 'frameMsP95', 'jsHeapMB', 'batteryLevel', 'charging', 'batteryTempC'],
+        [
+          ...COMMON,
+          't',
+          'windowMs',
+          'frames',
+          'frameMsP50',
+          'frameMsP95',
+          'jsHeapMB',
+          'batteryLevel',
+          'charging',
+          'batteryTempC',
+          'cameraPath',
+          'cameraReadMsP50',
+          'cameraReadMsP95',
+          'detectMsP50',
+          'detectMsP95',
+          'detectFrames',
+        ],
         'perf',
       );
+      const cameraPath = raw['cameraPath'] === undefined ? undefined : oneOf(raw, 'cameraPath', CAMERA_PATHS);
+      const camOpt = {
+        cameraReadMsP50: optNum(raw, 'cameraReadMsP50', 0, 1e5),
+        cameraReadMsP95: optNum(raw, 'cameraReadMsP95', 0, 1e5),
+        detectMsP50: optNum(raw, 'detectMsP50', 0, 1e5),
+        detectMsP95: optNum(raw, 'detectMsP95', 0, 1e5),
+        detectFrames: optInt(raw, 'detectFrames', 0, 1e9),
+      };
       const jsHeapMB = optNum(raw, 'jsHeapMB', 0, 1e6);
       const batteryLevel = optNum(raw, 'batteryLevel', 0, 1);
       const charging = raw['charging'] === undefined ? undefined : bool(raw, 'charging');
@@ -276,6 +327,55 @@ export function validateRecord(raw: unknown): BenchRecord {
         ...(batteryLevel !== undefined && { batteryLevel }),
         ...(charging !== undefined && { charging }),
         ...(batteryTempC !== undefined && { batteryTempC }),
+        ...(cameraPath !== undefined && { cameraPath }),
+        ...Object.fromEntries(Object.entries(camOpt).filter(([, x]) => x !== undefined)),
+      };
+      return rec;
+    }
+    case 'marker-range': {
+      allowOnly(
+        raw,
+        [
+          ...COMMON,
+          't',
+          'markerId',
+          'sizeM',
+          'surface',
+          'distanceM',
+          'viewAngleDeg',
+          'imageWidth',
+          'imageHeight',
+          'frames',
+          'detectedFrames',
+          'distanceEstP50M',
+          'intrinsics',
+          'detectMsP50',
+        ],
+        'marker-range',
+      );
+      const frames = int(raw, 'frames', 1, 1e6);
+      const detectedFrames = int(raw, 'detectedFrames', 0, 1e6);
+      if (detectedFrames > frames) throw new ValidationError('"detectedFrames" exceeds "frames"');
+      const viewAngleDeg = optNum(raw, 'viewAngleDeg', 0, 90);
+      const distanceEstP50M = optNum(raw, 'distanceEstP50M', 0, 100);
+      const detectMsP50 = optNum(raw, 'detectMsP50', 0, 1e5);
+      const rec: MarkerRangeRecord = {
+        kind,
+        v,
+        runId,
+        t: iso(raw, 't'),
+        markerId: int(raw, 'markerId', 0, 1000),
+        sizeM: num(raw, 'sizeM', 0.02, 2),
+        surface: oneOf(raw, 'surface', ['floor', 'wall', 'free'] as const),
+        distanceM: num(raw, 'distanceM', 0.05, 100),
+        imageWidth: int(raw, 'imageWidth', 16, 10000),
+        imageHeight: int(raw, 'imageHeight', 16, 10000),
+        frames,
+        detectedFrames,
+        intrinsics: oneOf(raw, 'intrinsics', ['xr-projection', 'focal-estimate', 'prior'] as const),
+        ...(viewAngleDeg !== undefined && { viewAngleDeg }),
+        ...(distanceEstP50M !== undefined && { distanceEstP50M }),
+        ...(detectMsP50 !== undefined && { detectMsP50 }),
       };
       return rec;
     }

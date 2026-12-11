@@ -3,9 +3,14 @@
  * feature "camera-access") into CPU memory for marker detection.
  *
  * The camera texture is opaque and only valid inside the XR animation frame,
- * so it is drawn into a small framebuffer and read back synchronously. This
- * stalls the GPU pipeline; it runs only a few times per second and only while
- * a marker is being searched for.
+ * so it is drawn into a small framebuffer first. Two ways to get the pixels:
+ *  - `read` (sync): readPixels into client memory. Blocks the JS thread until
+ *    the GPU has finished every queued command: a visible hitch on slow GPUs.
+ *  - `request` + `poll` (async, default): readPixels into a pixel-pack buffer
+ *    (PBO) plus a fence; a later frame copies the bytes out once the fence has
+ *    signalled, so the main thread never waits for the GPU. The image is one
+ *    or more frames old, so the view pose and projection of the frame it was
+ *    taken in are kept with it.
  *
  * Not verified on a device yet: the vertical orientation of the camera
  * texture is not specified, so callers try both orientations (see main.ts).
@@ -31,6 +36,15 @@ export interface CameraFrame {
   height: number;
   /** RGBA, rows bottom → top as returned by readPixels. */
   rgba: Uint8Array;
+}
+
+/** What a pending async read carries along: whatever the caller needs to interpret the image later. */
+export interface PendingRead<T> {
+  sync: WebGLSync;
+  width: number;
+  height: number;
+  meta: T;
+  requestedAt: number;
 }
 
 export class CameraReader {
@@ -77,12 +91,12 @@ export class CameraReader {
     this.buf = new Uint8Array(w * h * 4);
   }
 
-  /** Must be called inside the XR animation frame. Caller resets its renderer's GL state cache afterwards. */
-  read(binding: XRWebGLBinding, view: XRView): CameraFrame | null {
+  /** Draw the camera texture into the small framebuffer. Returns false when no camera image is available. */
+  private draw(binding: XRWebGLBinding, view: XRView): boolean {
     const camera = (view as XRView & { camera?: { width: number; height: number } | null }).camera;
-    if (!camera) return null;
+    if (!camera) return false;
     const camTex = (binding as XRWebGLBinding & { getCameraImage(c: unknown): WebGLTexture | null }).getCameraImage(camera);
-    if (!camTex) return null;
+    if (!camTex) return false;
     const gl = this.gl;
     this.ensureSize(camera.width, camera.height);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.fbo);
@@ -97,8 +111,80 @@ export class CameraReader {
     gl.uniform1i(gl.getUniformLocation(this.prog, 'cam'), 0);
     gl.bindVertexArray(null);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return true;
+  }
+
+  /** Sync read. Must be called inside the XR animation frame. Caller resets its renderer's GL state cache afterwards. */
+  read(binding: XRWebGLBinding, view: XRView): CameraFrame | null {
+    if (!this.draw(binding, view)) return null;
+    const gl = this.gl;
     gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, this.buf);
     return { width: this.w, height: this.h, rgba: this.buf };
+  }
+
+  private pbo: WebGLBuffer | null = null;
+  private pboBytes = 0;
+  private pending: PendingRead<unknown> | null = null;
+
+  get readPending(): boolean {
+    return this.pending !== null;
+  }
+
+  /**
+   * Start an async read (inside the XR frame). Ignored while one is pending.
+   * Caller resets its renderer's GL state cache afterwards.
+   */
+  request<T>(binding: XRWebGLBinding, view: XRView, meta: T, now: number): boolean {
+    if (this.pending) return false;
+    if (!this.draw(binding, view)) return false;
+    const gl = this.gl;
+    const bytes = this.w * this.h * 4;
+    if (!this.pbo || this.pboBytes !== bytes) {
+      if (this.pbo) gl.deleteBuffer(this.pbo);
+      this.pbo = gl.createBuffer();
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+      gl.bufferData(gl.PIXEL_PACK_BUFFER, bytes, gl.STREAM_READ);
+      this.pboBytes = bytes;
+    }
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.readPixels(0, 0, this.w, this.h, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    if (!sync) return false;
+    gl.flush();
+    this.pending = { sync, width: this.w, height: this.h, meta, requestedAt: now };
+    return true;
+  }
+
+  /**
+   * Non-blocking: if the pending read has completed, copy it into `out`
+   * (length ≥ w·h·4; rows bottom → top) and return its size and meta.
+   */
+  poll<T>(out: (bytes: number) => Uint8Array): { width: number; height: number; rgba: Uint8Array; meta: T; requestedAt: number } | null {
+    const p = this.pending;
+    if (!p) return null;
+    const gl = this.gl;
+    const st = gl.clientWaitSync(p.sync, 0, 0);
+    if (st === gl.TIMEOUT_EXPIRED) return null;
+    gl.deleteSync(p.sync);
+    this.pending = null;
+    if (st === gl.WAIT_FAILED) return null;
+    const bytes = p.width * p.height * 4;
+    const dst = out(bytes);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.pbo);
+    gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, dst, 0, bytes);
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    return { width: p.width, height: p.height, rgba: dst, meta: p.meta as T, requestedAt: p.requestedAt };
+  }
+
+  dispose(): void {
+    const gl = this.gl;
+    if (this.pending) gl.deleteSync(this.pending.sync);
+    this.pending = null;
+    if (this.pbo) gl.deleteBuffer(this.pbo);
+    gl.deleteFramebuffer(this.fbo);
+    gl.deleteTexture(this.tex);
+    gl.deleteProgram(this.prog);
   }
 }
 

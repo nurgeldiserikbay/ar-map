@@ -30,20 +30,30 @@ import {
   type CapabilityReport,
 } from './capabilities.ts';
 import { RoomController, type Result } from './controller.ts';
-import type { Vec3 } from './math.ts';
+import type { Vec3 } from '../../marker-core/src/math.ts';
 import { FrameTimer } from './measure.ts';
-import { CameraReader, flipRows } from './camera.ts';
-import { MarkerDetector, markerSvg } from './detector.ts';
-import { MarkerAccumulator, flatFrameFromCorners, intrinsicsFromProjection, type FlatEstimate } from './marker.ts';
-import { FrameError, type Pose } from './math.ts';
+import { CameraReader } from './camera.ts';
+import { markerSvg } from '../../marker-core/src/detector.ts';
+import { intrinsicsFromProjection } from '../../marker-core/src/pose.ts';
+import type { Pose } from '../../marker-core/src/math.ts';
+import { DetectorClient, createDetectorWorker } from '../../marker-core/src/client.ts';
+import type { DetectReply } from '../../marker-core/src/protocol.ts';
+import { MultiMarkerTracker, type MarkerSpec } from '../../marker-core/src/tracker.ts';
+import { activeBindings } from '../../marker-core/src/bindings.ts';
+import { SURFACES, type Surface } from '../../marker-core/src/surface.ts';
+import { percentile } from '../../../bench/src/stats.ts';
 import { Recorder, isoNow, makeRunRecord, newId } from './recorder.ts';
-import { MemoryKV, RELOC_METHODS, RoomStore, isValidId, type KV, type RelocMethod } from './store.ts';
+import { MemoryKV, RELOC_METHODS, RoomStore, exportRoom, isValidId, type KV, type RelocMethod } from './store.ts';
 
-const APP_VERSION = '0.1.0';
+const APP_VERSION = '0.2.0';
 /** A hit older than this is not used for a measurement (the user may have moved). */
 const MAX_HIT_AGE_MS = 250;
 /** Marker detection rate while searching, ms between camera reads. */
 const MARKER_PERIOD_MS = 150;
+/** Slower rate while only watching bound markers for displacement. */
+const WATCH_PERIOD_MS = 600;
+/** After the first marker converges, wait this long for others before relocalizing by one marker only. */
+const MULTI_MARKER_WAIT_MS = 2000;
 /** A converged marker estimate older than this is not attached. */
 const MAX_MARKER_AGE_MS = 1000;
 
@@ -132,43 +142,60 @@ const frameTimer = new FrameTimer(5000);
 // ---- marker state
 let glBinding: XRWebGLBinding | null = null;
 let cameraReader: CameraReader | null = null;
-const detector = new MarkerDetector();
-const accumulator = new MarkerAccumulator(10);
+let detClient: DetectorClient | null = null;
+const tracker = new MultiMarkerTracker(10);
 let lastMarkerRead = 0;
 /** null = unknown; true = image rows must be flipped to read top → bottom. */
 let flipCamera: boolean | null = null;
 let triesInOrientation = 0;
-let lastMarker: { est: FlatEstimate; t: number } | null = null;
-let markerStats = { reads: 0, detections: 0, lastDetectMs: 0, lastError: '' };
+let firstConvergedAt: number | null = null;
+let markerStats = { reads: 0, detections: 0, lastDetectMs: 0 };
+/** Per perf window: main-thread ms to get a camera image to the worker, and worker detect ms. */
+let readMs: number[] = [];
+let detectMs: number[] = [];
 
 const method = (): RelocMethod => $<HTMLSelectElement>('method').value as RelocMethod;
 const markerId = () => parseInt($<HTMLInputElement>('markerId').value, 10);
 const markerSizeM = () => parseFloat($<HTMLInputElement>('markerCm').value) / 100;
+const surface = (): Surface => {
+  const v = $<HTMLSelectElement>('surface').value as Surface;
+  return SURFACES.includes(v) ? v : 'floor';
+};
+const readback = (): 'xr-async' | 'xr-sync' => ($<HTMLSelectElement>('readback').value === 'sync' ? 'xr-sync' : 'xr-async');
+const attachArmed = () => $<HTMLButtonElement>('attachMarker').dataset['armed'] === '1';
 
-/** Try to find the configured marker in the current camera image and feed the accumulator. */
-function scanMarker(frame: XRFrame, ref: XRReferenceSpace, now: number): void {
-  if (!glBinding || !cameraReader || now - lastMarkerRead < MARKER_PERIOD_MS) return;
-  lastMarkerRead = now;
-  const viewerPose = frame.getViewerPose(ref);
-  const view = viewerPose?.views[0];
-  if (!view || viewerPose.emulatedPosition) return;
-  let img;
-  try {
-    img = cameraReader.read(glBinding, view);
-  } finally {
-    renderer.resetState();
-  }
-  if (!img) return;
-  markerStats.reads++;
-  const t0 = performance.now();
-  // Orientation of the camera texture is unspecified: try one, switch after 20 empty reads, lock on success.
+/** Size and surface for a detected id: the bound one, or the one typed in the UI for the id being attached/created. */
+function specFor(id: number): MarkerSpec | null {
+  if (id === markerId() && (attachArmed() || !controller?.hasRoom)) return { sizeM: markerSizeM(), surface: surface() };
+  const b = controller?.room?.markers.find((m) => m.markerId === id && m.status !== 'retired');
+  return b ? { sizeM: b.sizeM, surface: b.surface } : null;
+}
+
+interface ReadMeta {
+  sessionFromView: Pose;
+  projection: Float32Array;
+}
+
+function poseOf(t: XRRigidTransform): Pose {
+  return { t: [t.position.x, t.position.y, t.position.z], q: [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w] };
+}
+
+function dispatch(width: number, height: number, buffer: ArrayBuffer, meta: ReadMeta): void {
+  if (!detClient) return;
   const flip = flipCamera ?? triesInOrientation % 40 < 20;
-  const rgba = flip ? flipRows(img.rgba, img.width, img.height) : new Uint8ClampedArray(img.rgba.buffer, 0, img.rgba.length);
-  const dets = detector.detect(img.width, img.height, rgba);
-  markerStats.lastDetectMs = performance.now() - t0;
-  const id = markerId();
-  const det = dets.find((d) => d.id === id);
-  if (!det) {
+  const p = detClient.detectRgba(width, height, buffer, flip);
+  p?.then((r) => onDetections(r, meta, flip)).catch((e: unknown) => log(`detector: ${String(e)}`));
+}
+
+function onDetections(r: DetectReply, meta: ReadMeta, flip: boolean): void {
+  markerStats.lastDetectMs = r.detectMs;
+  detectMs.push(r.detectMs);
+  if (r.error) {
+    log(`detector: ${r.error}`);
+    return;
+  }
+  const known = r.detections.filter((d) => specFor(d.id));
+  if (!known.length) {
     if (flipCamera === null) triesInOrientation++;
     return;
   }
@@ -177,18 +204,52 @@ function scanMarker(frame: XRFrame, ref: XRReferenceSpace, now: number): void {
     log(`camera image orientation locked: ${flip ? 'flipped' : 'as read'}`);
   }
   markerStats.detections++;
-  const K = intrinsicsFromProjection(view.projectionMatrix, img.width, img.height);
-  const t = view.transform;
-  const sessionFromView: Pose = {
-    t: [t.position.x, t.position.y, t.position.z],
-    q: [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w],
-  };
+  const K = intrinsicsFromProjection(meta.projection, r.width, r.height);
+  const frameObs = tracker.push(known, meta.sessionFromView, K, specFor, performance.now());
+  if (controller?.frame && frameObs.length) {
+    const res = controller.checkMarkers(frameObs);
+    if (res) show(res);
+  }
+}
+
+/**
+ * Camera → worker. Async path: collect the read started in an earlier frame
+ * (if the GPU is done) and start a new one; the main thread never waits for
+ * the GPU. Sync path kept for A/B measurements (perf record cameraPath).
+ */
+function scanMarker(frame: XRFrame, ref: XRReferenceSpace, now: number, periodMs: number): void {
+  if (!glBinding || !cameraReader || !detClient) return;
+  const mode = readback();
+  if (mode === 'xr-async') {
+    const t0 = performance.now();
+    const got = cameraReader.poll<ReadMeta>((bytes) => new Uint8Array(detClient!.takeBuffer(bytes)));
+    if (got) {
+      readMs.push(performance.now() - t0);
+      dispatch(got.width, got.height, got.rgba.buffer as ArrayBuffer, got.meta);
+    }
+  }
+  if (now - lastMarkerRead < periodMs || detClient.busy || cameraReader.readPending) return;
+  const viewerPose = frame.getViewerPose(ref);
+  const view = viewerPose?.views[0];
+  if (!view || viewerPose.emulatedPosition) return;
+  lastMarkerRead = now;
+  const meta: ReadMeta = { sessionFromView: poseOf(view.transform), projection: new Float32Array(view.projectionMatrix) };
+  const t0 = performance.now();
   try {
-    const flat = flatFrameFromCorners(sessionFromView, K, det.corners, markerSizeM());
-    const est = accumulator.push(flat.frame);
-    if (est) lastMarker = { est, t: now };
-  } catch (e) {
-    markerStats.lastError = e instanceof FrameError ? e.message : String(e);
+    if (mode === 'xr-async') {
+      if (cameraReader.request(glBinding, view, meta, now)) markerStats.reads++;
+    } else {
+      const img = cameraReader.read(glBinding, view);
+      if (img) {
+        const buf = detClient.takeBuffer(img.rgba.length);
+        new Uint8Array(buf).set(img.rgba);
+        markerStats.reads++;
+        readMs.push(performance.now() - t0);
+        dispatch(img.width, img.height, buf, meta);
+      }
+    }
+  } finally {
+    renderer.resetState();
   }
 }
 let lastStatus = '';
@@ -229,7 +290,7 @@ function updateStatus(): void {
     c.currentAttempt && !c.currentAttempt.done ? `relocalizing (${c.currentAttempt.sessionKind})…` : '',
     c.loopInProgress ? 'loop in progress' : '',
     method() === 'marker-aruco' || markerStats.reads
-      ? `marker: reads ${markerStats.reads}, seen ${markerStats.detections}, detect ${markerStats.lastDetectMs.toFixed(0)} ms${markerStats.lastError ? ` · ${markerStats.lastError}` : ''}`
+      ? `marker (${readback()}): reads ${markerStats.reads}, seen ${markerStats.detections}, detect ${markerStats.lastDetectMs.toFixed(0)} ms, dropped ${detClient?.stats.dropped ?? 0} · bound ${activeBindings(c.room?.markers ?? []).length}${tracker.lastError ? ` · ${tracker.lastError}` : ''}`
       : '',
     statusEl.dataset['last'] ?? '',
   ].filter(Boolean);
@@ -275,22 +336,35 @@ function onXRFrame(_time: number, frame?: XRFrame): void {
   }
 
   const needMarker = method() === 'marker-aruco' && !controller.frame;
-  const wantAttach = $<HTMLButtonElement>('attachMarker').dataset['armed'] === '1';
-  if (needMarker || wantAttach) scanMarker(frame, ref, now);
-  if (needMarker && lastMarker && now - lastMarker.t < MAX_MARKER_AGE_MS) {
-    const r = controller.onMarkerEstimate(markerId(), markerSizeM(), lastMarker.est.frame, now);
-    if (r) {
-      const e = lastMarker.est;
-      show({ ok: r.ok, message: `${r.message} (spread ${(e.spreadM * 100).toFixed(1)} cm, ${e.spreadYawDeg.toFixed(1)}°, n=${e.used})` });
+  const wantAttach = attachArmed();
+  const watch = !!controller.frame && $<HTMLInputElement>('watchMarkers').checked && activeBindings(controller.room?.markers ?? []).length > 0;
+  if (needMarker || wantAttach || watch) scanMarker(frame, ref, now, needMarker || wantAttach ? MARKER_PERIOD_MS : WATCH_PERIOD_MS);
+  if (needMarker) {
+    const bound = new Set(activeBindings(controller.room?.markers ?? []).map((m) => m.markerId));
+    const conv = tracker.converged(now, MAX_MARKER_AGE_MS).filter((c) => !controller!.hasRoom || bound.has(c.obs.markerId));
+    if (conv.length && firstConvergedAt === null) firstConvergedAt = now;
+    const enough = conv.length >= 2 || (conv.length === 1 && (bound.size <= 1 || now - (firstConvergedAt ?? now) >= MULTI_MARKER_WAIT_MS));
+    if (enough) {
+      const r = controller.onMarkerObservations(
+        conv.map((c) => c.obs),
+        now,
+        surface(),
+      );
+      if (r) {
+        const e = conv.map((c) => `#${c.obs.markerId}: ${(c.est.spreadM * 100).toFixed(1)} cm, ${c.est.spreadYawDeg.toFixed(1)}°, n=${c.est.used}`).join('; ');
+        show({ ok: r.ok, message: `${r.message} (${e})` });
+      }
+      tracker.reset();
+      firstConvergedAt = null;
     }
-    lastMarker = null;
-    accumulator.reset();
   }
-  if (wantAttach && lastMarker && now - lastMarker.t < MAX_MARKER_AGE_MS) {
-    show(controller.attachMarker(markerId(), markerSizeM(), lastMarker.est.frame));
-    $<HTMLButtonElement>('attachMarker').dataset['armed'] = '0';
-    lastMarker = null;
-    accumulator.reset();
+  if (wantAttach) {
+    const c = tracker.converged(now, MAX_MARKER_AGE_MS).find((x) => x.obs.markerId === markerId());
+    if (c) {
+      show(controller.attachMarker(markerId(), markerSizeM(), surface(), c.obs.sessionFromMarker));
+      $<HTMLButtonElement>('attachMarker').dataset['armed'] = '0';
+      tracker.reset(markerId());
+    }
   }
 
   // Follow ARCore map refinements of the reference marks.
@@ -329,6 +403,10 @@ function onXRFrame(_time: number, frame?: XRFrame): void {
 }
 
 async function recordPerf(w: { windowMs: number; frames: number; frameMsP50: number; frameMsP95: number }): Promise<void> {
+  const camRead = readMs;
+  const camDetect = detectMs;
+  readMs = [];
+  detectMs = [];
   const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
   let battery: { level: number; charging: boolean } | null = null;
   try {
@@ -350,6 +428,15 @@ async function recordPerf(w: { windowMs: number; frames: number; frameMsP50: num
     ...(mem ? { jsHeapMB: mem.usedJSHeapSize / 2 ** 20 } : {}),
     ...(battery ? { batteryLevel: battery.level, charging: battery.charging } : {}),
     ...(Number.isFinite(tempRaw) && tempRaw > -40 && tempRaw < 100 ? { batteryTempC: tempRaw } : {}),
+    ...(camDetect.length
+      ? {
+          cameraPath: readback(),
+          ...(camRead.length ? { cameraReadMsP50: percentile(camRead, 50), cameraReadMsP95: percentile(camRead, 95) } : {}),
+          detectMsP50: percentile(camDetect, 50),
+          detectMsP95: percentile(camDetect, 95),
+          detectFrames: camDetect.length,
+        }
+      : {}),
   });
 }
 
@@ -411,20 +498,24 @@ async function startAR(): Promise<void> {
 
   await renderer.xr.setSession(session);
   glBinding = null;
+  cameraReader?.dispose();
   cameraReader = null;
   if (caps.enabledFeatures?.includes('camera-access') || caps.enabledFeatures === null) {
     try {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       glBinding = new XRWebGLBinding(session, gl);
       cameraReader = new CameraReader(gl);
+      detClient ??= new DetectorClient(createDetectorWorker());
     } catch (e) {
       log(`camera access unavailable: ${String(e)}`);
     }
   }
   if (method() === 'marker-aruco' && !cameraReader) log('marker method needs camera-access; it is not available in this session');
-  accumulator.reset();
-  lastMarker = null;
-  markerStats = { reads: 0, detections: 0, lastDetectMs: 0, lastError: '' };
+  tracker.reset();
+  firstConvergedAt = null;
+  markerStats = { reads: 0, detections: 0, lastDetectMs: 0 };
+  readMs = [];
+  detectMs = [];
   const viewerSpace = await session.requestReferenceSpace('viewer');
   hitSource = (await session.requestHitTestSource?.({ space: viewerSpace })) ?? null;
   if (!hitSource) log('hit-test source unavailable');
@@ -480,8 +571,8 @@ onClick('reRegister', () => {
   xrAnchors.R2?.delete();
   delete xrAnchors.R1;
   delete xrAnchors.R2;
-  accumulator.reset();
-  lastMarker = null;
+  tracker.reset();
+  firstConvergedAt = null;
   show(controller.reRegister(performance.now()));
 });
 onClick('relocFail', () => {
@@ -521,10 +612,9 @@ onClick('attachMarker', () => {
     show({ ok: false, message: 'register the room frame first' });
     return;
   }
-  accumulator.reset();
-  lastMarker = null;
+  tracker.reset(markerId());
   $<HTMLButtonElement>('attachMarker').dataset['armed'] = '1';
-  show({ ok: true, message: `looking for marker #${markerId()}: hold the phone still above it` });
+  show({ ok: true, message: `looking for marker #${markerId()} (${surface()}): hold the phone still, marker fully in view` });
 });
 
 // ---- setup screen actions
@@ -537,6 +627,22 @@ onClick('markerSvg', () => {
   a.download = `ar-map-marker-${id}.svg`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+});
+onClick('exportRoom', () => {
+  const roomId = $<HTMLInputElement>('roomId').value.trim();
+  const room = isValidId(roomId) ? store.load(roomId) : null;
+  if (!room) {
+    log(`no stored room "${roomId}"`);
+    return;
+  }
+  // Only ids, sizes, poses and timestamps: no images, no location.
+  const blob = new Blob([exportRoom(room)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `ar-map-room-${roomId}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+  log(`room ${roomId} exported: ${room.markers.length} marker binding(s), ${room.anchors.length} anchor(s)`);
 });
 onClick('start', startAR);
 onClick('export', () => {

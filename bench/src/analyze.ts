@@ -3,6 +3,7 @@ import type {
   BenchRecord,
   DriftRecord,
   Lighting,
+  MarkerRangeRecord,
   PerfRecord,
   RelocalizationRecord,
   RunRecord,
@@ -21,12 +22,15 @@ export interface Thresholds {
   successRateLowerBound: number;
   /** Time to relocalize p95, ms. */
   timeToRelocalizeP95Ms: number;
+  /** Per-frame detection rate (95% CI lower bound) for a distance to count as "in range". */
+  markerDetectLowerBound: number;
 }
 
 export const DEFAULT_THRESHOLDS: Thresholds = {
   horizontalP95M: 0.1,
   successRateLowerBound: 0.9,
   timeToRelocalizeP95Ms: 10_000,
+  markerDetectLowerBound: 0.8,
 };
 
 export type GateStatus = 'pass' | 'fail' | 'insufficient-data';
@@ -63,6 +67,10 @@ export interface AccuracyGroup {
     rateCi95: [number, number];
     timeToRelocalizeMs: Dist;
     failureReasons: Record<string, number>;
+    /** Marker methods: successful attempts confirmed by ≥ 2 markers / attempts that reported the flag. */
+    verified: { yes: number; reported: number } | null;
+    /** Marker methods: markers rejected as outliers, summed over attempts. */
+    markersRejected: number;
   };
   accuracy: Partial<
     Record<
@@ -88,7 +96,33 @@ export interface DeviceGroup {
     jsHeapMBMax: number | null;
     batteryDropPerHour: number | null;
     batteryTempCMax: number | null;
+    /** Camera → detector pipeline, per camera path (only windows that report it). */
+    camera: { path: string; windows: number; readMsP95Worst: number | null; detectMsP50Median: number | null; detectMsP95Worst: number | null }[];
   } | null;
+}
+
+export interface MarkerRangeRow {
+  distanceM: number;
+  frames: number;
+  detected: number;
+  rate: number;
+  rateCi95: [number, number];
+  /** (estimated − tape) / tape, median over holds that report it. */
+  distanceEstRelErr: number | null;
+}
+
+export interface MarkerRangeGroup {
+  key: string;
+  device: string;
+  method: string;
+  lighting: Lighting;
+  sizeM: number;
+  surface: string;
+  imageWidth: number;
+  intrinsics: string;
+  rows: MarkerRangeRow[];
+  /** Largest tested distance whose detection rate CI lower bound is ≥ the threshold, and every shorter distance too. */
+  reliableRangeM: number | null;
 }
 
 export interface Report {
@@ -98,6 +132,7 @@ export interface Report {
   thresholds: Thresholds;
   accuracyGroups: AccuracyGroup[];
   deviceGroups: DeviceGroup[];
+  markerRange: MarkerRangeGroup[];
   warnings: string[];
 }
 
@@ -277,6 +312,10 @@ export function analyze(records: readonly BenchRecord[], opts: AnalyzeOptions = 
         rateCi95: [w.lo, w.hi],
         timeToRelocalizeMs: dist(ttr),
         failureReasons,
+        verified: atts.some((a) => a.verified !== undefined)
+          ? { yes: atts.filter((a) => a.success && a.verified === true).length, reported: atts.filter((a) => a.verified !== undefined).length }
+          : null,
+        markersRejected: atts.reduce((n, a) => n + (a.markersRejected ?? 0), 0),
       },
       accuracy,
       gates,
@@ -321,6 +360,18 @@ export function analyze(records: readonly BenchRecord[], opts: AnalyzeOptions = 
         jsHeapMBMax: heaps.length ? max(heaps) : null,
         batteryDropPerHour,
         batteryTempCMax: temps.length ? max(temps) : null,
+        camera: [...groupBy(sorted.filter((x) => x.cameraPath !== undefined), (x) => x.cameraPath!)].map(([path, ws]) => {
+          const reads = ws.filter((x) => x.cameraReadMsP95 !== undefined).map((x) => x.cameraReadMsP95!);
+          const d50 = ws.filter((x) => x.detectMsP50 !== undefined).map((x) => x.detectMsP50!);
+          const d95 = ws.filter((x) => x.detectMsP95 !== undefined).map((x) => x.detectMsP95!);
+          return {
+            path,
+            windows: ws.length,
+            readMsP95Worst: reads.length ? max(reads) : null,
+            detectMsP50Median: d50.length ? percentile(d50, 50) : null,
+            detectMsP95Worst: d95.length ? max(d95) : null,
+          };
+        }),
       };
     }
 
@@ -362,6 +413,46 @@ export function analyze(records: readonly BenchRecord[], opts: AnalyzeOptions = 
   }
   if (runs.size === 0) warnings.push('no run records');
 
+  // ---- marker detection range: device × method × lighting × size × surface × image width × intrinsics
+  const ranges = records.filter((r): r is MarkerRangeRecord => r.kind === 'marker-range');
+  const rangeKey = (r: MarkerRangeRecord) => {
+    const run = runOf(r);
+    return `${devKey(run)} | ${(r.sizeM * 100).toFixed(1)} cm | ${r.surface} | ${r.imageWidth}px | ${r.intrinsics}`;
+  };
+  const markerRange: MarkerRangeGroup[] = [];
+  for (const [key, list] of [...groupBy(ranges, rangeKey)].sort(([a], [b]) => a.localeCompare(b))) {
+    const run = runOf(list[0]!);
+    // Holds at the same tape distance (±1 cm) are pooled.
+    const byDist = groupBy(list, (r) => (Math.round(r.distanceM * 100) / 100).toFixed(2));
+    const rows: MarkerRangeRow[] = [...byDist]
+      .map(([d, rs]) => {
+        const frames = rs.reduce((n, r) => n + r.frames, 0);
+        const detected = rs.reduce((n, r) => n + r.detectedFrames, 0);
+        const w = wilson(detected, frames);
+        const rel = rs.filter((r) => r.distanceEstP50M !== undefined).map((r) => (r.distanceEstP50M! - r.distanceM) / r.distanceM);
+        return { distanceM: Number(d), frames, detected, rate: w.p, rateCi95: [w.lo, w.hi] as [number, number], distanceEstRelErr: rel.length ? percentile(rel, 50) : null };
+      })
+      .sort((a, b) => a.distanceM - b.distanceM);
+    let reliableRangeM: number | null = null;
+    for (const row of rows) {
+      if (row.rateCi95[0] >= thresholds.markerDetectLowerBound) reliableRangeM = row.distanceM;
+      else break;
+    }
+    markerRange.push({
+      key,
+      device: run.device.model,
+      method: run.method,
+      lighting: run.conditions.lighting,
+      sizeM: list[0]!.sizeM,
+      surface: list[0]!.surface,
+      imageWidth: list[0]!.imageWidth,
+      intrinsics: list[0]!.intrinsics,
+      rows,
+      reliableRangeM,
+    });
+    if (rows.length < 3) warnings.push(`${key}: marker range measured at fewer than 3 distances`);
+  }
+
   return {
     generatedAt: (opts.now ?? new Date()).toISOString(),
     synthetic,
@@ -369,6 +460,7 @@ export function analyze(records: readonly BenchRecord[], opts: AnalyzeOptions = 
     thresholds,
     accuracyGroups,
     deviceGroups,
+    markerRange,
     warnings,
   };
 }
@@ -413,6 +505,7 @@ export function toMarkdown(r: Report): string {
     out.push(`- Time to relocalize: ${fmtDist(rl.timeToRelocalizeMs, ms)}`);
     const reasons = Object.entries(rl.failureReasons);
     if (reasons.length) out.push(`- Failures: ${reasons.map(([k, v]) => `${k} × ${v}`).join(', ')}`);
+    if (rl.verified) out.push(`- Confirmed by ≥ 2 markers: ${rl.verified.yes}/${rl.verified.reported}; markers rejected as moved: ${rl.markersRejected}`);
     for (const [by, a] of Object.entries(g.accuracy)) {
       out.push(`- Error, ${by}: horizontal ${fmtDist(a.horizontalM)}`);
       if (a.verticalAbsM) out.push(`  - |vertical| ${fmtDist(a.verticalAbsM)}`);
@@ -444,6 +537,32 @@ export function toMarkdown(r: Report): string {
         out.push(`- JS heap max: ${p.jsHeapMBMax === null ? 'n/a' : `${p.jsHeapMBMax.toFixed(0)} MB`}`);
         out.push(`- Battery drop: ${p.batteryDropPerHour === null ? 'n/a' : `${pct(p.batteryDropPerHour)}/h`}`);
         out.push(`- Battery temperature max: ${p.batteryTempCMax === null ? 'n/a (enter from adb)' : `${p.batteryTempCMax.toFixed(1)} °C`}`);
+        const f = (x: number | null) => (x === null ? 'n/a' : `${x.toFixed(1)} ms`);
+        for (const c of p.camera) {
+          out.push(`- Camera path ${c.path} (${c.windows} windows): read p95 worst ${f(c.readMsP95Worst)}, detect p50 ${f(c.detectMsP50Median)}, detect p95 worst ${f(c.detectMsP95Worst)}`);
+        }
+      }
+      out.push('');
+    }
+  }
+  if (r.markerRange.length) {
+    out.push('## Marker detection range');
+    out.push('');
+    out.push(
+      `Per-frame detection rate with 95% Wilson CI. "Reliable range" = largest distance such that this and every shorter tested distance has CI lower bound ≥ ${pct(r.thresholds.markerDetectLowerBound)} (hypothesis).`,
+    );
+    out.push('');
+    for (const g of r.markerRange) {
+      out.push(`### ${g.device} · ${g.method} · light: ${g.lighting} · marker ${(g.sizeM * 100).toFixed(1)} cm on ${g.surface} · ${g.imageWidth} px · intrinsics: ${g.intrinsics}`);
+      out.push('');
+      out.push(`Reliable range: ${g.reliableRangeM === null ? 'none of the tested distances' : fmtM(g.reliableRangeM)}`);
+      out.push('');
+      out.push('| Distance | Detected / frames | Rate (95% CI) | Distance estimate error (median) |');
+      out.push('| --- | --- | --- | --- |');
+      for (const row of g.rows) {
+        out.push(
+          `| ${fmtM(row.distanceM)} | ${row.detected}/${row.frames} | ${pct(row.rate)} (${pct(row.rateCi95[0])}–${pct(row.rateCi95[1])}) | ${row.distanceEstRelErr === null ? '—' : `${(row.distanceEstRelErr * 100).toFixed(1)}%`} |`,
+        );
       }
       out.push('');
     }

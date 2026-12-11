@@ -1,0 +1,24 @@
+{
+  "name": "@ar-map/marker-core",
+  "version": "0.1.0",
+  "private": true,
+  "description": "WebXR-independent printed-marker detection and pose: works with WebXR camera frames and with a plain getUserMedia camera",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "js-aruco2": "2.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.0"
+  }
+}

@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'unsafe-inline'" />
+    <title>AR Map · тестовые прототипы</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color-scheme: dark; }
+      body { margin: 0; background: #111; color: #eee; }
+      main { padding: 16px; max-width: 640px; margin: 0 auto; }
+      a.card { display: block; padding: 14px; margin: 12px 0; border-radius: 10px; background: #1e293b; color: #eee; text-decoration: none; }
+      a.card b { display: block; font-size: 18px; margin-bottom: 4px; }
+      small { color: #aaa; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h2>AR Map · тестовые прототипы</h2>
+      <p>Тестовая сборка для замеров по протоколу <code>docs/p0-04-measurement-bench.md</code>. Кадры камеры не покидают телефон; замеры сохраняются только на телефоне до экспорта.</p>
+      <a class="card" href="./room-anchor/">
+        <b>Якорь в комнате (WebXR + ARCore)</b>
+        Полный трекинг. Телефоны из списка ARCore, Chrome для Android (например, Galaxy A51).
+      </a>
+      <a class="card" href="./camera-marker/">
+        <b>Маркер через обычную камеру (без ARCore)</b>
+        Без WebXR. Положение известно только пока маркер в кадре (например, Redmi Note 13 Pro 4G).
+      </a>
+      <p><small>Сборка: <span id="build">dev</span></small></p>
+    </main>
+  </body>
+</html>

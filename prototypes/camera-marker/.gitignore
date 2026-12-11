@@ -1,0 +1,4 @@
+node_modules/
+dist/
+*.local.jsonl
+e2e/.out/

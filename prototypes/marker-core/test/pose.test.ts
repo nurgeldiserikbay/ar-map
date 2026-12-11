@@ -9,7 +9,7 @@ import {
   markerPoseFromCorners,
   projectCv,
   type Intrinsics,
-} from '../src/marker.ts';
+} from '../src/pose.ts';
 import { angleDiff, apply, compose, invert, qFromYaw, qMul, qNormalize, yawOf, type Pose, type Vec3 } from '../src/math.ts';
 import { gauss, rng } from '../../../bench/src/synthetic.ts';
 

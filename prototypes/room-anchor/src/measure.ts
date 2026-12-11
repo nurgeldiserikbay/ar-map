@@ -2,7 +2,7 @@
  * Pure measurement helpers: turn XR hit-test points into bench quantities.
  * Kept free of WebXR types so they are unit-tested in Node.
  */
-import { apply, horizontalNorm, invert, sub, type Pose, type Vec3 } from './math.ts';
+import { apply, horizontalNorm, invert, sub, type Pose, type Vec3 } from '../../marker-core/src/math.ts';
 
 /**
  * Error of a re-displayed anchor against the physical mark it was created on.

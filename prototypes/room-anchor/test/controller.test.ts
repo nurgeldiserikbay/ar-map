@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyze } from '../../../bench/src/analyze.ts';
 import { parseJsonl } from '../../../bench/src/validate.ts';
 import { RoomController } from '../src/controller.ts';
-import { apply, compose, qFromYaw, type Pose, type Vec3 } from '../src/math.ts';
+import { apply, compose, qFromYaw, type Pose, type Vec3 } from '../../marker-core/src/math.ts';
 import { Recorder, makeRunRecord } from '../src/recorder.ts';
 import { MemoryKV, RoomStore, parseRoom } from '../src/store.ts';
 

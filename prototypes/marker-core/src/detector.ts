@@ -4,7 +4,7 @@
  * false-positive rate, which matters more here than the number of ids.
  */
 import aruco from 'js-aruco2';
-import type { Pt } from './marker.ts';
+import type { Pt } from './pose.ts';
 
 export const DICTIONARY = 'ARUCO_MIP_36h12';
 

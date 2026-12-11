@@ -5,7 +5,7 @@
  * deleted with one call (`deleteRoom`). Stored JSON is re-validated on load,
  * because localStorage can be edited or corrupted.
  */
-import { poseIsFinite, type Pose } from './math.ts';
+import { poseIsFinite, type Pose } from '../../marker-core/src/math.ts';
 
 export const STORE_SCHEMA = 1 as const;
 const KEY_PREFIX = 'ar-map.proto.room.v1.';

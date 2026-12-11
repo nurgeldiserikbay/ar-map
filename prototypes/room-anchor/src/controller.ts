@@ -16,7 +16,7 @@ import {
   yawOf,
   type Pose,
   type Vec3,
-} from './math.ts';
+} from '../../marker-core/src/math.ts';
 import { PathLength, anchorErrorRoom, displacementToRoom } from './measure.ts';
 import { Recorder, isoNow, newId } from './recorder.ts';
 import { isValidId, type RoomStore, type StoredAnchor, type StoredRoom } from './store.ts';

@@ -30,12 +30,12 @@ import {
   type CapabilityReport,
 } from './capabilities.ts';
 import { RoomController, type Result } from './controller.ts';
-import type { Vec3 } from './math.ts';
+import type { Vec3 } from '../../marker-core/src/math.ts';
 import { FrameTimer } from './measure.ts';
 import { CameraReader, flipRows } from './camera.ts';
-import { MarkerDetector, markerSvg } from './detector.ts';
-import { MarkerAccumulator, flatFrameFromCorners, intrinsicsFromProjection, type FlatEstimate } from './marker.ts';
-import { FrameError, type Pose } from './math.ts';
+import { MarkerDetector, markerSvg } from '../../marker-core/src/detector.ts';
+import { MarkerAccumulator, flatFrameFromCorners, intrinsicsFromProjection, type FlatEstimate } from '../../marker-core/src/pose.ts';
+import { FrameError, type Pose } from '../../marker-core/src/math.ts';
 import { Recorder, isoNow, makeRunRecord, newId } from './recorder.ts';
 import { MemoryKV, RELOC_METHODS, RoomStore, isValidId, type KV, type RelocMethod } from './store.ts';
 

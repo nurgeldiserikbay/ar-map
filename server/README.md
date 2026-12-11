@@ -14,3 +14,5 @@ Optional private S3-compatible replica: set MAP_S3_BUCKET and MAP_S3_REGION (for
 Trusted project provisioning uses a separate ar_map_control login. See docs/contracts/project-control-v1.md. No public registration endpoint yet.
 
 Internal verified game-server identity exchange: see docs/contracts/identity-exchange-v1.md. Requires trusted Ed25519 issuer configuration and separate ar_map_exchange login; no public listener yet.
+
+Separate identity process: npm run start:identity, with IDENTITY_DATABASE_URL and IDENTITY_ISSUERS_JSON. See docs/contracts/identity-http-v1.md. Do not expose directly to Internet before ingress and retention checks.

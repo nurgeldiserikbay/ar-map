@@ -66,3 +66,4 @@ jobs:
         env:
           AR_MAP_TEST_API_URL: postgresql://ar_map_api_test:ci-api-only-password@127.0.0.1:5432/armap
           AR_MAP_TEST_IDENTITY_URL: postgresql://ar_map_identity_test:ci-identity-only-password@127.0.0.1:5432/armap
+          AR_MAP_TEST_EXCHANGE_URL: postgresql://ar_map_exchange_test:ci-exchange-only-password@127.0.0.1:5432/armap

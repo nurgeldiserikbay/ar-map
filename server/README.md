@@ -22,3 +22,5 @@ Separate identity process: npm run start:identity, with IDENTITY_DATABASE_URL an
 Persistent spatial notifications: authenticated fetch SSE /stream (see docs/contracts/spatial-stream-v1.md), separate bounded stream slots, 2s DB polling, 25s connection. Not game-motion transport.
 
 Server merge: POST /merges, reviewer GET /merges/{candidateId}; see docs/contracts/server-map-merge-v1.md.
+
+Optional loopback Prometheus metrics: MAP_METRICS_PORT=9091 for API, IDENTITY_METRICS_PORT=9092 for identity. See docs/contracts/observability-v1.md. Do not expose metrics publicly.

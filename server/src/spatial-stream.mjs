@@ -9,11 +9,11 @@ function errorResponse(res,status,code){
  res.writeHead(status,{'content-type':'application/json; charset=utf-8','content-length':body.length,'cache-control':'no-store','x-content-type-options':'nosniff','connection':'close',...(code==='RATE_LIMITED'?{'retry-after':'60'}:{})});
  res.end(body);
 }
-export function createSpatialStreamHandler({db,requestGuard=undefined,maxStreams=8,maxPerToken=2,pollMs=2000,lifetimeMs=25000}){
+export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=undefined,maxStreams=8,maxPerToken=2,pollMs=2000,lifetimeMs=25000}){
  if(!Number.isInteger(maxStreams)||maxStreams<1||maxStreams>64||!Number.isInteger(maxPerToken)||maxPerToken<1||maxPerToken>maxStreams||!Number.isInteger(pollMs)||pollMs<1||pollMs>10000||!Number.isInteger(lifetimeMs)||lifetimeMs<pollMs||lifetimeMs>60000)throw Error('INVALID_STREAM_CONFIG');
  let active=0;const byToken=new Map();
  async function handle(req,res,match){
-  let key,acquired=false,timer;
+  let key,acquired=false,timer,closeMetric;
   const controller=new AbortController(),signal=controller.signal;
   const cancel=()=>controller.abort();
   res.once('close',cancel);
@@ -32,7 +32,7 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,maxStreams
    key=createHash('sha256').update(auth.slice(7)).digest('hex');
    if(active>=maxStreams)fail(503,'BUSY');
    if((byToken.get(key)??0)>=maxPerToken)fail(429,'RATE_LIMITED');
-   active++;byToken.set(key,(byToken.get(key)??0)+1);acquired=true;
+   active++;byToken.set(key,(byToken.get(key)??0)+1);acquired=true;closeMetric=metrics?.streamOpened();
    timer=setTimeout(()=>{cancel();if(res.headersSent)res.end();else res.destroy()},lifetimeMs);
    const [,spaceId,mapId,query]=match;let params=new URLSearchParams(query??'');
    while(!signal.aborted){
@@ -55,10 +55,10 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,maxStreams
    if(!signal.aborted&&!res.destroyed&&!res.writableEnded){
     const status=e instanceof IngestionError?e.status:503,code=e instanceof IngestionError?e.code:'UNAVAILABLE';
     if(!res.headersSent)errorResponse(res,status,code);
-    else send('terminal',{code});
+    else{metrics?.streamTerminal(code);send('terminal',{code});}
    }
   }finally{
-   clearTimeout(timer);res.removeListener('close',cancel);
+   clearTimeout(timer);closeMetric?.();res.removeListener('close',cancel);
    if(!res.destroyed&&!res.writableEnded)res.end();
    if(acquired){active--;const n=byToken.get(key)-1;if(n)byToken.set(key,n);else byToken.delete(key)}
   }

@@ -2,7 +2,8 @@ import {createDbPool,verifyDbRole} from './postgres.mjs';
 import {createFileBlobCache} from './blob-cache.mjs';
 import {createPeerLimiter,createRequestGuard} from './request-limits.mjs';
 import {createMapServer} from './http.mjs';
-let pool,server,blobCache;
+import {createMetrics,startMetricsListener} from './metrics.mjs';
+let pool,server,blobCache,metricsListener;
 async function start(){
  const port=Number(process.env.PORT??8080),host=process.env.HOST??'127.0.0.1';
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_PORT');
@@ -17,8 +18,11 @@ async function start(){
   const {createS3BlobCache}=await import('./s3-blob.mjs');
   blobCache=createS3BlobCache({bucket,region:process.env.MAP_S3_REGION,endpoint:process.env.MAP_S3_ENDPOINT,timeoutMs:Number(process.env.MAP_S3_TIMEOUT_MS??3000)});
  }else if(dir)blobCache=await createFileBlobCache(dir);
- const requestGuard=createRequestGuard({db:pool,peerLimiter:createPeerLimiter({limit:Number(process.env.MAP_PEER_LIMIT??600)})});
- server=createMapServer({db:pool,blobCache,requestGuard});
+ const metrics=process.env.MAP_METRICS_PORT===undefined?undefined:createMetrics({service:'api'});
+ const db=metrics?metrics.wrapDb(pool):pool;
+ if(metrics)metricsListener=await startMetricsListener({metrics,pool,port:Number(process.env.MAP_METRICS_PORT)});
+ const requestGuard=createRequestGuard({db,peerLimiter:createPeerLimiter({limit:Number(process.env.MAP_PEER_LIMIT??600)})});
+ server=createMapServer({db,blobCache,requestGuard,metrics});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
  console.log('AR_MAP_LISTENING');
 }
@@ -26,7 +30,7 @@ let stopping=false;
 async function stop(){
  if(stopping)return;stopping=true;
  const deadline=setTimeout(()=>process.exit(1),12000);deadline.unref();
- try{if(server?.listening)await new Promise(r=>server.close(r));blobCache?.close?.();if(pool)await pool.end();clearTimeout(deadline)}
+ try{if(server?.listening)await new Promise(r=>server.close(r));blobCache?.close?.();await metricsListener?.close();if(pool)await pool.end();clearTimeout(deadline)}
  catch{process.exitCode=1}
 }
 process.once('SIGTERM',stop);process.once('SIGINT',stop);

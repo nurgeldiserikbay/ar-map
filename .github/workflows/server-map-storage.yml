@@ -49,4 +49,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test server/src/*.test.mjs contracts/map-v1.test.mjs
+      - run: npm install --prefix server --ignore-scripts --no-audit --no-fund
+      - run: node --test server/src/*.test.mjs contracts/*.test.mjs
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql
+      - run: npm --prefix server run test:e2e
+        env:
+          AR_MAP_TEST_API_URL: postgresql://ar_map_api_test:ci-api-only-password@127.0.0.1:5432/armap
+          AR_MAP_TEST_IDENTITY_URL: postgresql://ar_map_identity_test:ci-identity-only-password@127.0.0.1:5432/armap

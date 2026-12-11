@@ -1,0 +1,72 @@
+{
+  "schema": 1,
+  "about": "Cross-language vectors for the game-engine adapters (integrations/web, integrations/unity). Engine side = left-handed, +Y up, +Z forward (Babylon.js default and Unity), as in petfriend-docs SPATIAL_PRINT_FORMAT. ar-map side = right-handed, +Y up (docs/contracts/spatial-frames-v1.md). S = diag(1,1,-1). Expected values are derived by hand from those two documents, not produced by the adapters. Angles in degrees. Tolerances: position 1e-9 m, yaw 1e-9 deg.",
+  "placeYaw": [
+    { "id": "pf-yaw-0", "yawDeg": 0, "forward": [0, 0, 1] },
+    { "id": "pf-yaw-90", "yawDeg": 90, "forward": [1, 0, 0] },
+    { "id": "pf-yaw-180", "yawDeg": 180, "forward": [0, 0, -1] },
+    { "id": "pf-yaw-m90", "yawDeg": -90, "forward": [-1, 0, 0] }
+  ],
+  "placeFrame": [
+    { "id": "pf-frame-a", "origin": [1, 0, 2], "yawDeg": 90, "place": [0, 0, 1], "session": [2, 0, 2] },
+    { "id": "pf-frame-b", "origin": [1, 0, 2], "yawDeg": 90, "place": [1, 0, 0], "session": [1, 0, 1] }
+  ],
+  "roomToPlace": [
+    {
+      "id": "room-yaw90",
+      "note": "RH yaw +90 deg turns +X to -Z; in the engine the frame +z points to -x, so yaw is -90.",
+      "sessionFromRoom": { "t": [1, 0, -2], "q": [0, 0.7071067811865476, 0, 0.7071067811865476] },
+      "origin": [1, 0, 2],
+      "yawDeg": -90,
+      "roomPointRh": [0, 0, -1],
+      "sessionPointEngine": [0, 0, 2]
+    },
+    {
+      "id": "room-identity-raised",
+      "sessionFromRoom": { "t": [0.5, 1.25, 3], "q": [0, 0, 0, 1] },
+      "origin": [0.5, 1.25, -3],
+      "yawDeg": 0,
+      "roomPointRh": [1, 0, 1],
+      "sessionPointEngine": [1.5, 1.25, -4]
+    }
+  ],
+  "markerToPlace": [
+    {
+      "id": "marker-floor-identity",
+      "note": "petfriend-docs SPATIAL_PRINT_FORMAT: floor marker at (1,0,2) without rotation -> origin (1,0,2), yaw 0. ar-map gravity frame: +X = marker right, page top = -Z.",
+      "surface": "floor",
+      "sessionFromMarker": { "t": [1, 0, -2], "q": [0, 0, 0, 1] },
+      "origin": [1, 0, 2],
+      "yawDeg": 0
+    },
+    {
+      "id": "marker-wall-normal-x",
+      "note": "petfriend-docs: wall marker with normal (1,0,0) -> yaw 90. ar-map gravity frame of that wall marker: +Z = normal, +X = (0,0,-1), i.e. RH yaw +90.",
+      "surface": "wall",
+      "sessionFromMarker": { "t": [2, 1.5, 0], "q": [0, 0.7071067811865476, 0, 0.7071067811865476] },
+      "origin": [2, 1.5, 0],
+      "yawDeg": 90
+    },
+    {
+      "id": "marker-floor-yaw180",
+      "surface": "floor",
+      "sessionFromMarker": { "t": [0, 0, 0], "q": [0, 1, 0, 0] },
+      "origin": [0, 0, 0],
+      "yawDeg": 180
+    }
+  ],
+  "poseToEngine": [
+    {
+      "id": "yaw90-to-engine",
+      "note": "Same as tests/contracts/frame-vectors.json yaw90-to-unity, with translation.",
+      "rh": { "t": [1, 2, 3], "q": [0, 0.7071067811865476, 0, 0.7071067811865476] },
+      "engine": { "t": [1, 2, -3], "q": [0, -0.7071067811865476, 0, 0.7071067811865476] }
+    },
+    {
+      "id": "roll-to-engine",
+      "note": "Rotation about +Z (RH) keeps its quaternion z: S R S for a rotation about the flipped axis.",
+      "rh": { "t": [0, 0, 0], "q": [0, 0, 0.3826834323650898, 0.9238795325112867] },
+      "engine": { "t": [0, 0, 0], "q": [0, 0, 0.3826834323650898, 0.9238795325112867] }
+    }
+  ]
+}

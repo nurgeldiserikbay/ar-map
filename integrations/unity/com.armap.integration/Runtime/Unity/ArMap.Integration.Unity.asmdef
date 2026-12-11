@@ -1,0 +1,14 @@
+{
+    "name": "ArMap.Integration.Unity",
+    "rootNamespace": "ArMap.Integration.Unity",
+    "references": ["ArMap.Integration.Core"],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

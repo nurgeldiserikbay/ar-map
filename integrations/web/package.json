@@ -1,0 +1,21 @@
+{
+  "name": "@ar-map/integration-web",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Web game adapter over ar-map: SDK v1 session over marker relocalization, engine (Babylon) frames, place frames shared with PetFriend, virtual-world root driver",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@babylonjs/core": "9.38.1",
+    "@types/node": "^22.0.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.0"
+  }
+}

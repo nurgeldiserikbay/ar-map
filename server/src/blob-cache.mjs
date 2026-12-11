@@ -8,7 +8,7 @@ const digest=x=>createHash('sha256').update(x).digest('hex');
 export function validBlob(bytes,meta){
  return Buffer.isBuffer(bytes)&&bytes.length===meta.bytes&&bytes.length>0&&bytes.length<=MAX_MAP_BYTES&&digest(bytes)===meta.digest;
 }
-function key(meta){
+export function fileBlobKey(meta){
  if(![meta.spaceId,meta.mapId,meta.revision_id].every(id)||!/^[0-9a-f]{64}$/.test(meta.digest)||!Number.isInteger(meta.bytes)||meta.bytes<1||meta.bytes>MAX_MAP_BYTES)throw Error('INVALID_BLOB_METADATA');
  // No cross-space deduplication; neither raw IDs nor input paths reach filesystem.
  return digest(JSON.stringify([meta.spaceId,meta.mapId,meta.revision_id,meta.digest]));
@@ -21,7 +21,7 @@ export async function createFileBlobCache(root){
  const dir=await realpath(root);
  return Object.freeze({
   async get(meta){
-   const file=join(dir,key(meta));let fd;
+   const file=join(dir,fileBlobKey(meta));let fd;
    try{
     fd=await open(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0)|(constants.O_NONBLOCK??0));
     const stat=await fd.stat();if(!stat.isFile()||stat.size!==meta.bytes)return null;
@@ -32,7 +32,7 @@ export async function createFileBlobCache(root){
    }catch{return null}finally{await fd?.close()}
   },
   async put(meta,bytes){
-   const file=join(dir,key(meta));if(!validBlob(bytes,meta))throw Error('BLOB_INTEGRITY');
+   const file=join(dir,fileBlobKey(meta));if(!validBlob(bytes,meta))throw Error('BLOB_INTEGRITY');
    const tmp=join(dir,'.tmp-'+randomUUID());let fd;
    try{
     fd=await open(tmp,'wx',0o600);await fd.writeFile(bytes);await fd.close();fd=undefined;

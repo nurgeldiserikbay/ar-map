@@ -19,6 +19,6 @@ export async function administerSpace({db,digest,action,spaceId,targetId,bytes})
  }else if(action==='revoke'){
   sql='SELECT ar_map.revoke_space($1,$2)';args=[digest,spaceId];result={};
  }else fail(404,'NOT_FOUND');
- try{await db.query(sql,args)}catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');if(['23505','40001'].includes(e.code))fail(409,'CONFLICT');if(['22023','23514','23502'].includes(e.code))fail(400,'REQUEST');fail(503,'UNAVAILABLE')}
+ try{await db.query(sql,args)}catch(e){if(e.code==='P0429')fail(429,'QUOTA_EXCEEDED');if(e.code==='42501')fail(403,'ACCESS_DENIED');if(['23505','40001'].includes(e.code))fail(409,'CONFLICT');if(['22023','23514','23502'].includes(e.code))fail(400,'REQUEST');fail(503,'UNAVAILABLE')}
  return result;
 }

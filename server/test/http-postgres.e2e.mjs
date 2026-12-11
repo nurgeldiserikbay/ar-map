@@ -30,6 +30,10 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
   const r=await call(path,token,method,body,headers);assert.equal(r.status,status,method+' '+path);return r.json();
  }
  const {spaceId}=await checked('/v1/spaces',owner.token,'POST',{scope:'home'},201);
+ // Separate HTTP requests/DB connections competing for the final project slot.
+ const competing=await Promise.all([call('/v1/spaces',owner.token,'POST',{scope:'home'}),call('/v1/spaces',player.token,'POST',{scope:'home'})]);
+ assert.deepEqual(competing.map(r=>r.status).sort(),[201,429]);
+ for(const res of competing){const value=await res.json();if(res.status===429)assert.equal(value.code,'QUOTA_EXCEEDED');}
  const root='/v1/spaces/'+spaceId;
  await checked(root+'/members/player',owner.token,'PUT',{role:'contributor'},200);
  const {mapId,frameId}=await checked(root+'/maps',owner.token,'POST',{},201);

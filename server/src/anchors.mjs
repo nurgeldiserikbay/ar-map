@@ -7,6 +7,7 @@ const vec=(v,n,max)=>Array.isArray(v)&&v.length===n&&Array.from(v).every(x=>Numb
 export function validAnchorPose(t,q){return vec(t,3,1000)&&vec(q,4,1)&&Math.abs(Math.hypot(...q)-1)<=1e-6}
 async function query(db,sql,args){
  try{return await db.query(sql,args)}catch(e){
+ if(e.code==='P0429')fail(429,'QUOTA_EXCEEDED');
  if(e.code==='42501')fail(403,'ACCESS_DENIED');
  if(['40001','23505'].includes(e.code))fail(409,'CONFLICT');
  if(['22023','23514','23502'].includes(e.code))fail(400,'REQUEST');

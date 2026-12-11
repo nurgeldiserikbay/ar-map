@@ -50,6 +50,7 @@ export async function submitMap({db,authorization,spaceId,mapId,idempotencyKey,g
   return {candidateId:result.rows[0].candidate_id,replayed:result.rows[0].replayed,state:'quarantined-at-submission'};
  }catch(e){
   if(e instanceof IngestionError)throw e;
+  if(e.code==='P0429')bad(429,'QUOTA_EXCEEDED');
   if(e.code==='42501')bad(403,'ACCESS_DENIED');
   if(e.code==='40001'||e.code==='23505')bad(409,'CONFLICT');
   if(e.code==='22023')bad(400,'REQUEST');

@@ -1,5 +1,6 @@
 import {createDbPool,verifyDbRole} from './postgres.mjs';
 import {createFileBlobCache} from './blob-cache.mjs';
+import {createPeerLimiter,createRequestGuard} from './request-limits.mjs';
 import {createMapServer} from './http.mjs';
 let pool,server;
 async function start(){
@@ -10,7 +11,8 @@ async function start(){
  pool=createDbPool(process.env.DATABASE_URL);
  await verifyDbRole(pool,'ar_map_api');
  const blobCache=process.env.MAP_BLOB_CACHE_DIR?await createFileBlobCache(process.env.MAP_BLOB_CACHE_DIR):undefined;
- server=createMapServer({db:pool,blobCache});
+ const requestGuard=createRequestGuard({db:pool,peerLimiter:createPeerLimiter({limit:Number(process.env.MAP_PEER_LIMIT??600)})});
+ server=createMapServer({db:pool,blobCache,requestGuard});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
  console.log('AR_MAP_LISTENING');
 }

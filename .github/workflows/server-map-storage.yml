@@ -58,6 +58,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_identity_exchange.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/016_space_erasure.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_space_erasure.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/017_map_merge.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/test_map_merge.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -68,3 +70,4 @@ jobs:
         env:
           AR_MAP_TEST_API_URL: postgresql://ar_map_api_test:ci-api-only-password@127.0.0.1:5432/armap
           AR_MAP_TEST_IDENTITY_URL: postgresql://ar_map_identity_test:ci-identity-only-password@127.0.0.1:5432/armap
+          AR_MAP_TEST_EXCHANGE_URL: postgresql://ar_map_exchange_test:ci-exchange-only-password@127.0.0.1:5432/armap

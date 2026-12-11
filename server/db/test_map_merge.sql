@@ -1,0 +1,47 @@
+\set ON_ERROR_STOP on
+BEGIN;
+SET LOCAL search_path=ar_map,pg_catalog;
+SET LOCAL ROLE ar_map_control;
+SELECT ar_map.control_create_project('p');
+SELECT ar_map.control_set_actor('p','o',false,true,true);
+SELECT ar_map.control_set_actor('p','a',false,true,true);
+RESET ROLE;
+SET LOCAL ROLE ar_map_identity;
+SELECT ar_map.issue_session('p','o','so',repeat('a',64),900);
+SELECT ar_map.issue_session('p','a','sa',repeat('b',64),900);
+RESET ROLE;
+SET LOCAL ROLE ar_map_api;
+DO $$
+DECLARE d text:=encode(sha256(convert_to('{}','UTF8')),'hex');r record;
+BEGIN
+ PERFORM ar_map.create_space(repeat('a',64),'s','home');
+ PERFORM ar_map.set_space_member(repeat('a',64),'s','a','contributor');
+ PERFORM ar_map.create_empty_map(repeat('a',64),'s','m','f');
+ PERFORM ar_map.create_empty_map(repeat('a',64),'s','n','g');
+ PERFORM ar_map.ingest_candidate(repeat('b',64),'s','m','f',NULL,0,'device','k','c1',convert_to('{}','UTF8'));
+ PERFORM ar_map.manage_review(repeat('a',64),'s','m','c1',true);
+ PERFORM ar_map.manage_publish(repeat('a',64),'s','m','c1',NULL,0,'r1');
+ PERFORM ar_map.ingest_candidate(repeat('b',64),'s','n','g',NULL,0,'device','k','c2',convert_to('{}','UTF8'));
+ PERFORM ar_map.manage_review(repeat('a',64),'s','n','c2',true);
+ PERFORM ar_map.manage_publish(repeat('a',64),'s','n','c2',NULL,0,'r2');
+ IF (SELECT count(*) FROM ar_map.merge_inputs(repeat('b',64),'s','m','n','r1',1,'r2',1))<>2 THEN RAISE EXCEPTION 'inputs';END IF;
+ BEGIN PERFORM ar_map.stage_merge(repeat('b',64),'s','m','n','r1',1,'r2',1,d,repeat('0',64),d,'merge','c3',convert_to('{}','UTF8'),'{}');RAISE EXCEPTION 'wrong digest';EXCEPTION WHEN serialization_failure THEN NULL;END;
+ SELECT * INTO r FROM ar_map.stage_merge(repeat('b',64),'s','m','n','r1',1,'r2',1,d,d,d,'merge','c3',convert_to('{}','UTF8'),'{}');
+ IF r.replayed OR r.candidate_id<>'c3' THEN RAISE EXCEPTION 'stage';END IF;
+ SELECT * INTO r FROM ar_map.stage_merge(repeat('b',64),'s','m','n','r1',1,'r2',1,d,d,d,'merge','c4',convert_to('{}','UTF8'),'{}');
+ IF NOT r.replayed OR r.candidate_id<>'c3' THEN RAISE EXCEPTION 'replay';END IF;
+ BEGIN PERFORM ar_map.stage_merge(repeat('b',64),'s','m','n','r1',1,'r2',1,d,d,repeat('1',64),'merge','c4',convert_to('{}','UTF8'),'{}');RAISE EXCEPTION 'changed evidence';EXCEPTION WHEN unique_violation THEN NULL;END;
+ BEGIN PERFORM ar_map.merge_evidence(repeat('b',64),'s','m','c3');RAISE EXCEPTION 'contributor reads evidence';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
+ IF ar_map.merge_evidence(repeat('a',64),'s','m','c3')->>'sourceRevision'<>'r2' THEN RAISE EXCEPTION 'evidence';END IF;
+ BEGIN PERFORM ar_map.manage_publish(repeat('a',64),'s','m','c3','r1',1,'r3');RAISE EXCEPTION 'unreviewed merge';EXCEPTION WHEN invalid_parameter_value THEN NULL;END;
+ PERFORM ar_map.manage_review(repeat('a',64),'s','m','c3',true);
+ PERFORM ar_map.manage_publish(repeat('a',64),'s','m','c3','r1',1,'r3');
+ BEGIN PERFORM ar_map.merge_inputs(repeat('b',64),'s','m','n','r1',1,'r2',1);RAISE EXCEPTION 'stale target';EXCEPTION WHEN serialization_failure THEN NULL;END;
+ PERFORM ar_map.revoke_space(repeat('a',64),'s');
+END $$;
+RESET ROLE;
+SET LOCAL ROLE ar_map_control;
+DO $$ DECLARE plan jsonb;BEGIN plan:=ar_map.control_erasure_plan('s');PERFORM ar_map.control_erase_space('s',plan->>'planDigest',true);END $$;
+RESET ROLE;
+DO $$ BEGIN IF EXISTS(SELECT 1 FROM merge_provenance WHERE space_id='s') THEN RAISE EXCEPTION 'residual provenance';END IF;END $$;
+ROLLBACK;

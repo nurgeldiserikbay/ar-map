@@ -465,6 +465,7 @@ $<HTMLInputElement>('roomFile').addEventListener('change', (ev) => {
     }
     room = r;
     pipeline.bindings = r.markers;
+    pipeline.evalPointsRoom = r.anchors.map((a) => a.poseRoom.t);
     store.save(r);
     $<HTMLInputElement>('roomId').value = r.roomId;
     log(`room ${r.roomId}: ${r.markers.filter((m) => m.status !== 'retired').length} marker(s), ${r.anchors.length} anchor(s) — unsigned file: untrusted until you confirm it is yours`);

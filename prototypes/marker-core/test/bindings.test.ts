@@ -269,6 +269,32 @@ describe('relocalize: consensus regressions (uncertainty-v1 §Marker consensus)'
   });
 });
 
+describe('relocalize: agreement at anchor targets', () => {
+  // Two markers 30 cm apart; B observed with a 2° heading error about A.
+  const close = (): MarkerBinding[] => {
+    let bs: MarkerBinding[] = [];
+    bs = bindMarker(bs, { markerId: 1, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(0, 0, 0) }, T).bindings;
+    return bindMarker(bs, { markerId: 2, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(0.3, 0, 0) }, T).bindings;
+  };
+  const twist = (b: MarkerBinding) => observe(b, compose(flat(0, 0, (2 * Math.PI) / 180), b.roomFromMarker));
+  it('agree at the markers → ok', () => {
+    const bs = close();
+    expect(relocalize(bs, [observe(bs[0]!), twist(bs[1]!)]).kind).toBe('ok');
+  });
+  it('but disagree at an anchor 4 m away (≈ 14 cm) → conflict', () => {
+    const bs = close();
+    const r = relocalize(bs, [observe(bs[0]!), twist(bs[1]!)], undefined, { evalPointsRoom: [[4, 0, -1]] });
+    expect(r.kind).toBe('conflict');
+    if (r.kind === 'conflict') expect(r.spreadM).toBeGreaterThan(0.1);
+  });
+  it('nearby anchors do not change the result; non-finite points are ignored; too many is refused', () => {
+    const bs = close();
+    expect(relocalize(bs, [observe(bs[0]!), twist(bs[1]!)], undefined, { evalPointsRoom: [[0.5, 0, 0.2], [NaN, 0, 0]] }).kind).toBe('ok');
+    const many = Array.from({ length: 257 }, () => [0, 0, 0] as [number, number, number]);
+    expect(() => relocalize(bs, [observe(bs[0]!)], undefined, { evalPointsRoom: many })).toThrow(RangeError);
+  });
+});
+
 describe('maximalCliques', () => {
   it('finds triangles and does not merge a path', () => {
     const edges = new Set(['0-1', '1-2', '0-2', '2-3']);

@@ -206,7 +206,8 @@ export class RoomController {
       return ok(`room "${this.roomId}" created on marker #${binding.markerId} v${binding.version}. Press "re-register" before measuring.`);
     }
     if (this.frame) return null;
-    const r = relocalize(this.room.markers, obs);
+    // Candidates must also agree where the content is (uncertainty-v1).
+    const r = relocalize(this.room.markers, obs, DEFAULT_TOLERANCE, { evalPointsRoom: this.room.anchors.map((a) => a.poseRoom.t) });
     if (r.kind === 'none') {
       if (r.sizeMismatch.length) {
         return fail(`marker ${r.sizeMismatch.map((m) => `#${m.markerId}`).join(', ')}: printed size differs from the bound one`);

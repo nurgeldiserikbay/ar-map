@@ -294,13 +294,35 @@ export function maximalCliques(n: number, adj: (i: number, j: number) => boolean
  * Relocalize a room from the markers seen now (uncertainty-v1 §Marker consensus):
  *  1. reject duplicate ids, ambiguous bindings, invalid poses, wrong sizes;
  *  2. 0 candidates → none; 1 → ok/unverified (suspect alone → conflict);
- *  3. ≥ 2 → maximal cliques of the pairwise-agreement graph (every member
+ *  3. ≥ 2 → agreement is checked at every participating marker and at
+ *     `opts.evalPointsRoom` (anchors); maximal cliques of the pairwise-agreement graph (every member
  *     agrees with every other, not just with a centre); cliques without an
  *     active binding are ignored; the unique largest clique of size ≥ 2 wins,
  *     an equal-size rival → conflict 'tie'. `consistent` needs ≥ 2 active
  *     members; the remaining candidates are outliers.
  */
-export function relocalize(bs: readonly MarkerBinding[], obs: readonly MarkerObservation[], tol: Tolerance = DEFAULT_TOLERANCE): RelocOutcome {
+/** Bound on extra evaluation points (anchors) per relocalization. */
+export const MAX_EVAL_POINTS = 256;
+
+export interface RelocOptions {
+  /**
+   * Room points where content lives (anchor positions). Candidates must agree
+   * there too, not only at the markers: a small heading error is harmless at
+   * the marker but grows with distance (uncertainty-v1: "compare candidates at
+   * anchor targets, not only origins"). Non-finite points are ignored; more
+   * than MAX_EVAL_POINTS is a RangeError.
+   */
+  evalPointsRoom?: readonly Vec3[];
+}
+
+export function relocalize(
+  bs: readonly MarkerBinding[],
+  obs: readonly MarkerObservation[],
+  tol: Tolerance = DEFAULT_TOLERANCE,
+  opts: RelocOptions = {},
+): RelocOutcome {
+  const extra = opts.evalPointsRoom ?? [];
+  if (extra.length > MAX_EVAL_POINTS) throw new RangeError(`too many evaluation points (> ${MAX_EVAL_POINTS})`);
   const sizeMismatch: UsedBinding[] = [];
   const rejected: Rejected[] = [];
   const key = (dictionary: MarkerDictionary | undefined, markerId: number) => `${dictionary ?? DEFAULT_DICTIONARY}#${markerId}`;
@@ -346,7 +368,7 @@ export function relocalize(bs: readonly MarkerBinding[], obs: readonly MarkerObs
     return { kind: 'ok', sessionFromRoom: c.frame, used: [id(c)], consistency: 'unverified', verified: false, outliers: [], sizeMismatch, rejected };
   }
   // Compare candidates at every marker that takes part (anchor-target proxy).
-  const pts = cands.map((c) => c.b.roomFromMarker.t);
+  const pts = [...cands.map((c) => c.b.roomFromMarker.t), ...extra.filter((p) => p.length === 3 && p.every(Number.isFinite))];
   const agree = (i: number, j: number) => {
     const d = disagreement(cands[i]!.frame, cands[j]!.frame, pts);
     return d.posM <= tol.posM && d.yawDeg <= tol.yawDeg;

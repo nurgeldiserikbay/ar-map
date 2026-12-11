@@ -70,6 +70,8 @@ export class CameraMarkerPipeline {
   fixedHfovDeg: number | null = null;
   learnFocal = true;
   bindings: MarkerBinding[] = [];
+  /** Anchor positions of the room: candidates must agree there too (uncertainty-v1). */
+  evalPointsRoom: Vec3[] = [];
 
   constructor(private readonly specFor: (id: number) => MarkerSpec | null) {}
 
@@ -109,7 +111,7 @@ export class CameraMarkerPipeline {
     }
     let room: FrameResult['room'] = null;
     if (frameFromView && obs.length && this.bindings.length) {
-      const r = relocalize(this.bindings, obs, CAMERA_TOLERANCE);
+      const r = relocalize(this.bindings, obs, CAMERA_TOLERANCE, { evalPointsRoom: this.evalPointsRoom });
       if (r.kind === 'ok') {
         room = {
           viewFromRoom: compose(invert(frameFromView), r.sessionFromRoom),

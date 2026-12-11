@@ -9,6 +9,8 @@ import type { Intrinsics } from './camera.ts';
 import { sceneSegments } from './overlay.ts';
 import type { FrameReply, FromWorker, LiteOutput, StartMsg, ToWorker } from './protocol.ts';
 import { Recorder } from './recording.ts';
+import { RateMeter, startImu, type ImuSource } from './sensors.ts';
+import type { ImuSample } from './imu.ts';
 
 const APP_VERSION = '0.1.0';
 const $ = <T extends HTMLElement>(id: string) => {
@@ -46,6 +48,10 @@ let replies = 0;
 let lastFpsT = performance.now();
 let fps = 0;
 let fpsCount = 0;
+/** IMU readings since the last frame sent to the worker (kept while the worker is busy). */
+let pendingImu: ImuSample[] = [];
+let imuSource: ImuSource | null = null;
+const imuRate = new RateMeter();
 
 interface LogFrame {
   t: number;
@@ -57,6 +63,7 @@ interface LogFrame {
   landmarks: number;
   relStd: number;
   workerMs: number;
+  vio?: string;
   events?: string[];
 }
 const session = {
@@ -115,6 +122,15 @@ async function start(): Promise<void> {
     window.addEventListener('devicemotion', onMotion);
     window.addEventListener('deviceorientation', onOrientation);
   }
+  pendingImu = [];
+  if ($<HTMLInputElement>('useImu').checked) {
+    imuSource = await startImu((x) => {
+      pendingImu.push(x);
+      if (pendingImu.length > 600) pendingImu.shift();
+      imuRate.add(x.tMs);
+    });
+    log(`IMU: ${imuSource.info.api}${imuSource.info.notes.length ? ' (' + imuSource.info.notes.join('; ') + ')' : ''}`);
+  }
   try {
     stream = await navigator.mediaDevices.getUserMedia({
       audio: false,
@@ -139,7 +155,13 @@ async function start(): Promise<void> {
   worker.onerror = (ev) => log(`ошибка воркера: ${ev.message}`);
   const cfg: StartMsg = {
     type: 'start',
-    cfg: { markerId, markerSizeM: markerCm / 100, correction: $<HTMLSelectElement>('correction').value as 'smooth' | 'reset' },
+    cfg: {
+      markerId,
+      markerSizeM: markerCm / 100,
+      correction: $<HTMLSelectElement>('correction').value as 'smooth' | 'reset',
+      imu: !!imuSource && imuSource.info.api !== 'none',
+      screenAngleDeg: screen.orientation?.angle ?? 0,
+    },
     hfovDeg: hfov,
     focalTimeoutMs: 8000,
     detectEvery: parseInt($<HTMLSelectElement>('detectEvery').value, 10),
@@ -164,13 +186,15 @@ function post(m: ToWorker, transfer: Transferable[] = []): void {
 function scheduleNext(): void {
   if (!running) return;
   const v = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: () => void) => number };
-  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback(() => step());
-  else requestAnimationFrame(() => step());
+  if (v.requestVideoFrameCallback)
+    v.requestVideoFrameCallback((now, meta) => step((meta as { captureTime?: number } | undefined)?.captureTime ?? now));
+  else requestAnimationFrame(() => step(performance.now()));
 }
 
-function step(): void {
+/** tCapture: camera capture time where the browser gives it (rVFC captureTime), else the callback time. */
+function step(tCapture: number): void {
   if (!running || !grabCtx) return;
-  const t = performance.now();
+  const t = tCapture > 0 && tCapture <= performance.now() + 1 ? tCapture : performance.now();
   if (busy) {
     dropped++;
     recorder?.dropped.push(t);
@@ -185,12 +209,15 @@ function step(): void {
     }
     busy = true;
     sent++;
-    post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf }, [buf]);
+    const imu = pendingImu;
+    pendingImu = [];
+    post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf, imu }, [buf]);
   }
   scheduleNext();
 }
 
 function onReply(r: FromWorker): void {
+  if (r.type === 'snapshot') return;
   busy = false;
   if (r.buffer) spare = r.buffer;
   if (r.type === 'error') {
@@ -227,6 +254,7 @@ function onReply(r: FromWorker): void {
       landmarks: o.stats.landmarks,
       relStd: +o.stats.relStd.toFixed(4),
       workerMs: +r.workerMs.toFixed(1),
+      ...(o.imu.vio !== 'off' ? { vio: o.imu.vio } : {}),
       ...(o.events.length ? { events: o.events } : {}),
     });
   }
@@ -245,7 +273,8 @@ const pct = (xs: number[], p: number) => {
 };
 
 const STATE_RU: Record<string, string> = { initializing: 'ожидание маркера', tracking: 'трекинг', limited: 'ограничен', lost: 'потерян' };
-const SOURCE_RU: Record<string, string> = { marker: 'маркер', 'marker+map': 'маркер + карта', map: 'карта (без маркера)', relocalization: 'релокализация' };
+const SOURCE_RU: Record<string, string> = { marker: 'маркер', 'marker+map': 'маркер + карта', map: 'карта (без маркера)', relocalization: 'релокализация', inertial: 'только IMU (кратко)' };
+const VIO_RU: Record<string, string> = { off: 'выкл', syncing: 'синхронизация (поворачивайте телефон)', running: 'работает' };
 
 function draw(): void {
   if (!last) return;
@@ -295,6 +324,9 @@ function draw(): void {
     o.markerVisible ? 'маркер в кадре' : `без маркера: ${(o.sinceMarker.ms / 1000).toFixed(1)} с, путь ${o.sinceMarker.pathM.toFixed(2)} м`,
     `${fps.toFixed(1)} кадр/с · воркер p50 ${pct(frameMs, 50).toFixed(0)} / p95 ${pct(frameMs, 95).toFixed(0)} мс · маркер p95 ${pct(detectMs, 95).toFixed(0)} мс · пропущено ${dropped}/${sent + dropped}`,
     `камера: ${last.intrinsics === 'calibrating' ? 'калибровка угла обзора: покачайте телефон вокруг маркера' : `${hfovDeg(K).toFixed(1)}° (${last.intrinsics})`}`,
+    imuSource
+      ? `IMU ${imuSource.info.api} ${imuRate.hz.toFixed(0)} Гц · VIO ${VIO_RU[o.imu.vio] ?? o.imu.vio}${o.imu.offsetMs !== null ? ` · сдвиг ${o.imu.offsetMs.toFixed(0)} мс` : ''}${o.imu.sigmaM !== null ? ` · σ ${(o.imu.sigmaM * 100).toFixed(1)} см` : ''}`
+      : '',
     o.reasons.length ? `причины: ${o.reasons.join(', ')}` : '',
     recorder ? `запись: ${recorder.frames.length}/${recorder.maxFrames} кадров, IMU ${recorder.imu.length}` : '',
   ];
@@ -310,6 +342,8 @@ function stop(): void {
   busy = false;
   window.removeEventListener('devicemotion', onMotion);
   window.removeEventListener('deviceorientation', onOrientation);
+  imuSource?.stop();
+  imuSource = null;
   session.stats = { sent, dropped, replies, workerMsP50: pct(frameMs, 50), workerMsP95: pct(frameMs, 95), detectMsP95: pct(detectMs, 95) };
   $('cam').style.display = 'none';
   $('setup').style.display = 'block';

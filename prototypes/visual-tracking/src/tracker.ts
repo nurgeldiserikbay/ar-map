@@ -25,8 +25,13 @@ import { DESC_WORDS, canDescribe, describe, matchDescriptors } from './descripto
 import { detectCorners, occupancy, shiTomasi, gridSize } from './features.ts';
 import {
   cameraCenter,
+  logSO3,
   mT,
+  mmul,
+  expSO3,
+  orthonormalize,
   mvec,
+  vscale,
   mapFromCameraGL,
   solveSPD,
   symEigen,
@@ -40,6 +45,7 @@ import {
   rtApply,
   vnorm,
   vsub,
+  type Mat3,
   type Pose,
   type Rt,
   type Vec3,
@@ -49,9 +55,13 @@ import { AffineTemplate, trackPoints } from './klt.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
 import { ransacPnP, refinePose, type Corr, type RefineResult } from './pnp.ts';
 import { rayParallaxDeg, triangulate } from './triangulate.ts';
+import { GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro, type ImuSample } from './imu.ts';
+import { InertialFilter, type VioConfig } from './vio.ts';
+import { correctChain } from './posegraph.ts';
 
 export type TrackingState = 'initializing' | 'tracking' | 'limited' | 'lost';
-export type PoseSource = 'marker' | 'marker+map' | 'map' | 'relocalization';
+/** 'inertial': carried by the IMU through a short visual outage (state `limited`, never mapped). */
+export type PoseSource = 'marker' | 'marker+map' | 'map' | 'relocalization' | 'inertial';
 export type Consistency = 'unverified' | 'consistent' | 'conflict';
 
 export interface TrackerConfig {
@@ -101,6 +111,53 @@ export interface TrackerConfig {
   relocEvery: number;
   /** Seed of the RANSAC sampler (reproducible runs). */
   seed: number;
+  /** Use IMU samples given to addImu() (prediction, outage bridging, guided re-acquisition). */
+  imu: boolean;
+  /** screen.orientation.angle at start (camera ← device axes). */
+  screenAngleDeg: number;
+  /** Known IMU − camera clock offset, ms (device profile); null = estimate it from the gyroscope first. */
+  imuOffsetPriorMs: number | null;
+  /** Publish an inertial pose for at most this long after the last visual fix, ms (0 = never). */
+  bridgeMs: number;
+  /** … and only while the filter's 1σ position uncertainty is below this, m. */
+  bridgeMaxSigmaM: number;
+  /** Guided re-acquisition: search radius around the predicted landmark projection, px. */
+  guidedRadiusPx: number;
+  vio: Partial<VioConfig>;
+  /** Loop closure against older parts of the map (no marker needed). */
+  loopClosure: boolean;
+  /** Try loop detection every N frames while tracking without the marker. */
+  loopEvery: number;
+  /** Landmarks must be at least this old (ms) to be a loop candidate; candidates within this radius (m) of the camera. */
+  loopMinAgeMs: number;
+  loopRadiusM: number;
+  loopMinInliers: number;
+  /** Plausibility gate on the correction: base + per metre of path since the matched keyframe (m, deg). */
+  loopGateM: number;
+  loopGatePerM: number;
+  loopGateDeg: number;
+  loopGateDegPerM: number;
+  /** Consecutive agreeing detections needed (false-positive protection) and their agreement (m, deg). */
+  loopConfirm: number;
+  loopAgreeM: number;
+  loopAgreeDeg: number;
+  /** Corrections smaller than this are not applied (the map already agrees), m. */
+  loopMinCorrectionM: number;
+  /**
+   * Gyroscope attitude check: the camera rotation integrated from the gyroscope
+   * since the last reference (marker / loop) is fused with the visual rotation,
+   * weighted by their uncertainties, and the difference is spread over the
+   * keyframe chain (pose graph). Stops the slow rotation drift of the map that
+   * vision alone cannot see. Every N frames; corrections below minDeg are skipped.
+   */
+  /** A weak visual pose confirmed by the inertial prediction counts as tracking (mapping goes on). */
+  imuVerify: boolean;
+  gyroClosure: boolean;
+  gyroClosureEvery: number;
+  gyroClosureMinDeg: number;
+  /** Visual rotation drift model: 1σ = deg0 + degPerM · path since the reference. */
+  voRotDriftDeg0: number;
+  voRotDriftDegPerM: number;
 }
 
 export const DEFAULT_CONFIG: TrackerConfig = {
@@ -117,8 +174,8 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   limitedMapFactor: 2.5,
   reprojPx: 2,
   minParallaxDeg: 3,
-  maxLandmarks: 1200,
-  maxKeyframes: 60,
+  maxLandmarks: 3000,
+  maxKeyframes: 600,
   markerWeight: 10,
   minMarkerSidePx: 14,
   maxMarkerRmsPx: 1.5,
@@ -133,6 +190,34 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   maxPredictMs: 250,
   relocEvery: 2,
   seed: 1,
+  imu: true,
+  screenAngleDeg: 0,
+  imuOffsetPriorMs: null,
+  bridgeMs: 600,
+  bridgeMaxSigmaM: 0.05,
+  guidedRadiusPx: 24,
+  vio: {},
+  loopClosure: true,
+  loopEvery: 4,
+  loopMinAgeMs: 8000,
+  loopRadiusM: 4,
+  loopMinInliers: 25,
+  loopGateM: 0.1,
+  loopGatePerM: 0.08,
+  loopGateDeg: 4,
+  loopGateDegPerM: 2,
+  loopConfirm: 3,
+  loopAgreeM: 0.03,
+  loopAgreeDeg: 1.5,
+  loopMinCorrectionM: 0.01,
+  // Off: on twin-walls the chain correction fights the landmarks still in view and the
+  // translation diverges (see docs). Needs a local bundle adjustment with gyro priors.
+  imuVerify: true,
+  gyroClosure: false,
+  gyroClosureEvery: 10,
+  gyroClosureMinDeg: 0.3,
+  voRotDriftDeg0: 0.1,
+  voRotDriftDegPerM: 1,
 };
 
 export interface MarkerInput {
@@ -173,7 +258,42 @@ export type TrackerEvent =
   | 'marker-conflict'
   | 'duplicate-frame'
   | 'frame-gap'
-  | 'drifting-map-dropped';
+  | 'drifting-map-dropped'
+  | 'inertial-bridge'
+  | 'imu-synced'
+  | 'loop-closed'
+  | 'loop-rejected'
+  | 'gyro-corrected';
+
+export interface LoopEvent {
+  tMs: number;
+  /** Correction applied (or refused), metres / degrees. */
+  correctionM: number;
+  correctionDeg: number;
+  inliers: number;
+  /** Path since the matched keyframe, m. */
+  pathM: number;
+  accepted: boolean;
+  /** Why it was refused: 'gate' (implausibly large), 'inconsistent' (detections disagree). */
+  reason?: 'gate' | 'inconsistent';
+}
+
+/** IMU status per frame (null fields until known). */
+export interface ImuStatus {
+  samples: number;
+  rateHz: number;
+  /** IMU − camera clock, ms, and whether the estimate is confident. */
+  offsetMs: number | null;
+  offsetConfident: boolean;
+  gyroBias: Vec3 | null;
+  accelBias: Vec3 | null;
+  /** Gravity direction in the map frame (unit), from the accelerometer. */
+  gravityMap: Vec3 | null;
+  /** 'off': no samples; 'syncing': estimating the time offset / gravity; 'running': the filter runs. */
+  vio: 'off' | 'syncing' | 'running';
+  /** Filter 1σ position uncertainty at this frame, m. */
+  sigmaM: number | null;
+}
 
 export interface Timings {
   kltMs: number;
@@ -200,6 +320,8 @@ export interface FrameOutput {
   sinceMarker: { pathM: number; ms: number };
   events: TrackerEvent[];
   drift: DriftEvent | null;
+  /** Loop closure decided on this frame. */
+  loop: LoopEvent | null;
   reasons: string[];
   stats: {
     tracks: number;
@@ -214,6 +336,7 @@ export interface FrameOutput {
     ignoredMarkers: number;
   };
   timings: Timings;
+  imu: ImuStatus;
   /** Positions of current tracks for the overlay (mapped / unmapped). */
   tracks: { x: number; y: number; mapped: boolean; inlier: boolean }[];
   markerCorners: Px[] | null;
@@ -233,6 +356,8 @@ interface Landmark {
   outliers: number;
   /** Loaded from a prior map (frozen: never refined, never evicted). */
   prior?: boolean;
+  /** Keyframe this landmark was created at (pose-graph corrections move it with that keyframe). */
+  kf: number;
   /**
    * Multi-view ray accumulator: Σ w (I − d dᵀ) and Σ w (I − d dᵀ) C over the
    * observations (camera centre C, unit ray d, w = 1/range²). Its solution is the
@@ -256,9 +381,20 @@ interface Track {
 }
 
 interface Keyframe {
+  id: number;
   tMs: number;
+  /** Current estimate (corrected by the pose graph). */
   T: Rt;
   landmarks: number;
+  /** Odometer (camera path since the session start) at this keyframe, m. */
+  odo: number;
+}
+
+/** Last pose known to be right (marker in view, or a closed loop): the fixed node of drift corrections. */
+interface Reference {
+  tMs: number;
+  T: Rt;
+  odo: number;
 }
 
 /**
@@ -354,9 +490,31 @@ export class VisualTracker {
   private trainCache: { desc: Uint32Array; ids: number[] } | null = null;
   private rejected: number[] = [];
   private readonly rng: () => number;
+  // IMU
+  private readonly Rcd: number[];
+  private imuBuf = new ImuBuffer(21000);
+  private timeSync = new TimeOffsetEstimator();
+  private gravityEst = new GravityEstimator();
+  private filter: InertialFilter;
+  private imuOffset: number | null = null;
+  /** IMU samples (IMU clock) already forwarded to the filter up to this time. */
+  private fedUntil = -Infinity;
+  private frameImuSigma: number | null = null;
+  // Map expansion / loop closure
+  private odometer = 0;
+  private ref: Reference | null = null;
+  private loopTick = 0;
+  private loopCands: { tMs: number; dC: Vec3; dR: Vec3; baseMs: number }[] = [];
+  private lastLoopMs = -Infinity;
+  /** Gyroscope-integrated camera rotation since the reference, with its 1σ (rad). */
+  private gyroChain: { R: Mat3; tMs: number; sigma: number; refMs: number } | null = null;
+  private gyroTick = 0;
 
   constructor(cfg: Partial<TrackerConfig> = {}) {
     this.cfg = { ...DEFAULT_CONFIG, ...cfg };
+    this.Rcd = cameraFromDevice(this.cfg.screenAngleDeg);
+    this.filter = new InertialFilter(this.Rcd, this.cfg.vio);
+    this.imuOffset = this.cfg.imuOffsetPriorMs;
     this.prevPyr = new Pyramid(this.cfg.pyramidLevels);
     this.curPyr = new Pyramid(this.cfg.pyramidLevels);
     this.rng = mulberry32(this.cfg.seed);
@@ -364,6 +522,11 @@ export class VisualTracker {
 
   get trackingState(): TrackingState {
     return this.state;
+  }
+
+  /** Change run-time knobs (adaptive performance); only settings that are safe mid-session. */
+  tune(k: Partial<Pick<TrackerConfig, 'maxTracks' | 'loopEvery' | 'relocEvery' | 'loopClosure'>>): void {
+    Object.assign(this.cfg, k);
   }
 
   /** Forget everything (new session epoch). */
@@ -382,6 +545,111 @@ export class VisualTracker {
     this.lastOut = null;
     this.trainCache = null;
     this.rejected = [];
+    this.filter.reset();
+    this.gravityEst = new GravityEstimator();
+    this.filter.gravity = null;
+    this.odometer = 0;
+    this.ref = null;
+    this.loopCands = [];
+    this.lastLoopMs = -Infinity;
+    this.gyroChain = null;
+  }
+
+  /**
+   * One IMU reading (IMU clock, see imu.ts). Can be called at any rate,
+   * between frames; samples must be in time order.
+   */
+  addImu(s: ImuSample): void {
+    if (!this.cfg.imu) return;
+    this.imuBuf.push(s);
+    this.feedFilter();
+  }
+
+  /** Forward buffered IMU samples to the filter (camera clock) once the offset is known. */
+  private feedFilter(): void {
+    if (this.imuOffset === null) return;
+    for (const x of this.imuBuf.samples) {
+      if (x.tMs <= this.fedUntil) continue;
+      this.filter.addImu({ tMs: x.tMs - this.imuOffset, gyro: x.gyro, accel: x.accel });
+      this.fedUntil = x.tMs;
+    }
+  }
+
+  /**
+   * Pose prediction for a frame at tMs. VIO when running; else, with a known
+   * time offset, gyroscope rotation + constant-velocity translation; else
+   * null (caller uses the constant-velocity model).
+   */
+  private imuPredict(tMs: number, cv: Rt | null): { T: Rt; sigmaP: number; kind: 'vio' | 'gyro' } | null {
+    if (!this.cfg.imu || this.imuOffset === null || !this.imuBuf.length) return null;
+    if (this.filter.initialized) {
+      const p = this.filter.predict(tMs);
+      if (p) return { T: p.T, sigmaP: p.sigmaP, kind: 'vio' };
+    }
+    if (!this.lastT || !Number.isFinite(this.lastTMs)) return null;
+    const bias = this.timeSync.estimate?.bias ?? [0, 0, 0];
+    const dR = this.imuBuf.integrateGyro(this.lastTMs + this.imuOffset, tMs + this.imuOffset, bias);
+    if (!dR) return null;
+    const R = rotateCamByGyro(this.lastT.R, dR, this.Rcd);
+    // Translation: keep the camera centre of the constant-velocity prediction (or the last one).
+    const C = cameraCenter(cv ?? this.lastT);
+    return { T: { R, t: vscale(mvec(R, C), -1) }, sigmaP: Infinity, kind: 'gyro' };
+  }
+
+  /** After a frame with a visual pose: time sync, gravity, filter update. */
+  private imuAfterVisual(tMs: number, T: Rt, good: boolean, anchored: boolean, events: TrackerEvent[]): void {
+    if (!this.cfg.imu || !this.imuBuf.length) return;
+    if (good) this.timeSync.addFrame(tMs, T.R, this.Rcd);
+    if (this.cfg.imuOffsetPriorMs === null) {
+      const e = this.timeSync.update(this.imuBuf, tMs);
+      if (e?.confident) {
+        const first = this.imuOffset === null;
+        // Follow the estimate slowly once running (it should not jump).
+        this.imuOffset = first ? e.offsetMs : this.imuOffset! + 0.2 * (e.offsetMs - this.imuOffset!);
+        if (first) {
+          events.push('imu-synced');
+          this.filter.initialGyroBias = e.bias;
+          // Mean of the per-window rate mismatch: its standard error (windows overlap 5×).
+          this.filter.initialGyroBiasSigma = Math.max(0.001, e.rmsRadS / Math.sqrt(Math.max(1, e.pairs * 0.2)));
+          this.fedUntil = -Infinity;
+          this.filter.reset();
+          // Gravity from the history the sync was solved on: the IMU becomes useful at once,
+          // even when the frames right after the sync are weak (slow turn, poor texture).
+          for (const h of this.timeSync.history) {
+            for (const x of this.imuBuf.range(h.t + e.offsetMs - 40, h.t + e.offsetMs + 40)) this.gravityEst.add(x.accel, h.Rwd, x.gyro);
+          }
+          if (this.gravityEst.gravity) this.filter.gravity = this.gravityEst.gravity;
+        }
+      }
+    }
+    if (this.imuOffset === null) return;
+    this.feedFilter();
+    if (!this.filter.gravity && good) {
+      // Accelerometer samples within ±40 ms of this frame, rotated by the visual orientation.
+      const Rwd = mmul(mT(T.R), this.Rcd);
+      for (const x of this.imuBuf.range(tMs + this.imuOffset - 40, tMs + this.imuOffset + 40)) this.gravityEst.add(x.accel, Rwd, x.gyro);
+      if (this.gravityEst.gravity) this.filter.gravity = this.gravityEst.gravity;
+    }
+    if (this.filter.gravity) {
+      this.filter.addVisual({ tMs, T, sigmaP: good ? 0.01 : 0.03, sigmaTh: ((good ? 0.5 : 1.5) * Math.PI) / 180, anchored });
+    }
+  }
+
+  private imuStatus(sigmaM: number | null): ImuStatus {
+    const e = this.timeSync.estimate;
+    const b = this.filter.biases;
+    const g = this.filter.gravityMap;
+    return {
+      samples: this.imuBuf.length,
+      rateHz: this.imuBuf.rateHz(),
+      offsetMs: this.imuOffset,
+      offsetConfident: this.imuOffset !== null,
+      gyroBias: b?.bg ?? e?.bias ?? null,
+      accelBias: b?.ba ?? null,
+      gravityMap: g ? (vscale(g, 1 / vnorm(g)) as Vec3) : null,
+      vio: !this.cfg.imu || !this.imuBuf.length ? 'off' : this.filter.initialized ? 'running' : 'syncing',
+      sigmaM,
+    };
   }
 
   /**
@@ -426,6 +694,7 @@ export class VisualTracker {
         createdMs: -Infinity,
         anchored: true,
         prior: true,
+        kf: -1,
         lastSeenMs: -Infinity,
         lastPx: { x: NaN, y: NaN },
         seen: 0,
@@ -509,6 +778,9 @@ export class VisualTracker {
       const alpha = Math.min(2, dtMs / (this.lastTMs - this.prevTMs));
       pred = rtExtrapolate(this.prevT, this.lastT, alpha);
     }
+    this.filter.checkBlind(f.tMs);
+    const ip = this.imuPredict(f.tMs, gap ? null : pred);
+    if (ip && (ip.kind === 'vio' || !gap)) pred = ip.T;
     if (this.hasPrev && this.tracks.length) {
       const guesses = this.tracks.map((t) => {
         if (!t.lm || !pred) return null;
@@ -569,7 +841,11 @@ export class VisualTracker {
         const gateM = c.conflictGateM + c.conflictGatePerM * path;
         const gateDeg = c.conflictGateDeg + c.conflictGateDegPerM * path;
         const within = d.dt <= gateM && (d.dr * 180) / Math.PI <= gateDeg;
-        if (within || !voGood) {
+        // A weak map pose is no proof against the marker, but a disagreement far beyond
+        // anything drift can explain (several gates) still is: a moved or copied marker
+        // must not be accepted just because the map happens to be weak at that moment.
+        const plausible = d.dt <= 3 * gateM && (d.dr * 180) / Math.PI <= 3 * gateDeg;
+        if (within || (!voGood && plausible)) {
           // On reacquisition the landmarks made while the marker was away carry the drift being
           // measured: fusing them would pull the "corrected" pose back toward the drifted map, the
           // landmarks would then be corrected to a wrong pose and every later marker frame would
@@ -586,7 +862,8 @@ export class VisualTracker {
           if (reacquire) {
             drift = { tMs: f.tMs, driftM: d.dt, driftDeg: (d.dr * 180) / Math.PI, pathM: path, gapMs: f.tMs - this.lastMarkerMs, accepted: true };
             events.push('marker-reacquired');
-            this.correctDriftingLandmarks(vo.T, T, f.tMs);
+            if (this.ref) this.applyCorrection(this.ref, vo.T, T, true);
+            else this.correctDriftingLandmarks(vo.T, T, f.tMs);
             this.startSmoothing(vo.T, T, f.tMs);
           }
           this.lastMarkerMs = f.tMs;
@@ -596,7 +873,7 @@ export class VisualTracker {
           T = vo.T;
           source = 'map';
           consistency = 'conflict';
-          state = 'tracking';
+          state = voGood ? 'tracking' : 'limited';
           events.push('marker-conflict');
           drift = { tMs: f.tMs, driftM: d.dt, driftDeg: (d.dr * 180) / Math.PI, pathM: path, gapMs: f.tMs - this.lastMarkerMs, accepted: false };
           reasons.push('marker-disagrees-with-map');
@@ -626,7 +903,33 @@ export class VisualTracker {
       source = 'map';
       state = 'limited';
     }
+    // A weak visual pose that the inertial prediction confirms: the IMU supplies the
+    // constraint the few or badly spread points lack, so mapping may go on (this is
+    // what keeps the map growing through slow turns and texture-poor stretches).
+    let imuVerified = false;
+    if (T && c.imuVerify && state === 'limited' && vo && ip && ip.kind === 'vio' && ip.sigmaP <= c.bridgeMaxSigmaM) {
+      const d = rtDistance(vo.T, ip.T);
+      imuVerified = d.dt <= Math.max(0.02, 3 * ip.sigmaP) && (d.dr * 180) / Math.PI <= 2;
+      if (imuVerified) {
+        state = 'tracking';
+        reasons.push('imu-verified');
+      }
+    }
     timings.poseMs = performance.now() - tm;
+
+    // 6a. Guided re-acquisition around the inertial prediction (fast: local descriptor search).
+    if (!T && ip && ip.kind === 'vio' && ip.sigmaP <= c.bridgeMaxSigmaM * 2 && this.landmarks.size >= c.minInliers) {
+      tm = performance.now();
+      const r = this.relocalizeGuided(level0, K, f.tMs, ip.T);
+      timings.relocMs += performance.now() - tm;
+      if (r) {
+        T = r.T;
+        refine = r;
+        source = 'relocalization';
+        state = r.relStd1px * c.assumedSigmaPx <= c.maxRelStd ? 'tracking' : 'limited';
+        events.push('relocalized');
+      }
+    }
 
     // 6. Relocalisation by descriptors.
     if (!T) {
@@ -645,11 +948,55 @@ export class VisualTracker {
       }
     }
 
+    // 6b. Inertial bridge: a short outage is carried by the IMU (never mapped, flagged limited).
+    let inertial = false;
+    if (!T && ip && ip.kind === 'vio' && c.bridgeMs > 0 && f.tMs - this.filter.lastVisualTime <= c.bridgeMs && ip.sigmaP <= c.bridgeMaxSigmaM) {
+      T = ip.T;
+      refine = null;
+      source = 'inertial';
+      state = 'limited';
+      inertial = true;
+      events.push('inertial-bridge');
+    }
+
     if (T) {
       this.lostFrames = 0;
-      if (this.lastT && !gap) this.pathSinceMarker += vnorm(vsub(cameraCenter(T), cameraCenter(this.lastT)));
-      if (source === 'marker' || source === 'marker+map') this.pathSinceMarker = 0;
+      if (this.lastT && !gap) {
+        const step = vnorm(vsub(cameraCenter(T), cameraCenter(this.lastT)));
+        this.pathSinceMarker += step;
+        this.odometer += step;
+      }
+      if (source === 'marker' || source === 'marker+map') {
+        this.pathSinceMarker = 0;
+        if (consistency !== 'conflict') this.ref = { tMs: f.tMs, T: rtCopy(T), odo: this.odometer };
+      }
     } else if (this.state !== 'lost') events.push('lost');
+
+    // 6c. Gyroscope attitude check of the visual rotation (map drift).
+    this.stepGyroChain(f.tMs);
+    if (T && c.gyroClosure && !mk && source === 'map' && state === 'tracking') {
+      const g = this.tryGyroClosure(f.tMs, T, events);
+      if (g) {
+        this.startSmoothing(T, g, f.tMs);
+        T = g;
+      }
+    }
+
+    // 7. Loop closure: an older part of the map seen again (no marker needed).
+    let loop: LoopEvent | null = null;
+    if (T && c.loopClosure && !mk && source === 'map' && state === 'tracking' && ++this.loopTick % c.loopEvery === 0) {
+      tm = performance.now();
+      const r = this.tryLoop(level0, K, f.tMs, T, events);
+      timings.relocMs += performance.now() - tm;
+      if (r) {
+        loop = r.event;
+        if (r.T) {
+          // The corrected pose becomes this frame's pose; the display glides to it.
+          this.startSmoothing(T, r.T, f.tMs);
+          T = r.T;
+        }
+      }
+    }
 
     // Outlier bookkeeping for mapped tracks.
     if (T && vo && (source === 'map' || source === 'marker+map')) {
@@ -674,8 +1021,8 @@ export class VisualTracker {
     // Mapping also continues in a mildly degraded state: stopping it exactly when the old
     // landmarks leave the view (marker exit, turning) starves the tracker of new ones.
     const mappable =
-      state === 'tracking' ||
-      (state === 'limited' && !!refine && refine.nInliers >= c.limitedInliers + 2 && refine.relStd1px * c.assumedSigmaPx <= c.maxRelStd * c.limitedMapFactor);
+      !inertial && (state === 'tracking' || imuVerified ||
+      (state === 'limited' && !!refine && refine.nInliers >= c.limitedInliers + 2 && refine.relStd1px * c.assumedSigmaPx <= c.maxRelStd * c.limitedMapFactor));
     if (T && mappable) {
       tm = performance.now();
       // With the marker in view, map from the marker-only pose: its errors are independent
@@ -690,12 +1037,15 @@ export class VisualTracker {
       newLandmarks = this.extendMap(level0, K, mapT, f.tMs, !!mk && mapT === mk.T);
       this.spawnTracks(level0, mapT);
       timings.mapMs = performance.now() - tm;
-    } else if (!T) {
+    } else if (!T || inertial) {
       // Lost: the KLT tracks keep following the image; unmapped tracks lose their (unknown) birth pose.
       for (const t of this.tracks) t.birth = null;
     }
 
-    return this.finish(f, t0, timings, { state: T ? state : 'lost', T, source, consistency, events, reasons, mk, markerCornersOut, ignoredMarkers, refine, newLandmarks, drift });
+    if (T && !inertial) this.imuAfterVisual(f.tMs, T, state === 'tracking' && !imuVerified && (source === 'map' || source === 'marker+map' || source === 'marker'), (source === 'marker' || source === 'marker+map') && consistency !== 'conflict', events);
+    this.frameImuSigma = ip?.kind === 'vio' ? ip.sigmaP : null;
+
+    return this.finish(f, t0, timings, { state: T ? state : 'lost', T, source, consistency, events, reasons, mk, markerCornersOut, ignoredMarkers, refine, newLandmarks, drift, loop });
   }
 
   // ------------------------------------------------------------------ internals
@@ -717,6 +1067,7 @@ export class VisualTracker {
       refine: RefineResult | null;
       newLandmarks: number;
       drift?: DriftEvent | null;
+      loop?: LoopEvent | null;
     },
   ): FrameOutput {
     const c = this.cfg;
@@ -757,6 +1108,8 @@ export class VisualTracker {
       return !!q && Math.hypot(q.x - t.x, q.y - t.y) <= c.reprojPx;
     };
     timings.totalMs = performance.now() - t0;
+    const imu = this.imuStatus(this.frameImuSigma);
+    this.frameImuSigma = null;
     const out: FrameOutput = {
       tMs: f.tMs,
       state: r.state,
@@ -769,6 +1122,7 @@ export class VisualTracker {
       sinceMarker: { pathM: this.pathSinceMarker, ms: Number.isFinite(this.lastMarkerMs) ? f.tMs - this.lastMarkerMs : 0 },
       events: r.events,
       drift: r.drift ?? null,
+      loop: r.loop ?? null,
       reasons: r.reasons,
       stats: {
         tracks: this.tracks.length,
@@ -783,6 +1137,7 @@ export class VisualTracker {
         ignoredMarkers: r.ignoredMarkers,
       },
       timings,
+      imu,
       tracks: this.tracks.map((t) => ({ x: t.x, y: t.y, mapped: !!t.lm, inlier: isInlier(t) })),
       markerCorners: r.markerCornersOut,
     };
@@ -818,6 +1173,7 @@ export class VisualTracker {
   private extendMap(g: Gray, K: Intrinsics, T: Rt, tMs: number, markerVisible: boolean): number {
     const c = this.cfg;
     let created = 0;
+    const kfId = this.nextId++;
     for (const t of this.tracks) {
       if (t.lm) {
         this.refineLandmark(K, t, T, markerVisible);
@@ -840,6 +1196,7 @@ export class VisualTracker {
         desc: describe(this.blurredImage(g, tMs), t.x, t.y),
         createdMs: tMs,
         anchored: markerVisible,
+        kf: kfId,
         lastSeenMs: tMs,
         lastPx: p,
         seen: 1,
@@ -856,7 +1213,7 @@ export class VisualTracker {
     }
     if (created) {
       this.trainCache = null;
-      this.keyframes.push({ tMs, T: rtCopy(T), landmarks: created });
+      this.keyframes.push({ id: kfId, tMs, T: rtCopy(T), landmarks: created, odo: this.odometer });
       if (this.keyframes.length > c.maxKeyframes) this.keyframes.shift();
       this.evictLandmarks();
     }
@@ -890,7 +1247,9 @@ export class VisualTracker {
     const c = this.cfg;
     if (this.landmarks.size <= c.maxLandmarks) return;
     const inUse = new Set(this.tracks.filter((t) => t.lm).map((t) => t.lm!.id));
-    const cand = [...this.landmarks.values()].filter((l) => !inUse.has(l.id) && !l.prior).sort((a, b) => a.lastSeenMs - b.lastSeenMs || a.seen - b.seen);
+    // Weak landmarks first (seen in few frames: least useful for relocalisation), then least recently seen.
+    const weak = (l: Landmark) => (l.seen < 3 ? 0 : 1);
+    const cand = [...this.landmarks.values()].filter((l) => !inUse.has(l.id) && !l.prior).sort((a, b) => weak(a) - weak(b) || a.lastSeenMs - b.lastSeenMs || a.seen - b.seen);
     for (const l of cand) {
       if (this.landmarks.size <= c.maxLandmarks) break;
       this.landmarks.delete(l.id);
@@ -940,6 +1299,267 @@ export class VisualTracker {
     if (this.cfg.correction === 'reset') return;
     // shown = T ∘ Off(s), Off(0) = inv(T) ∘ voT → shown(0) = voT; Off(1) = I.
     this.offset = { T0: rtCompose(rtInverse(T), voT), startMs: tMs };
+  }
+
+  /**
+   * Pose-graph drift correction. The chain is: reference (fixed) → keyframes
+   * made since → the current frame, whose pose becomes `Ttrue`. Every
+   * landmark created at a keyframe of the chain moves rigidly with that
+   * keyframe; the motion model and track birth poses move with the current
+   * frame. `markAnchored`: the correction comes from the marker (metric
+   * reference), so the corrected landmarks count as anchored.
+   */
+  private applyCorrection(ref: Reference, Tcur: Rt, Ttrue: Rt, markAnchored: boolean, o: { freeEnd?: boolean } = {}): Rt {
+    const win = this.keyframes.filter((k) => k.tMs > ref.tMs);
+    const res = correctChain([ref.T, ...win.map((k) => k.T), Tcur], Ttrue, o);
+    const byKf = new Map<number, Rt>();
+    win.forEach((k, i) => {
+      k.T = res.poses[i + 1]!;
+      byKf.set(k.id, res.corrections[i + 1]!);
+    });
+    const Dcur = res.corrections[res.corrections.length - 1]!;
+    for (const l of this.landmarks.values()) {
+      if (l.prior || l.createdMs <= ref.tMs) continue;
+      const D = byKf.get(l.kf) ?? Dcur;
+      l.X = rtApply(D, l.X);
+      if (markAnchored) l.anchored = true;
+      l.A.fill(0);
+      l.b.fill(0);
+      l.nObs = 0;
+    }
+    const Dinv = rtInverse(Dcur);
+    for (const t of this.tracks) if (t.birth) t.birth.T = rtCompose(t.birth.T, Dinv);
+    if (this.lastT) this.lastT = rtCompose(this.lastT, Dinv);
+    if (this.prevT) this.prevT = rtCompose(this.prevT, Dinv);
+    // The inertial filter's state is in the old (drifted) frame: carry it over by the
+    // correction of the current pose (velocity and biases stay valid).
+    this.filter.applyMapTransform(Dcur);
+    this.trainCache = null;
+    return res.poses[res.poses.length - 1]!;
+  }
+
+  /** Advance the gyroscope-integrated rotation to this frame (restart at a new reference). */
+  private stepGyroChain(tMs: number): void {
+    const ref = this.ref;
+    if (!ref || this.imuOffset === null || !this.cfg.imu) {
+      this.gyroChain = null;
+      return;
+    }
+    const g = this.gyroChain;
+    if (!g || g.refMs !== ref.tMs) {
+      this.gyroChain = { R: [...ref.T.R] as Mat3, tMs: ref.tMs, sigma: (0.1 * Math.PI) / 180, refMs: ref.tMs };
+      if (tMs === ref.tMs) return;
+    }
+    const ch = this.gyroChain!;
+    const bias = this.filter.biases?.bg ?? this.filter.initialGyroBias;
+    const dR = this.imuBuf.integrateGyro(ch.tMs + this.imuOffset, tMs + this.imuOffset, bias);
+    if (!dR) {
+      this.gyroChain = null;
+      return;
+    }
+    const dt = (tMs - ch.tMs) / 1000;
+    const sb = this.filter.gyroBiasSigma ?? 0.003;
+    // Bias error grows the error linearly in time; white noise as √t (≈ 0.01 rad/s/√Hz).
+    ch.sigma = Math.sqrt((ch.sigma + sb * dt) ** 2 + 1e-4 * dt);
+    ch.R = rotateCamByGyro(ch.R, dR, this.Rcd);
+    ch.tMs = tMs;
+  }
+
+  /**
+   * Fuse the visual rotation with the gyroscope chain; when they disagree by
+   * more than the visual drift model allows, correct the keyframe chain since
+   * the reference. Returns the corrected current pose.
+   */
+  private tryGyroClosure(tMs: number, T: Rt, events: TrackerEvent[]): Rt | null {
+    const c = this.cfg;
+    const ch = this.gyroChain;
+    const ref = this.ref;
+    if (!ch || !ref || ch.tMs !== tMs || ++this.gyroTick % c.gyroClosureEvery !== 0) return null;
+    const path = this.odometer - ref.odo;
+    const sv = ((c.voRotDriftDeg0 + c.voRotDriftDegPerM * path) * Math.PI) / 180;
+    const k = (sv * sv) / (sv * sv + ch.sigma * ch.sigma);
+    // Error of the visual rotation in the camera frame, e = log(R_gyro · R_voᵀ).
+    const e = logSO3(mmul(ch.R, mT(T.R)));
+    const corr = vscale(e, k);
+    if ((vnorm(corr) * 180) / Math.PI < c.gyroClosureMinDeg) return null;
+    const Rt_: Rt = { R: orthonormalize(mmul(expSO3(corr), T.R)), t: T.t };
+    const out = this.applyCorrection(ref, T, Rt_, false, { freeEnd: true });
+    events.push('gyro-corrected');
+    return out;
+  }
+
+  /**
+   * Loop closure. Landmarks made long ago near the camera but not tracked
+   * now are matched by descriptor against the current frame; RANSAC-P3P gives
+   * the pose in the older part of the map. Protection against false loops
+   * (repeated textures, similar rooms):
+   *  1. enough inliers, spread over the image, from ≥ 2 keyframes;
+   *  2. plausibility: the implied correction must be within what drift can
+   *     explain for the path since the matched keyframe (like the marker gate);
+   *  3. consistency: `loopConfirm` consecutive detections must imply the same
+   *     correction (a chance match is not repeatable from a moving camera).
+   * Only then the pose graph is corrected.
+   */
+  private tryLoop(g: Gray, K: Intrinsics, tMs: number, T: Rt, events: TrackerEvent[]): { event: LoopEvent; T: Rt | null } | null {
+    const c = this.cfg;
+    const C = cameraCenter(T);
+    const fwd: Vec3 = [T.R[6]!, T.R[7]!, T.R[8]!];
+    const inUse = new Set(this.tracks.filter((t) => t.lm).map((t) => t.lm!.id));
+    const kfById = new Map(this.keyframes.map((k) => [k.id, k] as const));
+    const cand: Landmark[] = [];
+    for (const l of this.landmarks.values()) {
+      if (l.prior || inUse.has(l.id) || tMs - l.createdMs < c.loopMinAgeMs || !kfById.has(l.kf)) continue;
+      const d = vsub(l.X, C);
+      const r = vnorm(d);
+      if (r > c.loopRadiusM || r < 0.2) continue;
+      if (d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2] < 0.3 * r) continue;
+      if (!inImage(K, project(K, T, l.X) ?? { x: -1e9, y: -1e9 }, -K.width * 0.25)) continue;
+      cand.push(l);
+    }
+    if (cand.length < c.loopMinInliers * 2) return null;
+    const cell = Math.max(10, Math.round(g.w / 20));
+    const corners = detectCorners(g, { cell, border: 18, max: 300 }, shiTomasi(g, 2)).filter((p) => canDescribe(g, p.x, p.y));
+    if (corners.length < c.loopMinInliers) return null;
+    const bl = this.blurredImage(g, tMs);
+    const q = new Uint32Array(corners.length * DESC_WORDS);
+    const tmp = new Uint32Array(DESC_WORDS);
+    corners.forEach((p, i) => q.set(describe(bl, p.x, p.y, tmp), i * DESC_WORDS));
+    const train = new Uint32Array(cand.length * DESC_WORDS);
+    cand.forEach((l, i) => train.set(l.desc, i * DESC_WORDS));
+    const matches = matchDescriptors(q, train, 64, 0.8);
+    if (matches.length < c.loopMinInliers) return null;
+    const corrs: Corr[] = matches.map((m) => ({ X: cand[m.t]!.X, p: corners[m.q]! }));
+    const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.loopMinInliers, rng: this.rng, maxIterations: 300 });
+    if (!rs) return null;
+    const r = refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
+    if (r.nInliers < c.loopMinInliers || r.relStd1px * c.assumedSigmaPx > c.maxRelStd) return null;
+    // 1. Support: spread over the image and over keyframes.
+    let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+    const kfs = new Map<number, number>();
+    matches.forEach((m, i) => {
+      if (!r.inliers[i]) return;
+      const p = corners[m.q]!;
+      x0 = Math.min(x0, p.x);
+      x1 = Math.max(x1, p.x);
+      y0 = Math.min(y0, p.y);
+      y1 = Math.max(y1, p.y);
+      const k = cand[m.t]!.kf;
+      kfs.set(k, (kfs.get(k) ?? 0) + 1);
+    });
+    if (kfs.size < 2 || (x1 - x0) * (y1 - y0) < 0.1 * g.w * g.h) return null;
+    // Base node: the matched keyframe with most support.
+    const baseId = [...kfs.entries()].sort((a, b) => b[1] - a[1])[0]![0];
+    const base = kfById.get(baseId)!;
+    const d = rtDistance(T, r.T);
+    const path = Math.max(0, this.odometer - base.odo);
+    const ev: LoopEvent = { tMs, correctionM: d.dt, correctionDeg: (d.dr * 180) / Math.PI, inliers: r.nInliers, pathM: path, accepted: false };
+    // 2. Plausibility gate.
+    if (d.dt > c.loopGateM + c.loopGatePerM * path || ev.correctionDeg > c.loopGateDeg + c.loopGateDegPerM * path) {
+      this.loopCands = [];
+      events.push('loop-rejected');
+      return { event: { ...ev, reason: 'gate' }, T: null };
+    }
+    if (d.dt < c.loopMinCorrectionM) {
+      this.loopCands = [];
+      return null;
+    }
+    // 3. Consistency of consecutive detections (corrections in the map frame).
+    const dC = vsub(cameraCenter(r.T), C);
+    const dR = logSO3(mmul(mT(r.T.R), T.R));
+    this.loopCands = this.loopCands.filter((x) => tMs - x.tMs < 2000);
+    const agree = this.loopCands.filter((x) => vnorm(vsub(x.dC, dC)) <= c.loopAgreeM && vnorm(vsub(x.dR, dR)) <= (c.loopAgreeDeg * Math.PI) / 180);
+    if (this.loopCands.length && agree.length < this.loopCands.length) {
+      // A disagreeing detection resets the streak.
+      events.push('loop-rejected');
+      this.loopCands = [{ tMs, dC, dR, baseMs: base.tMs }];
+      return { event: { ...ev, reason: 'inconsistent' }, T: null };
+    }
+    this.loopCands.push({ tMs, dC, dR, baseMs: base.tMs });
+    if (this.loopCands.length < c.loopConfirm) return null;
+    this.loopCands = [];
+    this.applyCorrection({ tMs: base.tMs, T: base.T, odo: base.odo }, T, r.T, false);
+    this.ref = { tMs, T: rtCopy(r.T), odo: this.odometer };
+    this.lastLoopMs = tMs;
+    events.push('loop-closed');
+    return { event: { ...ev, accepted: true }, T: r.T };
+  }
+
+  /**
+   * Re-acquisition around a predicted pose (inertial): each landmark that
+   * projects into the image is matched only against corners within
+   * `guidedRadiusPx` of its predicted position, then the pose is refined from
+   * the prediction (RANSAC-P3P if that fails). Much cheaper and less
+   * ambiguous than the global search, and works right after a covered lens or
+   * a blurred whip while the IMU still knows roughly where the camera is.
+   */
+  private relocalizeGuided(g: Gray, K: Intrinsics, tMs: number, predT: Rt): RefineResult | null {
+    const c = this.cfg;
+    const cell = Math.max(10, Math.round(g.w / 20));
+    const corners = detectCorners(g, { cell, border: 18, max: 300 }, shiTomasi(g, 2)).filter((p) => canDescribe(g, p.x, p.y));
+    if (corners.length < c.minInliers) return null;
+    const bl = this.blurredImage(g, tMs);
+    const desc = new Uint32Array(corners.length * DESC_WORDS);
+    const tmp = new Uint32Array(DESC_WORDS);
+    corners.forEach((p, i) => desc.set(describe(bl, p.x, p.y, tmp), i * DESC_WORDS));
+    // Bucket corners for the radius search.
+    const R = c.guidedRadiusPx;
+    const bw = Math.ceil(g.w / R);
+    const buckets = new Map<number, number[]>();
+    corners.forEach((p, i) => {
+      const k = Math.floor(p.y / R) * bw + Math.floor(p.x / R);
+      (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(i);
+    });
+    const used = new Map<number, { lm: Landmark; d: number }>();
+    for (const lm of this.landmarks.values()) {
+      const q = project(K, predT, lm.X);
+      if (!q || !inImage(K, q, 4)) continue;
+      let best = -1;
+      let bd = 1e9;
+      let second = 1e9;
+      const bx = Math.floor(q.x / R);
+      const by = Math.floor(q.y / R);
+      for (let yy = by - 1; yy <= by + 1; yy++)
+        for (let xx = bx - 1; xx <= bx + 1; xx++)
+          for (const i of buckets.get(yy * bw + xx) ?? []) {
+            const p = corners[i]!;
+            if (Math.hypot(p.x - q.x, p.y - q.y) > R) continue;
+            let d = 0;
+            for (let w = 0; w < DESC_WORDS; w++) {
+              let v = desc[i * DESC_WORDS + w]! ^ lm.desc[w]!;
+              v -= (v >>> 1) & 0x55555555;
+              v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+              d += (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+            }
+            if (d < bd) {
+              second = bd;
+              bd = d;
+              best = i;
+            } else if (d < second) second = d;
+          }
+      if (best < 0 || bd > 64 || bd > 0.9 * second) continue;
+      const prev = used.get(best);
+      if (!prev || bd < prev.d) used.set(best, { lm, d: bd });
+    }
+    if (used.size < c.minInliers) return null;
+    const pairs = [...used.entries()];
+    const corrs: Corr[] = pairs.map(([i, m]) => ({ X: m.lm.X, p: corners[i]! }));
+    let r: RefineResult | null = refinePose(K, corrs, predT, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
+    if (r.nInliers < c.minInliers) {
+      const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.minInliers, rng: this.rng, maxIterations: 200 });
+      r = rs ? refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : null;
+    }
+    if (!r || r.nInliers < c.minInliers) return null;
+    // A re-acquired pose far from the prediction is not trusted (wrong matches agreeing by chance).
+    const d = rtDistance(r.T, predT);
+    if (d.dt > 0.3 || d.dr > (20 * Math.PI) / 180) return null;
+    this.tracks = [];
+    pairs.forEach(([i, m], k) => {
+      if (!r!.inliers[k]) return;
+      const p = corners[i]!;
+      const tpl = new AffineTemplate(g, p.x, p.y);
+      if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm: m.lm, birth: null, outlierRun: 0, tpl });
+    });
+    return r;
   }
 
   private relocalize(g: Gray, K: Intrinsics, tMs: number): RefineResult | null {

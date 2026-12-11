@@ -90,6 +90,9 @@ jobs:
       - name: visual-tracking — quick synthetic bench (behaviour gates)
         working-directory: prototypes/visual-tracking
         run: npm run bench -- --quick --out "$RUNNER_TEMP/vt-bench" walk-1m low-texture wrong-marker moved-marker
+      - name: visual-tracking — quick synthetic bench with IMU (VIO gates)
+        working-directory: prototypes/visual-tracking
+        run: npm run bench -- --quick --imu --out "$RUNNER_TEMP/vt-bench-imu" room-loop moved-marker
       - name: visual-tracking — map building quick bench (map-draft-v1, relocalisation)
         working-directory: prototypes/visual-tracking
         run: npm run mapbench -- --quick --out "$RUNNER_TEMP/vt-map" walk-1m

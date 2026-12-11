@@ -1,11 +1,11 @@
 import {createPublicKey,verify,randomBytes,randomUUID,createHash} from 'node:crypto';
 import {IngestionError,parseStrictJson} from './ingestion.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
-const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x);
+const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const invalid=()=>fail(401,'INVALID_ASSERTION');
 function decode(s){
- if(!/^[A-Za-z0-9_-]+$/.test(s))invalid();
+ if(!s.length||/[^A-Za-z0-9_-]/.test(s))invalid();
  const b=Buffer.from(s,'base64url');if(b.toString('base64url')!==s)invalid();return b;
 }
 export function createAssertionVerifier(entries,{now=()=>Math.floor(Date.now()/1000)}={}){

@@ -1,17 +1,18 @@
-name: P0-02 / P0-04 prototype and bench
+name: P0-02 / P0-04 prototypes and bench
 
 on:
   pull_request:
     paths:
       - 'bench/**'
-      - 'prototypes/room-anchor/**'
+      - 'prototypes/**'
       - '.github/workflows/p0-02-p0-04.yml'
   push:
     branches: [main]
     paths:
       - 'bench/**'
-      - 'prototypes/room-anchor/**'
+      - 'prototypes/**'
       - '.github/workflows/p0-02-p0-04.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -19,7 +20,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -37,10 +38,37 @@ jobs:
           set +e
           npx tsx src/cli.ts fixtures/synthetic-example.jsonl > /dev/null
           test $? -eq 2
-      - name: Prototype — install, typecheck, test, build
+      # marker-core first: the prototypes resolve js-aruco2 from its node_modules.
+      - name: marker-core — install, typecheck, test
+        working-directory: prototypes/marker-core
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+      - name: room-anchor (WebXR) — install, typecheck, test, build
         working-directory: prototypes/room-anchor
         run: |
           npm ci
           npm run typecheck
           npm test
           npm run build
+      - name: camera-marker (no WebXR) — install, typecheck, test, build
+        working-directory: prototypes/camera-marker
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+      - name: camera-marker — end-to-end in headless Chromium with a fake camera
+        working-directory: prototypes/camera-marker
+        run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: Static test build (all prototypes)
+        run: prototypes/web/build.sh "$RUNNER_TEMP/ar-map-web"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ar-map-web-${{ github.sha }}
+          path: ${{ runner.temp }}/ar-map-web
+          retention-days: 14

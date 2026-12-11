@@ -7,17 +7,22 @@ import type { BenchRecord, Lighting, RunRecord } from '../../../bench/src/schema
 import type { KV, RelocMethod } from './store.ts';
 
 const KEY = 'ar-map.proto.bench.v1';
+/** Storage key per prototype, so two prototypes on one origin do not share (or clear) each other's buffer. */
+export const BENCH_KEY_ROOM_ANCHOR = KEY;
 export const MAX_RECORDS = 20_000;
 
 export class Recorder {
   private records: BenchRecord[];
 
-  constructor(private readonly kv: KV) {
+  constructor(
+    private readonly kv: KV,
+    private readonly key: string = KEY,
+  ) {
     this.records = this.loadRaw();
   }
 
   private loadRaw(): BenchRecord[] {
-    const raw = this.kv.getItem(KEY);
+    const raw = this.kv.getItem(this.key);
     if (!raw) return [];
     try {
       const x = JSON.parse(raw) as unknown;
@@ -29,7 +34,7 @@ export class Recorder {
   }
 
   private persist(): void {
-    this.kv.setItem(KEY, JSON.stringify(this.records));
+    this.kv.setItem(this.key, JSON.stringify(this.records));
   }
 
   add(r: BenchRecord): void {
@@ -57,7 +62,7 @@ export class Recorder {
 
   clear(): void {
     this.records = [];
-    this.kv.removeItem(KEY);
+    this.kv.removeItem(this.key);
   }
 }
 
@@ -82,7 +87,8 @@ export function makeRunRecord(p: {
   roomId: string;
   lighting: Lighting;
   notes?: string;
-  method?: RelocMethod;
+  /** Relocalization method id (RelocMethod here, or e.g. "marker-camera-only" in prototypes/camera-marker). */
+  method?: RelocMethod | (string & {});
   now?: Date;
 }): RunRecord {
   return {

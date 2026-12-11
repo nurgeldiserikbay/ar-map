@@ -1,0 +1,2424 @@
+{
+ "synthetic": true,
+ "label": "baseline-vo",
+ "fps": 20,
+ "detectEvery": 1,
+ "trackerConfig": {},
+ "node": "v22.23.5",
+ "results": [
+  {
+   "metrics": {
+    "scenario": "walk-1m",
+    "frames": 361,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.017524429017626176,
+    "ateMaxM": 0.03331127058828763,
+    "rotErrMeanDeg": 0.22966796366214193,
+    "rotErrP95Deg": 0.3867162381989468,
+    "rpeTransM": 0.005968474627377193,
+    "rpeRotDeg": 0.11112504880591038,
+    "excursions": [
+     {
+      "trackedS": 11,
+      "trackedPathM": 2.1902085550315062,
+      "endErrM": 0.014486469094015894,
+      "scaleDrift": 0.00018319481904949253,
+      "errPerM": 0.006614196196401719,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.010955707632331587,
+      "driftDeg": 0.14854836272056027,
+      "pathM": 2.197320866303681,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.014486469094015894
+     }
+    ],
+    "frameMsP50": 11.5413129999979,
+    "frameMsP95": 18.78646800000024,
+    "frameMsMax": 48.88820000000004,
+    "throughputFps": 79.79726179811927,
+    "heapMaxMB": 118.41179656982422,
+    "noMarkerAteRmsM": 0.02200336459617572,
+    "noMarkerErrMaxM": 0.03331127058828763,
+    "noMarkerRotMeanDeg": 0.28826392435350967,
+    "recoveryMs": [],
+    "landmarksMax": 595,
+    "keyframesMax": 60,
+    "mapKBEst": 125.5078125,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 17.74217357099999,
+   "detectS": 4.485848986000042
+  },
+  {
+   "metrics": {
+    "scenario": "walk-3m",
+    "frames": 761,
+    "coverage": 0.9842312746386334,
+    "initialized": true,
+    "ateRmsM": 0.052828681455113005,
+    "ateMaxM": 0.19669211768323688,
+    "rotErrMeanDeg": 0.7057842555000315,
+    "rotErrP95Deg": 1.563264223971316,
+    "rpeTransM": 0.010744632646218976,
+    "rpeRotDeg": 0.20832941094671184,
+    "excursions": [
+     {
+      "trackedS": 27.9,
+      "trackedPathM": 6.73195715554047,
+      "endErrM": 0.19669211768323688,
+      "scaleDrift": 0.008635957967864982,
+      "errPerM": 0.029217672236870558,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 600,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.1953354235135131,
+      "driftDeg": 2.5412567661530927,
+      "pathM": 6.797550238999348,
+      "gapMs": 28000,
+      "accepted": true,
+      "trueErrBeforeM": 0.19669211768323688
+     },
+     {
+      "driftM": 0.050780407850165986,
+      "driftDeg": 1.1708810745982936,
+      "pathM": 1.0576532549928823,
+      "gapMs": 2850,
+      "accepted": true,
+      "trueErrBeforeM": 0.03863961652253068
+     }
+    ],
+    "frameMsP50": 11.571252999987337,
+    "frameMsP95": 18.78155400000105,
+    "frameMsMax": 41.53744500000903,
+    "throughputFps": 82.65469538200654,
+    "heapMaxMB": 128.1178436279297,
+    "noMarkerAteRmsM": 0.05856328652429614,
+    "noMarkerErrMaxM": 0.19669211768323688,
+    "noMarkerRotMeanDeg": 0.8029031746460122,
+    "recoveryMs": [
+     600
+    ],
+    "landmarksMax": 1200,
+    "keyframesMax": 60,
+    "mapKBEst": 253.125,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 2,
+     "lost": 1,
+     "relocalized": 1
+    }
+   },
+   "failures": [],
+   "renderS": 40.34095615799984,
+   "detectS": 9.635180905000146
+  },
+  {
+   "metrics": {
+    "scenario": "pure-rotation",
+    "frames": 311,
+    "coverage": 0.572347266881029,
+    "initialized": true,
+    "ateRmsM": 0.009259450077495738,
+    "ateMaxM": 0.03720138215064733,
+    "rotErrMeanDeg": 0.19030467775576423,
+    "rotErrP95Deg": 0.5741645295760681,
+    "rpeTransM": 0.00694211989135221,
+    "rpeRotDeg": 0.21128968785873975,
+    "excursions": [
+     {
+      "trackedS": 2.05,
+      "trackedPathM": 2.243374254002048e-14,
+      "endErrM": 0.0018760681087423375,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "lost"
+     }
+    ],
+    "losses": 2,
+    "recoveries": 2,
+    "meanRecoveryMs": 3325,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 9.891448999987915,
+    "frameMsP95": 16.310066000005463,
+    "frameMsMax": 22.148239000001922,
+    "throughputFps": 115.20565104240276,
+    "heapMaxMB": 131.53770446777344,
+    "noMarkerAteRmsM": 0.009885068653932192,
+    "noMarkerErrMaxM": 0.029591270549773185,
+    "noMarkerRotMeanDeg": 0.11513885591851829,
+    "recoveryMs": [
+     2000,
+     4650
+    ],
+    "landmarksMax": 175,
+    "keyframesMax": 30,
+    "mapKBEst": 36.9140625,
+    "events": {
+     "initialized": 1,
+     "lost": 2,
+     "relocalized": 2,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 16.51691171700004,
+   "detectS": 4.128555763000011
+  },
+  {
+   "metrics": {
+    "scenario": "floor-only",
+    "frames": 361,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.02171545097739697,
+    "ateMaxM": 0.03917084347432927,
+    "rotErrMeanDeg": 0.5408570433635906,
+    "rotErrP95Deg": 1.157281915866975,
+    "rpeTransM": 0.0062268165397807605,
+    "rpeRotDeg": 0.1854909719294787,
+    "excursions": [
+     {
+      "trackedS": 11,
+      "trackedPathM": 2.1902085550315062,
+      "endErrM": 0.026488356507087505,
+      "scaleDrift": 0.01595370680364372,
+      "errPerM": 0.012093988239721066,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.025662530989953983,
+      "driftDeg": 0.6032781921865786,
+      "pathM": 2.2337863754560483,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.026488356507087505
+     }
+    ],
+    "frameMsP50": 10.891743000000133,
+    "frameMsP95": 15.989180000004126,
+    "frameMsMax": 22.256689000001643,
+    "throughputFps": 88.60941210854627,
+    "heapMaxMB": 133.88690185546875,
+    "noMarkerAteRmsM": 0.02744026603670886,
+    "noMarkerErrMaxM": 0.03917084347432927,
+    "noMarkerRotMeanDeg": 0.7970472047032333,
+    "recoveryMs": [],
+    "landmarksMax": 620,
+    "keyframesMax": 60,
+    "mapKBEst": 130.78125,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 17.764051389000116,
+   "detectS": 3.6108638960000534
+  },
+  {
+   "metrics": {
+    "scenario": "low-texture",
+    "frames": 361,
+    "coverage": 0.3878116343490305,
+    "initialized": true,
+    "ateRmsM": 0.02028567645808243,
+    "ateMaxM": 0.08933605105390759,
+    "rotErrMeanDeg": 0.46825654586700904,
+    "rotErrP95Deg": 1.4208786927727317,
+    "rpeTransM": 0.02405519632157942,
+    "rpeRotDeg": 0.8212902397074764,
+    "excursions": [],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 11050,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 0.17287899999064393,
+    "frameMsP95": 3.94569400002365,
+    "frameMsMax": 5.209269999992102,
+    "throughputFps": 775.1370010095131,
+    "heapMaxMB": 99.47930908203125,
+    "noMarkerAteRmsM": null,
+    "noMarkerErrMaxM": null,
+    "noMarkerRotMeanDeg": null,
+    "recoveryMs": [
+     11050
+    ],
+    "landmarksMax": 28,
+    "keyframesMax": 19,
+    "mapKBEst": 5.90625,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 15.220125877000159,
+   "detectS": 2.2850023659996515
+  },
+  {
+   "metrics": {
+    "scenario": "motion-blur",
+    "frames": 361,
+    "coverage": 0.9501385041551247,
+    "initialized": true,
+    "ateRmsM": 0.048061570153219775,
+    "ateMaxM": 0.13286705477894215,
+    "rotErrMeanDeg": 0.4026251524369122,
+    "rotErrP95Deg": 1.1079960326152904,
+    "rpeTransM": 0.0168218523319123,
+    "rpeRotDeg": 0.24772253226988947,
+    "excursions": [
+     {
+      "trackedS": 4.8,
+      "trackedPathM": 1.1776002101292615,
+      "endErrM": 0.0201528158537904,
+      "scaleDrift": 0.007789459017151001,
+      "errPerM": 0.017113461496052456,
+      "endedBy": "lost"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 900,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.011741602004602879,
+      "driftDeg": 0.16886739193491668,
+      "pathM": 2.509221035673688,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.012451535587998953
+     }
+    ],
+    "frameMsP50": 10.799926000006963,
+    "frameMsP95": 17.074030999996467,
+    "frameMsMax": 22.339884000015445,
+    "throughputFps": 95.24971814118146,
+    "heapMaxMB": 122.570068359375,
+    "noMarkerAteRmsM": 0.06227905199258119,
+    "noMarkerErrMaxM": 0.13286705477894215,
+    "noMarkerRotMeanDeg": 0.5747734330696581,
+    "recoveryMs": [
+     900
+    ],
+    "landmarksMax": 523,
+    "keyframesMax": 60,
+    "mapKBEst": 110.3203125,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 2,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 21.377317409000185,
+   "detectS": 4.4449170669997695
+  },
+  {
+   "metrics": {
+    "scenario": "dynamic-object",
+    "frames": 361,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.017585293896595224,
+    "ateMaxM": 0.04126642922972196,
+    "rotErrMeanDeg": 0.5658201640681326,
+    "rotErrP95Deg": 1.0368918678661325,
+    "rpeTransM": 0.010651538425954345,
+    "rpeRotDeg": 0.20633603448321847,
+    "excursions": [
+     {
+      "trackedS": 11,
+      "trackedPathM": 2.1902085550315062,
+      "endErrM": 0.04126642922972196,
+      "scaleDrift": 0.002441731184244289,
+      "errPerM": 0.0188413240989867,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.043548691023659075,
+      "driftDeg": 0.8412532701938922,
+      "pathM": 2.19223585203884,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.04126642922972196
+     }
+    ],
+    "frameMsP50": 11.460206999996444,
+    "frameMsP95": 17.51921100000618,
+    "frameMsMax": 27.515821000008145,
+    "throughputFps": 83.56997920739286,
+    "heapMaxMB": 121.70782470703125,
+    "noMarkerAteRmsM": 0.021899845643037066,
+    "noMarkerErrMaxM": 0.04126642922972196,
+    "noMarkerRotMeanDeg": 0.8226925221162708,
+    "recoveryMs": [],
+    "landmarksMax": 636,
+    "keyframesMax": 60,
+    "mapKBEst": 134.15625,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 24.74413078300006,
+   "detectS": 4.576065351999831
+  },
+  {
+   "metrics": {
+    "scenario": "interruption",
+    "frames": 331,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.04448569746561344,
+    "ateMaxM": 0.2517555602389828,
+    "rotErrMeanDeg": 0.32682542445103524,
+    "rotErrP95Deg": 1.378502844746607,
+    "rpeTransM": 0.02854168946731449,
+    "rpeRotDeg": 0.38870572398187286,
+    "excursions": [
+     {
+      "trackedS": 11,
+      "trackedPathM": 2.19004361634288,
+      "endErrM": 0.2509591726227426,
+      "scaleDrift": 0.11040896552735036,
+      "errPerM": 0.11459094729894714,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.2577411251281278,
+      "driftDeg": 2.9612691607601693,
+      "pathM": 2.2349165745374844,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.2509591726227426
+     }
+    ],
+    "frameMsP50": 10.894673000002513,
+    "frameMsP95": 18.234122999972897,
+    "frameMsMax": 34.214237000007415,
+    "throughputFps": 89.73335690163955,
+    "heapMaxMB": 137.06222534179688,
+    "noMarkerAteRmsM": 0.058356342806616154,
+    "noMarkerErrMaxM": 0.2517555602389828,
+    "noMarkerRotMeanDeg": 0.45882440138850206,
+    "recoveryMs": [],
+    "landmarksMax": 556,
+    "keyframesMax": 60,
+    "mapKBEst": 117.28125,
+    "events": {
+     "initialized": 1,
+     "frame-gap": 1,
+     "relocalized": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [
+    "ATE max 25 cm > 25 cm"
+   ],
+   "renderS": 17.941709358000256,
+   "detectS": 4.30911793899996
+  },
+  {
+   "metrics": {
+    "scenario": "repeated-frames",
+    "frames": 361,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.029420963119955013,
+    "ateMaxM": 0.05557096295384684,
+    "rotErrMeanDeg": 0.3865162194852956,
+    "rotErrP95Deg": 0.7253389185825516,
+    "rpeTransM": 0.010279097103501837,
+    "rpeRotDeg": 0.2357194882003512,
+    "excursions": [
+     {
+      "trackedS": 11,
+      "trackedPathM": 2.1902085550315062,
+      "endErrM": 0.02874630245795948,
+      "scaleDrift": 0.00382446692506877,
+      "errPerM": 0.013124915612223953,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.023270207285933885,
+      "driftDeg": 0.13524795507473436,
+      "pathM": 2.1894710534772797,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.02874630245795948
+     }
+    ],
+    "frameMsP50": 11.368780999997398,
+    "frameMsP95": 18.960247999988496,
+    "frameMsMax": 24.19477200001711,
+    "throughputFps": 84.56202613184983,
+    "heapMaxMB": 126.90628051757812,
+    "noMarkerAteRmsM": 0.037278760320321055,
+    "noMarkerErrMaxM": 0.05557096295384684,
+    "noMarkerRotMeanDeg": 0.5081862526098547,
+    "recoveryMs": [],
+    "landmarksMax": 605,
+    "keyframesMax": 60,
+    "mapKBEst": 127.6171875,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 17.809908924000425,
+   "detectS": 4.639373548000469
+  },
+  {
+   "metrics": {
+    "scenario": "room-loop",
+    "frames": 713,
+    "coverage": 0.4277699859747546,
+    "initialized": true,
+    "ateRmsM": 0.07942625670388405,
+    "ateMaxM": 0.2596196012176376,
+    "rotErrMeanDeg": 0.5403664058768419,
+    "rotErrP95Deg": 3.0280447181552668,
+    "rpeTransM": 0.02987661075483276,
+    "rpeRotDeg": 0.3722059220557277,
+    "excursions": [
+     {
+      "trackedS": 7.2,
+      "trackedPathM": 2.390065939998101,
+      "endErrM": 0.25960695980609444,
+      "scaleDrift": 0.15141248872130642,
+      "errPerM": 0.10861916211663211,
+      "endedBy": "lost"
+     }
+    ],
+    "losses": 2,
+    "recoveries": 2,
+    "meanRecoveryMs": 10200,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 5.719135999970604,
+    "frameMsP95": 13.596187999995891,
+    "frameMsMax": 38.91849100001855,
+    "throughputFps": 162.81203454760956,
+    "heapMaxMB": 151.10575103759766,
+    "noMarkerAteRmsM": 0.11462587158233582,
+    "noMarkerErrMaxM": 0.2596196012176376,
+    "noMarkerRotMeanDeg": 0.939299342743576,
+    "recoveryMs": [
+     20200,
+     200
+    ],
+    "landmarksMax": 315,
+    "keyframesMax": 60,
+    "mapKBEst": 66.4453125,
+    "events": {
+     "initialized": 1,
+     "lost": 2,
+     "relocalized": 2,
+     "drifting-map-dropped": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [
+    "tracked 7.2 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "renderS": 37.35115949300048,
+   "detectS": 9.867656173000578
+  },
+  {
+   "metrics": {
+    "scenario": "large-area",
+    "frames": 971,
+    "coverage": 0.7796086508753862,
+    "initialized": true,
+    "ateRmsM": 0.40208650646925775,
+    "ateMaxM": 0.9357341352082066,
+    "rotErrMeanDeg": 1.9174989353090546,
+    "rotErrP95Deg": 6.710120142687678,
+    "rpeTransM": 0.03383421830634999,
+    "rpeRotDeg": 0.269969376617146,
+    "excursions": [
+     {
+      "trackedS": 21.75,
+      "trackedPathM": 9.169912697951913,
+      "endErrM": 0.1752044609521539,
+      "scaleDrift": 0.01958195667350149,
+      "errPerM": 0.01910644808988046,
+      "endedBy": "lost"
+     },
+     {
+      "trackedS": 11.45,
+      "trackedPathM": 3.599637116777577,
+      "endErrM": 0.9085398852005502,
+      "scaleDrift": 0.24729219704493943,
+      "errPerM": 0.2523976322407416,
+      "endedBy": "end"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 10700,
+    "grossErrors": 161,
+    "conflicts": 67,
+    "driftEvents": [
+     {
+      "driftM": 0.8988164287669711,
+      "driftDeg": 6.5749140898854215,
+      "pathM": 2.5230201656604145,
+      "gapMs": 8200,
+      "accepted": false,
+      "trueErrBeforeM": 0.8975019351691327
+     },
+     {
+      "driftM": 0.9016646152582064,
+      "driftDeg": 6.495454392277859,
+      "pathM": 2.529738362143573,
+      "gapMs": 8250,
+      "accepted": false,
+      "trueErrBeforeM": 0.8987329191301737
+     },
+     {
+      "driftM": 0.9048611411435116,
+      "driftDeg": 6.619693055748693,
+      "pathM": 2.5355702550082273,
+      "gapMs": 8300,
+      "accepted": false,
+      "trueErrBeforeM": 0.9002315103097568
+     },
+     {
+      "driftM": 0.9038479076545043,
+      "driftDeg": 6.698328824769153,
+      "pathM": 2.5408142403365575,
+      "gapMs": 8350,
+      "accepted": false,
+      "trueErrBeforeM": 0.9019790108084447
+     },
+     {
+      "driftM": 0.9085279873931728,
+      "driftDeg": 6.490198380894859,
+      "pathM": 2.54564279934217,
+      "gapMs": 8400,
+      "accepted": false,
+      "trueErrBeforeM": 0.9037394590586305
+     },
+     {
+      "driftM": 0.9093151125984721,
+      "driftDeg": 6.498259282777416,
+      "pathM": 2.5511129745623453,
+      "gapMs": 8450,
+      "accepted": false,
+      "trueErrBeforeM": 0.9048380696540742
+     },
+     {
+      "driftM": 0.9075149072416054,
+      "driftDeg": 6.79739066820897,
+      "pathM": 2.5550948033756247,
+      "gapMs": 8500,
+      "accepted": false,
+      "trueErrBeforeM": 0.9069040079513018
+     },
+     {
+      "driftM": 0.911762437927845,
+      "driftDeg": 6.595651660951374,
+      "pathM": 2.559157760215156,
+      "gapMs": 8550,
+      "accepted": false,
+      "trueErrBeforeM": 0.9089936025480573
+     },
+     {
+      "driftM": 0.9145349813752289,
+      "driftDeg": 6.778160467999797,
+      "pathM": 2.561624520337348,
+      "gapMs": 8600,
+      "accepted": false,
+      "trueErrBeforeM": 0.912545391058735
+     },
+     {
+      "driftM": 0.9094018184793007,
+      "driftDeg": 7.274769884980964,
+      "pathM": 2.5667716003760197,
+      "gapMs": 8650,
+      "accepted": false,
+      "trueErrBeforeM": 0.9126463891223546
+     },
+     {
+      "driftM": 0.9193593842552894,
+      "driftDeg": 6.460681475301663,
+      "pathM": 2.569031927777112,
+      "gapMs": 8700,
+      "accepted": false,
+      "trueErrBeforeM": 0.9153734306420508
+     },
+     {
+      "driftM": 0.9250563931404802,
+      "driftDeg": 5.70512507590912,
+      "pathM": 2.571351291389936,
+      "gapMs": 8750,
+      "accepted": false,
+      "trueErrBeforeM": 0.9179247184508625
+     },
+     {
+      "driftM": 0.929668604964774,
+      "driftDeg": 6.2733777392622745,
+      "pathM": 2.5783521866876855,
+      "gapMs": 8800,
+      "accepted": false,
+      "trueErrBeforeM": 0.9157807255000936
+     },
+     {
+      "driftM": 0.9086264812597299,
+      "driftDeg": 6.291311951592602,
+      "pathM": 2.5815172369721058,
+      "gapMs": 8850,
+      "accepted": false,
+      "trueErrBeforeM": 0.9169248462564228
+     },
+     {
+      "driftM": 0.9322601104280368,
+      "driftDeg": 6.896083374484167,
+      "pathM": 2.583360186182456,
+      "gapMs": 8900,
+      "accepted": false,
+      "trueErrBeforeM": 0.9194059949969402
+     },
+     {
+      "driftM": 0.918486752080624,
+      "driftDeg": 6.8667729232277805,
+      "pathM": 2.585427995713089,
+      "gapMs": 8950,
+      "accepted": false,
+      "trueErrBeforeM": 0.9218067220828974
+     },
+     {
+      "driftM": 0.9209738689593081,
+      "driftDeg": 6.97999687423651,
+      "pathM": 2.5884190849374726,
+      "gapMs": 9000,
+      "accepted": false,
+      "trueErrBeforeM": 0.9225136821608786
+     },
+     {
+      "driftM": 0.9235929423373587,
+      "driftDeg": 6.7071792864899304,
+      "pathM": 2.590415691570637,
+      "gapMs": 9050,
+      "accepted": false,
+      "trueErrBeforeM": 0.924193562015924
+     },
+     {
+      "driftM": 0.9190943296289404,
+      "driftDeg": 6.87163275034247,
+      "pathM": 2.5950857539867065,
+      "gapMs": 9100,
+      "accepted": false,
+      "trueErrBeforeM": 0.9229321274379487
+     },
+     {
+      "driftM": 0.9255913209219666,
+      "driftDeg": 6.748839246022202,
+      "pathM": 2.5979985183850864,
+      "gapMs": 9150,
+      "accepted": false,
+      "trueErrBeforeM": 0.9233930341210398
+     },
+     {
+      "driftM": 0.9250366030904734,
+      "driftDeg": 6.753669894797305,
+      "pathM": 2.5992144942170907,
+      "gapMs": 9200,
+      "accepted": false,
+      "trueErrBeforeM": 0.9260990817516926
+     },
+     {
+      "driftM": 0.9278017925542155,
+      "driftDeg": 6.793604035416534,
+      "pathM": 2.6028751365663667,
+      "gapMs": 9250,
+      "accepted": false,
+      "trueErrBeforeM": 0.9257567916619519
+     },
+     {
+      "driftM": 0.9300838701636299,
+      "driftDeg": 6.522955050787624,
+      "pathM": 2.6044500462265123,
+      "gapMs": 9300,
+      "accepted": false,
+      "trueErrBeforeM": 0.9275294378888527
+     },
+     {
+      "driftM": 0.929804832797242,
+      "driftDeg": 6.703257321552159,
+      "pathM": 2.6064628097153086,
+      "gapMs": 9350,
+      "accepted": false,
+      "trueErrBeforeM": 0.9282302720661441
+     },
+     {
+      "driftM": 0.9315292520122128,
+      "driftDeg": 6.717931275827035,
+      "pathM": 2.6081037504294993,
+      "gapMs": 9400,
+      "accepted": false,
+      "trueErrBeforeM": 0.9291199599011088
+     },
+     {
+      "driftM": 0.9266265776968813,
+      "driftDeg": 7.0894265932802005,
+      "pathM": 2.6104948232342835,
+      "gapMs": 9450,
+      "accepted": false,
+      "trueErrBeforeM": 0.9292623949770717
+     },
+     {
+      "driftM": 0.9308135340923499,
+      "driftDeg": 6.699411830171997,
+      "pathM": 2.612380419355363,
+      "gapMs": 9500,
+      "accepted": false,
+      "trueErrBeforeM": 0.9301193236953412
+     },
+     {
+      "driftM": 0.9294606954598708,
+      "driftDeg": 6.580757358882048,
+      "pathM": 2.6133279451154166,
+      "gapMs": 9550,
+      "accepted": false,
+      "trueErrBeforeM": 0.9314479622809687
+     },
+     {
+      "driftM": 0.9318249221419395,
+      "driftDeg": 6.436830872989846,
+      "pathM": 2.6156278494403886,
+      "gapMs": 9600,
+      "accepted": false,
+      "trueErrBeforeM": 0.9315382110289077
+     },
+     {
+      "driftM": 0.9266415294406235,
+      "driftDeg": 6.995165985437718,
+      "pathM": 2.6180611911333953,
+      "gapMs": 9650,
+      "accepted": false,
+      "trueErrBeforeM": 0.9311451476856573
+     },
+     {
+      "driftM": 0.9331411990078993,
+      "driftDeg": 6.659609940272635,
+      "pathM": 2.6193616999253297,
+      "gapMs": 9700,
+      "accepted": false,
+      "trueErrBeforeM": 0.9316797745381851
+     },
+     {
+      "driftM": 0.9327526806631424,
+      "driftDeg": 6.962153063138205,
+      "pathM": 2.620542275233464,
+      "gapMs": 9750,
+      "accepted": false,
+      "trueErrBeforeM": 0.9327691275374915
+     },
+     {
+      "driftM": 0.9338817424123228,
+      "driftDeg": 6.784448332798478,
+      "pathM": 2.6223408816230074,
+      "gapMs": 9800,
+      "accepted": false,
+      "trueErrBeforeM": 0.9336970661028954
+     },
+     {
+      "driftM": 0.9392107023076302,
+      "driftDeg": 6.690290378741338,
+      "pathM": 2.6246534541804007,
+      "gapMs": 9850,
+      "accepted": false,
+      "trueErrBeforeM": 0.9342579654914636
+     },
+     {
+      "driftM": 0.9419506824327203,
+      "driftDeg": 6.467997581989378,
+      "pathM": 2.6253000049915642,
+      "gapMs": 9900,
+      "accepted": false,
+      "trueErrBeforeM": 0.9357341352082066
+     },
+     {
+      "driftM": 0.9339071919676493,
+      "driftDeg": 6.517744267655134,
+      "pathM": 2.6277769807275684,
+      "gapMs": 9950,
+      "accepted": false,
+      "trueErrBeforeM": 0.9356145516558612
+     },
+     {
+      "driftM": 0.9363229009351622,
+      "driftDeg": 6.791379338649253,
+      "pathM": 2.6296259716251598,
+      "gapMs": 10000,
+      "accepted": false,
+      "trueErrBeforeM": 0.9356269133873024
+     },
+     {
+      "driftM": 0.9351759790745503,
+      "driftDeg": 6.46223314903398,
+      "pathM": 2.6316983029774033,
+      "gapMs": 10050,
+      "accepted": false,
+      "trueErrBeforeM": 0.9357146771409388
+     },
+     {
+      "driftM": 0.935775046475604,
+      "driftDeg": 6.6336704266705695,
+      "pathM": 2.6343838329614746,
+      "gapMs": 10100,
+      "accepted": false,
+      "trueErrBeforeM": 0.9345272518231827
+     },
+     {
+      "driftM": 0.9378874162420853,
+      "driftDeg": 6.487348028645174,
+      "pathM": 2.636397140594688,
+      "gapMs": 10150,
+      "accepted": false,
+      "trueErrBeforeM": 0.9339849317660184
+     },
+     {
+      "driftM": 0.9282207135566097,
+      "driftDeg": 7.109542192834648,
+      "pathM": 2.639932591264559,
+      "gapMs": 10200,
+      "accepted": false,
+      "trueErrBeforeM": 0.9334936332575838
+     },
+     {
+      "driftM": 0.9314167252735939,
+      "driftDeg": 6.709776962350204,
+      "pathM": 2.64266318229182,
+      "gapMs": 10250,
+      "accepted": false,
+      "trueErrBeforeM": 0.933592020132658
+     },
+     {
+      "driftM": 0.933392338226438,
+      "driftDeg": 6.599961015934433,
+      "pathM": 2.644927776919275,
+      "gapMs": 10300,
+      "accepted": false,
+      "trueErrBeforeM": 0.9328613697127672
+     },
+     {
+      "driftM": 0.9316519619160426,
+      "driftDeg": 6.680838634636167,
+      "pathM": 2.6469261200902143,
+      "gapMs": 10350,
+      "accepted": false,
+      "trueErrBeforeM": 0.9316894543848668
+     },
+     {
+      "driftM": 0.9270532686197828,
+      "driftDeg": 6.772639425782446,
+      "pathM": 2.6507447724912323,
+      "gapMs": 10400,
+      "accepted": false,
+      "trueErrBeforeM": 0.929825623009556
+     },
+     {
+      "driftM": 0.9315657689279311,
+      "driftDeg": 6.613986424500033,
+      "pathM": 2.6553194736597043,
+      "gapMs": 10450,
+      "accepted": false,
+      "trueErrBeforeM": 0.928931575019278
+     },
+     {
+      "driftM": 0.9291565312873846,
+      "driftDeg": 7.036133467704837,
+      "pathM": 2.6588933460289415,
+      "gapMs": 10500,
+      "accepted": false,
+      "trueErrBeforeM": 0.9284811222331755
+     },
+     {
+      "driftM": 0.9260024341993043,
+      "driftDeg": 6.9422705205456205,
+      "pathM": 2.6635646443742536,
+      "gapMs": 10550,
+      "accepted": false,
+      "trueErrBeforeM": 0.9276685715282805
+     },
+     {
+      "driftM": 0.9238178676712946,
+      "driftDeg": 7.121639934052178,
+      "pathM": 2.669008657132932,
+      "gapMs": 10600,
+      "accepted": false,
+      "trueErrBeforeM": 0.9259753541411675
+     },
+     {
+      "driftM": 0.9234941519716338,
+      "driftDeg": 6.987859638130086,
+      "pathM": 2.6733283621617696,
+      "gapMs": 10650,
+      "accepted": false,
+      "trueErrBeforeM": 0.9252252143738109
+     },
+     {
+      "driftM": 0.9195365474439186,
+      "driftDeg": 7.021673469557975,
+      "pathM": 2.6786973209688223,
+      "gapMs": 10700,
+      "accepted": false,
+      "trueErrBeforeM": 0.922846876318301
+     },
+     {
+      "driftM": 0.9196431498567187,
+      "driftDeg": 6.949358153321503,
+      "pathM": 2.68453477518074,
+      "gapMs": 10750,
+      "accepted": false,
+      "trueErrBeforeM": 0.9224090898745447
+     },
+     {
+      "driftM": 0.9176854332271801,
+      "driftDeg": 6.920105527036066,
+      "pathM": 2.690097588790395,
+      "gapMs": 10800,
+      "accepted": false,
+      "trueErrBeforeM": 0.9207404889871048
+     },
+     {
+      "driftM": 0.9202773591871053,
+      "driftDeg": 6.697613563215063,
+      "pathM": 2.6955692205116013,
+      "gapMs": 10850,
+      "accepted": false,
+      "trueErrBeforeM": 0.9189264494269888
+     },
+     {
+      "driftM": 0.9142945949062138,
+      "driftDeg": 7.026426025506627,
+      "pathM": 2.7009908606447985,
+      "gapMs": 10900,
+      "accepted": false,
+      "trueErrBeforeM": 0.918418518198578
+     },
+     {
+      "driftM": 0.9166890343360423,
+      "driftDeg": 6.9043776437452875,
+      "pathM": 2.7052658188601244,
+      "gapMs": 10950,
+      "accepted": false,
+      "trueErrBeforeM": 0.9172196026936195
+     },
+     {
+      "driftM": 0.9184793311140257,
+      "driftDeg": 6.709040238935396,
+      "pathM": 2.710346867056149,
+      "gapMs": 11000,
+      "accepted": false,
+      "trueErrBeforeM": 0.9162462797158608
+     },
+     {
+      "driftM": 0.9079940056280672,
+      "driftDeg": 7.168863653093432,
+      "pathM": 2.7150753523588906,
+      "gapMs": 11050,
+      "accepted": false,
+      "trueErrBeforeM": 0.91556567657965
+     },
+     {
+      "driftM": 0.9154020787262629,
+      "driftDeg": 6.74177560900144,
+      "pathM": 2.7195517827512377,
+      "gapMs": 11100,
+      "accepted": false,
+      "trueErrBeforeM": 0.914328772535014
+     },
+     {
+      "driftM": 0.9178290152275838,
+      "driftDeg": 6.875543756484433,
+      "pathM": 2.7233271687295026,
+      "gapMs": 11150,
+      "accepted": false,
+      "trueErrBeforeM": 0.9135968355194507
+     },
+     {
+      "driftM": 0.9092776756214282,
+      "driftDeg": 6.930016585878453,
+      "pathM": 2.7275589276158874,
+      "gapMs": 11200,
+      "accepted": false,
+      "trueErrBeforeM": 0.9120835508546933
+     },
+     {
+      "driftM": 0.9110983371175003,
+      "driftDeg": 6.8297588035196055,
+      "pathM": 2.73047001555842,
+      "gapMs": 11250,
+      "accepted": false,
+      "trueErrBeforeM": 0.9113567788517508
+     },
+     {
+      "driftM": 0.9060541396471277,
+      "driftDeg": 7.203144403003529,
+      "pathM": 2.734369860195125,
+      "gapMs": 11300,
+      "accepted": false,
+      "trueErrBeforeM": 0.9104987985316713
+     },
+     {
+      "driftM": 0.9058630706143624,
+      "driftDeg": 7.430501215874292,
+      "pathM": 2.7365389169613032,
+      "gapMs": 11350,
+      "accepted": false,
+      "trueErrBeforeM": 0.9099027616325622
+     },
+     {
+      "driftM": 0.9012581394047543,
+      "driftDeg": 7.499696136418684,
+      "pathM": 2.7380498865941063,
+      "gapMs": 11400,
+      "accepted": false,
+      "trueErrBeforeM": 0.9090422049569502
+     },
+     {
+      "driftM": 0.9039259601782813,
+      "driftDeg": 7.286612979561402,
+      "pathM": 2.7399928880878726,
+      "gapMs": 11450,
+      "accepted": false,
+      "trueErrBeforeM": 0.9087762177418746
+     },
+     {
+      "driftM": 0.9058399916733391,
+      "driftDeg": 7.152687274245123,
+      "pathM": 2.740992418444543,
+      "gapMs": 11500,
+      "accepted": false,
+      "trueErrBeforeM": 0.9087281674934288
+     }
+    ],
+    "frameMsP50": 11.42399199999636,
+    "frameMsP95": 17.743251999956556,
+    "frameMsMax": 33.4316960000433,
+    "throughputFps": 93.32767745180718,
+    "heapMaxMB": 150.6323471069336,
+    "noMarkerAteRmsM": 0.42860199686987294,
+    "noMarkerErrMaxM": 0.9357341352082066,
+    "noMarkerRotMeanDeg": 2.143992765903997,
+    "recoveryMs": [
+     10700
+    ],
+    "landmarksMax": 1200,
+    "keyframesMax": 60,
+    "mapKBEst": 253.125,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 1,
+     "drifting-map-dropped": 1,
+     "marker-reacquired": 1,
+     "marker-conflict": 67
+    }
+   },
+   "failures": [
+    "161 poses with error > 0.5 m (fabricated pose)",
+    "67 unexpected marker conflicts"
+   ],
+   "renderS": 51.74581411300029,
+   "detectS": 13.87310549999983
+  },
+  {
+   "metrics": {
+    "scenario": "fast-turn",
+    "frames": 361,
+    "coverage": 0.9556786703601108,
+    "initialized": true,
+    "ateRmsM": 0.02430256100167037,
+    "ateMaxM": 0.07031559328192857,
+    "rotErrMeanDeg": 0.23811742923961168,
+    "rotErrP95Deg": 0.47831804146769,
+    "rpeTransM": 0.012317875911953846,
+    "rpeRotDeg": 0.21154148230265804,
+    "excursions": [
+     {
+      "trackedS": 4.65,
+      "trackedPathM": 1.1229374894008355,
+      "endErrM": 0.020855650469205025,
+      "scaleDrift": 0.003657586724071793,
+      "errPerM": 0.018572405557795522,
+      "endedBy": "lost"
+     }
+    ],
+    "losses": 2,
+    "recoveries": 2,
+    "meanRecoveryMs": 400,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.00787575888065582,
+      "driftDeg": 0.20607563672428295,
+      "pathM": 2.2380206417822763,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.007840604869461804
+     }
+    ],
+    "frameMsP50": 10.690954999998212,
+    "frameMsP95": 16.649933999986388,
+    "frameMsMax": 23.39101500000106,
+    "throughputFps": 110.05954731867158,
+    "heapMaxMB": 122.93096923828125,
+    "noMarkerAteRmsM": 0.03117476380062372,
+    "noMarkerErrMaxM": 0.07031559328192857,
+    "noMarkerRotMeanDeg": 0.2985111592224183,
+    "recoveryMs": [
+     500,
+     300
+    ],
+    "landmarksMax": 527,
+    "keyframesMax": 60,
+    "mapKBEst": 111.1640625,
+    "events": {
+     "initialized": 1,
+     "lost": 2,
+     "relocalized": 5,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 18.984160305000493,
+   "detectS": 4.549755694000167
+  },
+  {
+   "metrics": {
+    "scenario": "occlusion",
+    "frames": 361,
+    "coverage": 0.9335180055401662,
+    "initialized": true,
+    "ateRmsM": 0.013940152849616135,
+    "ateMaxM": 0.04012577373570775,
+    "rotErrMeanDeg": 0.26768749430398986,
+    "rotErrP95Deg": 0.45514495010171424,
+    "rpeTransM": 0.010493628561088363,
+    "rpeRotDeg": 0.20677927098619459,
+    "excursions": [
+     {
+      "trackedS": 4.55,
+      "trackedPathM": 1.1296154765582358,
+      "endErrM": 0.02540961122055131,
+      "scaleDrift": 0.003989763777785371,
+      "errPerM": 0.022494036021859825,
+      "endedBy": "lost"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 1200,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.011876469702994375,
+      "driftDeg": 0.06371456207143247,
+      "pathM": 2.477037158884886,
+      "gapMs": 11100,
+      "accepted": true,
+      "trueErrBeforeM": 0.020764571679760556
+     }
+    ],
+    "frameMsP50": 10.532686999998987,
+    "frameMsP95": 15.99873099999968,
+    "frameMsMax": 24.16001499997219,
+    "throughputFps": 115.95624423691866,
+    "heapMaxMB": 131.818359375,
+    "noMarkerAteRmsM": 0.017435380470027413,
+    "noMarkerErrMaxM": 0.04012577373570775,
+    "noMarkerRotMeanDeg": 0.34661549287455085,
+    "recoveryMs": [
+     1200
+    ],
+    "landmarksMax": 529,
+    "keyframesMax": 60,
+    "mapKBEst": 111.5859375,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 3,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [],
+   "renderS": 17.523029788000276,
+   "detectS": 4.295331884000392
+  },
+  {
+   "metrics": {
+    "scenario": "wrong-marker",
+    "frames": 131,
+    "coverage": 0,
+    "initialized": false,
+    "ateRmsM": null,
+    "ateMaxM": null,
+    "rotErrMeanDeg": null,
+    "rotErrP95Deg": null,
+    "rpeTransM": null,
+    "rpeRotDeg": null,
+    "excursions": [],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 0.13414099998772144,
+    "frameMsP95": 0.22518100001616403,
+    "frameMsMax": 0.34148399997502565,
+    "throughputFps": 6913.898530032053,
+    "heapMaxMB": 118.34344482421875,
+    "noMarkerAteRmsM": null,
+    "noMarkerErrMaxM": null,
+    "noMarkerRotMeanDeg": null,
+    "recoveryMs": [],
+    "landmarksMax": 0,
+    "keyframesMax": 0,
+    "mapKBEst": 0,
+    "events": {}
+   },
+   "failures": [],
+   "renderS": 6.377533951999794,
+   "detectS": 1.568737486000231
+  },
+  {
+   "metrics": {
+    "scenario": "moved-marker",
+    "frames": 361,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 1.1490780634093252,
+    "ateMaxM": 2.3463173835614857,
+    "rotErrMeanDeg": 5.907190852313738,
+    "rotErrP95Deg": 23.389240409830013,
+    "rpeTransM": 0.1369790634095889,
+    "rpeRotDeg": 1.4800767136513038,
+    "excursions": [
+     {
+      "trackedS": 9.5,
+      "trackedPathM": 1.6200905470439018,
+      "endErrM": 0.010733096447837218,
+      "scaleDrift": 0.0046405440607835136,
+      "errPerM": 0.006624997885100535,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 2.95,
+      "trackedPathM": 0.7639955263110833,
+      "endErrM": 2.316765387772335,
+      "scaleDrift": 0.02189534797894299,
+      "errPerM": 3.0324331857788858,
+      "endedBy": "end"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 90,
+    "conflicts": 117,
+    "driftEvents": [
+     {
+      "driftM": 2.2573662945507693,
+      "driftDeg": 22.03780077068152,
+      "pathM": 0.1831575639294283,
+      "gapMs": 900,
+      "accepted": false,
+      "trueErrBeforeM": 0.0040700683218776795
+     },
+     {
+      "driftM": 2.2679048485519138,
+      "driftDeg": 23.049300606483843,
+      "pathM": 0.19749633767322433,
+      "gapMs": 950,
+      "accepted": false,
+      "trueErrBeforeM": 0.004302378053215328
+     },
+     {
+      "driftM": 2.2508509312065463,
+      "driftDeg": 22.37943842082612,
+      "pathM": 0.21363303729167385,
+      "gapMs": 1000,
+      "accepted": false,
+      "trueErrBeforeM": 0.006360275463125695
+     },
+     {
+      "driftM": 2.2498724290233065,
+      "driftDeg": 22.67913170455262,
+      "pathM": 0.2284292040111207,
+      "gapMs": 1050,
+      "accepted": false,
+      "trueErrBeforeM": 0.0052619429626551235
+     },
+     {
+      "driftM": 2.2640801273531963,
+      "driftDeg": 23.25551061134433,
+      "pathM": 0.24554031476621596,
+      "gapMs": 1100,
+      "accepted": false,
+      "trueErrBeforeM": 0.0055511180831701165
+     },
+     {
+      "driftM": 2.252861982376319,
+      "driftDeg": 22.51272224489783,
+      "pathM": 0.2622025778257758,
+      "gapMs": 1150,
+      "accepted": false,
+      "trueErrBeforeM": 0.006273822051523135
+     },
+     {
+      "driftM": 2.25456254211016,
+      "driftDeg": 22.844723252127157,
+      "pathM": 0.2798177949659221,
+      "gapMs": 1200,
+      "accepted": false,
+      "trueErrBeforeM": 0.00539638987814269
+     },
+     {
+      "driftM": 2.249008097387627,
+      "driftDeg": 22.608454264271725,
+      "pathM": 0.2955268763899955,
+      "gapMs": 1250,
+      "accepted": false,
+      "trueErrBeforeM": 0.004939131735461011
+     },
+     {
+      "driftM": 2.253182590305518,
+      "driftDeg": 23.126392999393296,
+      "pathM": 0.3127003887194234,
+      "gapMs": 1300,
+      "accepted": false,
+      "trueErrBeforeM": 0.0035432136308705025
+     },
+     {
+      "driftM": 2.250017503266485,
+      "driftDeg": 23.011341364502815,
+      "pathM": 0.32859222389173876,
+      "gapMs": 1350,
+      "accepted": false,
+      "trueErrBeforeM": 0.00695213162095081
+     },
+     {
+      "driftM": 2.2422451869874562,
+      "driftDeg": 22.82203785804001,
+      "pathM": 0.34535146612498724,
+      "gapMs": 1400,
+      "accepted": false,
+      "trueErrBeforeM": 0.00897325798008117
+     },
+     {
+      "driftM": 2.2404454067010113,
+      "driftDeg": 22.633663693654835,
+      "pathM": 0.36154041798483333,
+      "gapMs": 1450,
+      "accepted": false,
+      "trueErrBeforeM": 0.009858941322186234
+     },
+     {
+      "driftM": 2.2422179708035634,
+      "driftDeg": 23.1306263639029,
+      "pathM": 0.37757017972089263,
+      "gapMs": 1500,
+      "accepted": false,
+      "trueErrBeforeM": 0.011770144724516178
+     },
+     {
+      "driftM": 2.237127717441956,
+      "driftDeg": 22.927533118372907,
+      "pathM": 0.3951627471960544,
+      "gapMs": 1550,
+      "accepted": false,
+      "trueErrBeforeM": 0.010793473242722779
+     },
+     {
+      "driftM": 2.2340367464854207,
+      "driftDeg": 22.8765070167953,
+      "pathM": 0.41259796467327503,
+      "gapMs": 1600,
+      "accepted": false,
+      "trueErrBeforeM": 0.010625997934959268
+     },
+     {
+      "driftM": 2.240601120431621,
+      "driftDeg": 23.17053746344488,
+      "pathM": 0.43015766075127304,
+      "gapMs": 1650,
+      "accepted": false,
+      "trueErrBeforeM": 0.011143161070485208
+     },
+     {
+      "driftM": 2.235939820343475,
+      "driftDeg": 23.028195345442718,
+      "pathM": 0.44779276257303857,
+      "gapMs": 1700,
+      "accepted": false,
+      "trueErrBeforeM": 0.010894196831983378
+     },
+     {
+      "driftM": 2.230130009146274,
+      "driftDeg": 22.954360074353875,
+      "pathM": 0.46532534136013515,
+      "gapMs": 1750,
+      "accepted": false,
+      "trueErrBeforeM": 0.010897994062670143
+     },
+     {
+      "driftM": 2.2291959211227943,
+      "driftDeg": 22.817628470105365,
+      "pathM": 0.48132489499125425,
+      "gapMs": 1800,
+      "accepted": false,
+      "trueErrBeforeM": 0.011830084201113748
+     },
+     {
+      "driftM": 2.222094356829838,
+      "driftDeg": 22.498267687742818,
+      "pathM": 0.5001806104505306,
+      "gapMs": 1850,
+      "accepted": false,
+      "trueErrBeforeM": 0.008221427219329022
+     },
+     {
+      "driftM": 2.227110303471806,
+      "driftDeg": 23.132233092028905,
+      "pathM": 0.5175652736577749,
+      "gapMs": 1900,
+      "accepted": false,
+      "trueErrBeforeM": 0.008112356316708496
+     },
+     {
+      "driftM": 2.226507955139382,
+      "driftDeg": 22.8661578056819,
+      "pathM": 0.5345542449277361,
+      "gapMs": 1950,
+      "accepted": false,
+      "trueErrBeforeM": 0.008106520799415965
+     },
+     {
+      "driftM": 2.22557855438533,
+      "driftDeg": 22.91702199137138,
+      "pathM": 0.5522270308967276,
+      "gapMs": 2000,
+      "accepted": false,
+      "trueErrBeforeM": 0.007738705434738653
+     },
+     {
+      "driftM": 2.2228828182610245,
+      "driftDeg": 22.889044617402327,
+      "pathM": 0.568654499180542,
+      "gapMs": 2050,
+      "accepted": false,
+      "trueErrBeforeM": 0.008099025651826656
+     },
+     {
+      "driftM": 2.2244229916858167,
+      "driftDeg": 23.05369434235779,
+      "pathM": 0.5861078602700114,
+      "gapMs": 2100,
+      "accepted": false,
+      "trueErrBeforeM": 0.007795769161230946
+     },
+     {
+      "driftM": 2.2162169064927375,
+      "driftDeg": 22.81256573769912,
+      "pathM": 0.6021549837660852,
+      "gapMs": 2150,
+      "accepted": false,
+      "trueErrBeforeM": 0.008606252772184672
+     },
+     {
+      "driftM": 2.2185533595841416,
+      "driftDeg": 22.79542575996464,
+      "pathM": 0.6177433190299348,
+      "gapMs": 2200,
+      "accepted": false,
+      "trueErrBeforeM": 0.009235805932262213
+     },
+     {
+      "driftM": 2.2201273794958745,
+      "driftDeg": 22.992417812674617,
+      "pathM": 0.6334729985172072,
+      "gapMs": 2250,
+      "accepted": false,
+      "trueErrBeforeM": 0.009907187646542241
+     },
+     {
+      "driftM": 2.216307014943735,
+      "driftDeg": 22.82451761080784,
+      "pathM": 0.6485275146740339,
+      "gapMs": 2300,
+      "accepted": false,
+      "trueErrBeforeM": 0.010003567615785346
+     },
+     {
+      "driftM": 2.2184459068871734,
+      "driftDeg": 23.050116147804466,
+      "pathM": 0.6642040369960228,
+      "gapMs": 2350,
+      "accepted": false,
+      "trueErrBeforeM": 0.009915047000727453
+     },
+     {
+      "driftM": 2.2117984521243623,
+      "driftDeg": 22.751246182608075,
+      "pathM": 0.6788941286870365,
+      "gapMs": 2400,
+      "accepted": false,
+      "trueErrBeforeM": 0.00970303426341598
+     },
+     {
+      "driftM": 2.209381690391113,
+      "driftDeg": 22.76149038610968,
+      "pathM": 0.6932503088851332,
+      "gapMs": 2450,
+      "accepted": false,
+      "trueErrBeforeM": 0.009692103264145881
+     },
+     {
+      "driftM": 2.2072303889114413,
+      "driftDeg": 22.608689126987446,
+      "pathM": 0.7061794685662023,
+      "gapMs": 2500,
+      "accepted": false,
+      "trueErrBeforeM": 0.010597307858047057
+     },
+     {
+      "driftM": 2.2071258089683203,
+      "driftDeg": 22.572088055882233,
+      "pathM": 0.7198815040562121,
+      "gapMs": 2550,
+      "accepted": false,
+      "trueErrBeforeM": 0.01024462435989883
+     },
+     {
+      "driftM": 2.2148601224313125,
+      "driftDeg": 23.012677962954356,
+      "pathM": 0.7327171681160414,
+      "gapMs": 2600,
+      "accepted": false,
+      "trueErrBeforeM": 0.009604895560236323
+     },
+     {
+      "driftM": 2.2065988032311488,
+      "driftDeg": 22.72183045239959,
+      "pathM": 0.7454315845702462,
+      "gapMs": 2650,
+      "accepted": false,
+      "trueErrBeforeM": 0.009772174556961853
+     },
+     {
+      "driftM": 2.2106909208417087,
+      "driftDeg": 22.928939606060478,
+      "pathM": 0.7581729171005244,
+      "gapMs": 2700,
+      "accepted": false,
+      "trueErrBeforeM": 0.009833420370359109
+     },
+     {
+      "driftM": 2.2086405713615807,
+      "driftDeg": 22.772168513975632,
+      "pathM": 0.7706459906730815,
+      "gapMs": 2750,
+      "accepted": false,
+      "trueErrBeforeM": 0.00965290073117519
+     },
+     {
+      "driftM": 2.210222549969939,
+      "driftDeg": 22.880424138001523,
+      "pathM": 0.7825903214406419,
+      "gapMs": 2800,
+      "accepted": false,
+      "trueErrBeforeM": 0.009959862269337394
+     },
+     {
+      "driftM": 2.2053405078312824,
+      "driftDeg": 22.619792631626847,
+      "pathM": 0.794402493374956,
+      "gapMs": 2850,
+      "accepted": false,
+      "trueErrBeforeM": 0.010411112063412034
+     },
+     {
+      "driftM": 2.20889901751524,
+      "driftDeg": 23.30756185717548,
+      "pathM": 0.8072112576383497,
+      "gapMs": 2900,
+      "accepted": false,
+      "trueErrBeforeM": 0.009415022419375488
+     },
+     {
+      "driftM": 2.199704212464996,
+      "driftDeg": 22.58144994295642,
+      "pathM": 0.8180382414216857,
+      "gapMs": 2950,
+      "accepted": false,
+      "trueErrBeforeM": 0.009827470478423498
+     },
+     {
+      "driftM": 2.202191725497236,
+      "driftDeg": 22.532882114018808,
+      "pathM": 0.8307478719222431,
+      "gapMs": 3000,
+      "accepted": false,
+      "trueErrBeforeM": 0.0094845406113483
+     },
+     {
+      "driftM": 2.197342078263732,
+      "driftDeg": 22.53606270573039,
+      "pathM": 0.8421592147950808,
+      "gapMs": 3050,
+      "accepted": false,
+      "trueErrBeforeM": 0.009144207526615395
+     },
+     {
+      "driftM": 2.201810965386548,
+      "driftDeg": 22.612590386022767,
+      "pathM": 0.8537378568080499,
+      "gapMs": 3100,
+      "accepted": false,
+      "trueErrBeforeM": 0.009283683040880038
+     },
+     {
+      "driftM": 2.2062493689581033,
+      "driftDeg": 23.026729356703797,
+      "pathM": 0.863163218368796,
+      "gapMs": 3150,
+      "accepted": false,
+      "trueErrBeforeM": 0.010470417362203424
+     },
+     {
+      "driftM": 2.1941869859191767,
+      "driftDeg": 22.197944469264367,
+      "pathM": 0.8735315145376031,
+      "gapMs": 3200,
+      "accepted": false,
+      "trueErrBeforeM": 0.011193114675431258
+     },
+     {
+      "driftM": 2.2051691189462255,
+      "driftDeg": 22.77176722064461,
+      "pathM": 0.8844510086877159,
+      "gapMs": 3250,
+      "accepted": false,
+      "trueErrBeforeM": 0.011191660714440386
+     },
+     {
+      "driftM": 2.200031216426431,
+      "driftDeg": 22.973462033527092,
+      "pathM": 0.8953440968301629,
+      "gapMs": 3300,
+      "accepted": false,
+      "trueErrBeforeM": 0.010862420468580932
+     },
+     {
+      "driftM": 2.200155643313067,
+      "driftDeg": 22.90859739967029,
+      "pathM": 0.9056091733668441,
+      "gapMs": 3350,
+      "accepted": false,
+      "trueErrBeforeM": 0.011352527710787323
+     },
+     {
+      "driftM": 2.1927832197483865,
+      "driftDeg": 22.62810282512989,
+      "pathM": 0.9161400039025028,
+      "gapMs": 3400,
+      "accepted": false,
+      "trueErrBeforeM": 0.01117138990178528
+     },
+     {
+      "driftM": 2.1996793948660045,
+      "driftDeg": 22.864842768765506,
+      "pathM": 0.9261514288785138,
+      "gapMs": 3450,
+      "accepted": false,
+      "trueErrBeforeM": 0.011587220110256992
+     },
+     {
+      "driftM": 2.1962822871303986,
+      "driftDeg": 22.67945777452647,
+      "pathM": 0.9368041444568086,
+      "gapMs": 3500,
+      "accepted": false,
+      "trueErrBeforeM": 0.011010498256938974
+     },
+     {
+      "driftM": 2.1998204661453,
+      "driftDeg": 22.874731191726305,
+      "pathM": 0.9465177823403209,
+      "gapMs": 3550,
+      "accepted": false,
+      "trueErrBeforeM": 0.011279626061656691
+     },
+     {
+      "driftM": 2.200283707800874,
+      "driftDeg": 22.802392310402983,
+      "pathM": 0.9555976448058954,
+      "gapMs": 3600,
+      "accepted": false,
+      "trueErrBeforeM": 0.012640184086245853
+     },
+     {
+      "driftM": 2.1968899972649587,
+      "driftDeg": 22.71060278159964,
+      "pathM": 0.9653724317241058,
+      "gapMs": 3650,
+      "accepted": false,
+      "trueErrBeforeM": 0.012444244691857634
+     },
+     {
+      "driftM": 2.202079213409043,
+      "driftDeg": 22.878931004149553,
+      "pathM": 0.9750024464073598,
+      "gapMs": 3700,
+      "accepted": false,
+      "trueErrBeforeM": 0.012406924943252474
+     },
+     {
+      "driftM": 2.216998776599618,
+      "driftDeg": 23.43330317388283,
+      "pathM": 1.635933271128199,
+      "gapMs": 9600,
+      "accepted": true,
+      "trueErrBeforeM": 0.010733096447837218
+     },
+     {
+      "driftM": 2.290926066529179,
+      "driftDeg": 23.240409732384588,
+      "pathM": 0,
+      "gapMs": 50,
+      "accepted": false,
+      "trueErrBeforeM": 2.2846505463962865
+     },
+     {
+      "driftM": 2.2926419627991335,
+      "driftDeg": 23.244137847511695,
+      "pathM": 0.02202540112747635,
+      "gapMs": 100,
+      "accepted": false,
+      "trueErrBeforeM": 2.291800276257338
+     },
+     {
+      "driftM": 2.2912538619236464,
+      "driftDeg": 23.15700450760877,
+      "pathM": 0.03912532938723268,
+      "gapMs": 150,
+      "accepted": false,
+      "trueErrBeforeM": 2.2942048069544354
+     },
+     {
+      "driftM": 2.30565946868558,
+      "driftDeg": 23.364974994603866,
+      "pathM": 0.05605145535442427,
+      "gapMs": 200,
+      "accepted": false,
+      "trueErrBeforeM": 2.296128541478876
+     },
+     {
+      "driftM": 2.2950943768092227,
+      "driftDeg": 23.152129461704295,
+      "pathM": 0.07419614357251794,
+      "gapMs": 250,
+      "accepted": false,
+      "trueErrBeforeM": 2.29966121602124
+     },
+     {
+      "driftM": 2.2979817066072643,
+      "driftDeg": 23.203961122218857,
+      "pathM": 0.09033597013590812,
+      "gapMs": 300,
+      "accepted": false,
+      "trueErrBeforeM": 2.3012080534936357
+     },
+     {
+      "driftM": 2.315331652723195,
+      "driftDeg": 23.47482255713172,
+      "pathM": 0.10742710082098587,
+      "gapMs": 350,
+      "accepted": false,
+      "trueErrBeforeM": 2.3040119839504816
+     },
+     {
+      "driftM": 2.3134628788711042,
+      "driftDeg": 23.433463601670333,
+      "pathM": 0.12382802686634103,
+      "gapMs": 400,
+      "accepted": false,
+      "trueErrBeforeM": 2.3059840037735437
+     },
+     {
+      "driftM": 2.3194266857091437,
+      "driftDeg": 23.378807124632054,
+      "pathM": 0.14119563304026073,
+      "gapMs": 450,
+      "accepted": false,
+      "trueErrBeforeM": 2.309245184871336
+     },
+     {
+      "driftM": 2.3058002293397624,
+      "driftDeg": 23.100468903624876,
+      "pathM": 0.15862357064883198,
+      "gapMs": 500,
+      "accepted": false,
+      "trueErrBeforeM": 2.3126153910124536
+     },
+     {
+      "driftM": 2.303496304723529,
+      "driftDeg": 23.09316269748211,
+      "pathM": 0.1757815535985796,
+      "gapMs": 550,
+      "accepted": false,
+      "trueErrBeforeM": 2.3157571772126415
+     },
+     {
+      "driftM": 2.307771774396516,
+      "driftDeg": 23.05501425791164,
+      "pathM": 0.19127201767021912,
+      "gapMs": 600,
+      "accepted": false,
+      "trueErrBeforeM": 2.3171228282560072
+     },
+     {
+      "driftM": 2.31884017432378,
+      "driftDeg": 23.358031127068752,
+      "pathM": 0.20853773766236158,
+      "gapMs": 650,
+      "accepted": false,
+      "trueErrBeforeM": 2.320732455608195
+     },
+     {
+      "driftM": 2.3236851414808424,
+      "driftDeg": 23.409166843171796,
+      "pathM": 0.22323264254790381,
+      "gapMs": 700,
+      "accepted": false,
+      "trueErrBeforeM": 2.3216684829458254
+     },
+     {
+      "driftM": 2.3120936329247246,
+      "driftDeg": 22.960773707191947,
+      "pathM": 0.23762113835124402,
+      "gapMs": 750,
+      "accepted": false,
+      "trueErrBeforeM": 2.3223931247473986
+     },
+     {
+      "driftM": 2.328870995578942,
+      "driftDeg": 23.406990845005613,
+      "pathM": 0.25238664490702795,
+      "gapMs": 800,
+      "accepted": false,
+      "trueErrBeforeM": 2.32353445638202
+     },
+     {
+      "driftM": 2.328488088986441,
+      "driftDeg": 23.46611932632572,
+      "pathM": 0.26735347492931655,
+      "gapMs": 850,
+      "accepted": false,
+      "trueErrBeforeM": 2.3251742592575284
+     },
+     {
+      "driftM": 2.3161455728026525,
+      "driftDeg": 23.110221685925627,
+      "pathM": 0.28345437641123294,
+      "gapMs": 900,
+      "accepted": false,
+      "trueErrBeforeM": 2.328163992415048
+     },
+     {
+      "driftM": 2.330229131210446,
+      "driftDeg": 23.30282373819691,
+      "pathM": 0.2991094411223721,
+      "gapMs": 950,
+      "accepted": false,
+      "trueErrBeforeM": 2.3306770506577363
+     },
+     {
+      "driftM": 2.3342139534510395,
+      "driftDeg": 23.429212722732483,
+      "pathM": 0.31373382936378114,
+      "gapMs": 1000,
+      "accepted": false,
+      "trueErrBeforeM": 2.332345491680335
+     },
+     {
+      "driftM": 2.328216505224976,
+      "driftDeg": 23.312508667477044,
+      "pathM": 0.3289718292948277,
+      "gapMs": 1050,
+      "accepted": false,
+      "trueErrBeforeM": 2.3347809740428622
+     },
+     {
+      "driftM": 2.3205232708282364,
+      "driftDeg": 23.03145059860145,
+      "pathM": 0.34327871197238946,
+      "gapMs": 1100,
+      "accepted": false,
+      "trueErrBeforeM": 2.3363719027471213
+     },
+     {
+      "driftM": 2.337747392550959,
+      "driftDeg": 23.262482950490753,
+      "pathM": 0.3569445353866884,
+      "gapMs": 1150,
+      "accepted": false,
+      "trueErrBeforeM": 2.337371647911399
+     },
+     {
+      "driftM": 2.3589058732676915,
+      "driftDeg": 23.689897180019642,
+      "pathM": 0.3709451061460175,
+      "gapMs": 1200,
+      "accepted": false,
+      "trueErrBeforeM": 2.338937918100303
+     },
+     {
+      "driftM": 2.339889692003696,
+      "driftDeg": 23.369817603604943,
+      "pathM": 0.385162193617029,
+      "gapMs": 1250,
+      "accepted": false,
+      "trueErrBeforeM": 2.340860612900052
+     },
+     {
+      "driftM": 2.3411675780281094,
+      "driftDeg": 23.236298997201164,
+      "pathM": 0.3984793712464139,
+      "gapMs": 1300,
+      "accepted": false,
+      "trueErrBeforeM": 2.3419543668066116
+     },
+     {
+      "driftM": 2.3533309467454036,
+      "driftDeg": 23.56425202363526,
+      "pathM": 0.41120754694857026,
+      "gapMs": 1350,
+      "accepted": false,
+      "trueErrBeforeM": 2.342553211430804
+     },
+     {
+      "driftM": 2.338251069682833,
+      "driftDeg": 23.282816165831832,
+      "pathM": 0.4243503298065495,
+      "gapMs": 1400,
+      "accepted": false,
+      "trueErrBeforeM": 2.343695642656015
+     },
+     {
+      "driftM": 2.3491865333920363,
+      "driftDeg": 23.313475874214586,
+      "pathM": 0.4369853519125992,
+      "gapMs": 1450,
+      "accepted": false,
+      "trueErrBeforeM": 2.344351634924109
+     },
+     {
+      "driftM": 2.353484841169321,
+      "driftDeg": 23.437827615947675,
+      "pathM": 0.44967432505002214,
+      "gapMs": 1500,
+      "accepted": false,
+      "trueErrBeforeM": 2.3452326211461227
+     },
+     {
+      "driftM": 2.348820279534476,
+      "driftDeg": 23.468215146726227,
+      "pathM": 0.46194606403686883,
+      "gapMs": 1550,
+      "accepted": false,
+      "trueErrBeforeM": 2.345726532774599
+     },
+     {
+      "driftM": 2.351882481873557,
+      "driftDeg": 23.56866276992492,
+      "pathM": 0.4745332727879422,
+      "gapMs": 1600,
+      "accepted": false,
+      "trueErrBeforeM": 2.3463173835614857
+     },
+     {
+      "driftM": 2.3539421881887312,
+      "driftDeg": 23.380476932854478,
+      "pathM": 0.48664668592135885,
+      "gapMs": 1650,
+      "accepted": false,
+      "trueErrBeforeM": 2.3459287356052783
+     },
+     {
+      "driftM": 2.337158800482453,
+      "driftDeg": 23.387222433081583,
+      "pathM": 0.49984619907272154,
+      "gapMs": 1700,
+      "accepted": false,
+      "trueErrBeforeM": 2.346123878054202
+     },
+     {
+      "driftM": 2.3461470249637095,
+      "driftDeg": 23.415313616302456,
+      "pathM": 0.512337243000698,
+      "gapMs": 1750,
+      "accepted": false,
+      "trueErrBeforeM": 2.3451227163180612
+     },
+     {
+      "driftM": 2.3574619528813643,
+      "driftDeg": 23.610266716703997,
+      "pathM": 0.5258303148634683,
+      "gapMs": 1800,
+      "accepted": false,
+      "trueErrBeforeM": 2.3448000572208936
+     },
+     {
+      "driftM": 2.361971537743444,
+      "driftDeg": 23.796960815810532,
+      "pathM": 0.5399260646437446,
+      "gapMs": 1850,
+      "accepted": false,
+      "trueErrBeforeM": 2.344670274886245
+     },
+     {
+      "driftM": 2.318823078780079,
+      "driftDeg": 22.86384310981816,
+      "pathM": 0.553914115876876,
+      "gapMs": 1900,
+      "accepted": false,
+      "trueErrBeforeM": 2.3442043486824407
+     },
+     {
+      "driftM": 2.3497802202123568,
+      "driftDeg": 23.629783681334622,
+      "pathM": 0.5668944830881765,
+      "gapMs": 1950,
+      "accepted": false,
+      "trueErrBeforeM": 2.342696256402913
+     },
+     {
+      "driftM": 2.336878765050609,
+      "driftDeg": 23.40455747831907,
+      "pathM": 0.5810528967091895,
+      "gapMs": 2000,
+      "accepted": false,
+      "trueErrBeforeM": 2.3419862366285114
+     },
+     {
+      "driftM": 2.337701911316458,
+      "driftDeg": 23.437454996940108,
+      "pathM": 0.5941337054696311,
+      "gapMs": 2050,
+      "accepted": false,
+      "trueErrBeforeM": 2.3402909478481995
+     },
+     {
+      "driftM": 2.336532725455058,
+      "driftDeg": 23.254478713323536,
+      "pathM": 0.6072344158479943,
+      "gapMs": 2100,
+      "accepted": false,
+      "trueErrBeforeM": 2.338561198830749
+     },
+     {
+      "driftM": 2.3436731910256037,
+      "driftDeg": 23.58913988531457,
+      "pathM": 0.6205770611408187,
+      "gapMs": 2150,
+      "accepted": false,
+      "trueErrBeforeM": 2.337101995568991
+     },
+     {
+      "driftM": 2.334763028725213,
+      "driftDeg": 23.296477663621527,
+      "pathM": 0.6347469817933273,
+      "gapMs": 2200,
+      "accepted": false,
+      "trueErrBeforeM": 2.3365102461818053
+     },
+     {
+      "driftM": 2.328124426894642,
+      "driftDeg": 23.2279414625592,
+      "pathM": 0.6473975496212655,
+      "gapMs": 2250,
+      "accepted": false,
+      "trueErrBeforeM": 2.334826625206437
+     },
+     {
+      "driftM": 2.339208803148031,
+      "driftDeg": 23.511330792319747,
+      "pathM": 0.6599996999353529,
+      "gapMs": 2300,
+      "accepted": false,
+      "trueErrBeforeM": 2.3332762241286797
+     },
+     {
+      "driftM": 2.3274810907028822,
+      "driftDeg": 23.420233498277753,
+      "pathM": 0.672167773616617,
+      "gapMs": 2350,
+      "accepted": false,
+      "trueErrBeforeM": 2.3317008401416355
+     },
+     {
+      "driftM": 2.3174438420706096,
+      "driftDeg": 23.26122745343643,
+      "pathM": 0.6844123613059032,
+      "gapMs": 2400,
+      "accepted": false,
+      "trueErrBeforeM": 2.330555677116443
+     },
+     {
+      "driftM": 2.3345841531590095,
+      "driftDeg": 23.530166980105818,
+      "pathM": 0.6949308653635047,
+      "gapMs": 2450,
+      "accepted": false,
+      "trueErrBeforeM": 2.328413179566327
+     },
+     {
+      "driftM": 2.3337218535885187,
+      "driftDeg": 23.59029272764901,
+      "pathM": 0.7062653333485488,
+      "gapMs": 2500,
+      "accepted": false,
+      "trueErrBeforeM": 2.327467217904238
+     },
+     {
+      "driftM": 2.324738973903705,
+      "driftDeg": 23.365841552419514,
+      "pathM": 0.715982775274268,
+      "gapMs": 2550,
+      "accepted": false,
+      "trueErrBeforeM": 2.3257406912137193
+     },
+     {
+      "driftM": 2.327364076147953,
+      "driftDeg": 23.486913175113862,
+      "pathM": 0.7251496546706265,
+      "gapMs": 2600,
+      "accepted": false,
+      "trueErrBeforeM": 2.3239906271065562
+     },
+     {
+      "driftM": 2.327908121545561,
+      "driftDeg": 23.43072692016815,
+      "pathM": 0.7336350870074904,
+      "gapMs": 2650,
+      "accepted": false,
+      "trueErrBeforeM": 2.322584889587765
+     },
+     {
+      "driftM": 2.3326490792219365,
+      "driftDeg": 23.549753019333934,
+      "pathM": 0.7411811386978748,
+      "gapMs": 2700,
+      "accepted": false,
+      "trueErrBeforeM": 2.3210814015024583
+     },
+     {
+      "driftM": 2.332246332668283,
+      "driftDeg": 23.456522172814196,
+      "pathM": 0.748574941358356,
+      "gapMs": 2750,
+      "accepted": false,
+      "trueErrBeforeM": 2.3202864085492556
+     },
+     {
+      "driftM": 2.3290674676167957,
+      "driftDeg": 23.45580289289624,
+      "pathM": 0.754748877203752,
+      "gapMs": 2800,
+      "accepted": false,
+      "trueErrBeforeM": 2.3193368244586425
+     },
+     {
+      "driftM": 2.3109966827504076,
+      "driftDeg": 23.234488856795345,
+      "pathM": 0.7593325376410938,
+      "gapMs": 2850,
+      "accepted": false,
+      "trueErrBeforeM": 2.3179689722397727
+     },
+     {
+      "driftM": 2.317619874574918,
+      "driftDeg": 23.310485583086674,
+      "pathM": 0.7636103654254806,
+      "gapMs": 2900,
+      "accepted": false,
+      "trueErrBeforeM": 2.317522130855927
+     },
+     {
+      "driftM": 2.313292602914221,
+      "driftDeg": 23.366839849358772,
+      "pathM": 0.7665268251326163,
+      "gapMs": 2950,
+      "accepted": false,
+      "trueErrBeforeM": 2.3169981443632404
+     },
+     {
+      "driftM": 2.31710062779032,
+      "driftDeg": 23.483291519423286,
+      "pathM": 0.7685990643362258,
+      "gapMs": 3000,
+      "accepted": false,
+      "trueErrBeforeM": 2.3168774459840975
+     }
+    ],
+    "frameMsP50": 11.501685999974143,
+    "frameMsP95": 16.01302900002338,
+    "frameMsMax": 28.045397000038065,
+    "throughputFps": 85.16757420673719,
+    "heapMaxMB": 135.5365753173828,
+    "noMarkerAteRmsM": 1.1381459261917406,
+    "noMarkerErrMaxM": 2.3463173835614857,
+    "noMarkerRotMeanDeg": 5.687567805987516,
+    "recoveryMs": [],
+    "landmarksMax": 654,
+    "keyframesMax": 60,
+    "mapKBEst": 137.953125,
+    "events": {
+     "initialized": 1,
+     "marker-conflict": 117,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [
+    "90 poses with error > 0.5 m (fabricated pose)",
+    "ATE max 235 cm > 25 cm"
+   ],
+   "renderS": 20.13241651500034,
+   "detectS": 4.5839528989995015
+  },
+  {
+   "metrics": {
+    "scenario": "twin-walls",
+    "frames": 591,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.3397057694383989,
+    "ateMaxM": 0.5649647166483799,
+    "rotErrMeanDeg": 4.334828722951514,
+    "rotErrP95Deg": 8.065388286566069,
+    "rpeTransM": 0.05511924304742243,
+    "rpeRotDeg": 1.0004712584942084,
+    "excursions": [
+     {
+      "trackedS": 21.4,
+      "trackedPathM": 5.158222078838569,
+      "endErrM": 0.5641257110644468,
+      "scaleDrift": 0.056580092324119424,
+      "errPerM": 0.10936437059946554,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 112,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.5670557375374548,
+      "driftDeg": 7.397841545056816,
+      "pathM": 4.871805413525154,
+      "gapMs": 21500,
+      "accepted": true,
+      "trueErrBeforeM": 0.5641257110644468
+     }
+    ],
+    "frameMsP50": 11.963935000003403,
+    "frameMsP95": 20.724457999999686,
+    "frameMsMax": 45.42780399999998,
+    "throughputFps": 76.49368890450492,
+    "heapMaxMB": 123.79688262939453,
+    "noMarkerAteRmsM": 0.3831257802751913,
+    "noMarkerErrMaxM": 0.5649647166483799,
+    "noMarkerRotMeanDeg": 4.8862425267540095,
+    "recoveryMs": [],
+    "landmarksMax": 1036,
+    "keyframesMax": 60,
+    "mapKBEst": 218.53125,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    }
+   },
+   "failures": [
+    "112 poses with error > 0.5 m (fabricated pose)",
+    "ATE max 56 cm > 50 cm"
+   ],
+   "renderS": 31.84873250399996,
+   "detectS": 7.768902658000041
+  }
+ ]
+}

@@ -16,10 +16,14 @@ const O: Vec3 = [0, 0, 0];
 export interface Scenario {
   name: string;
   description: string;
+  /** 'core': the original P0-07 list; 'extended': larger areas and recovery cases added for VIO / loop closure. */
+  group?: 'core' | 'extended';
   scene: Scene;
   traj: Trajectory;
   /** Seconds with no frames delivered (sensor interruption). */
   gaps?: [number, number][];
+  /** Seconds where the lens is covered (near-black frames, e.g. a finger or a pocket). */
+  cover?: [number, number][];
   /** Seconds where the image is motion-blurred (exposure in ms). */
   blur?: { from: number; to: number; exposureMs: number }[];
   /** Every Nth frame is delivered twice with the same timestamp, and every Mth frame is a stalled image with a new timestamp. */
@@ -95,6 +99,91 @@ function whip(): Waypoint[] {
   return [...w.slice(0, 6), wp(9.0, [1.25, H, 0.25], [3.0, 0.5, 0.5]), wp(9.6, [1.25, H, 0.25], [2.4, 0.5, -2.2]), ...w.slice(6)];
 }
 
+/**
+ * A loop around the room without the marker: the camera circles a point
+ * 1.6 m behind the marker looking across the circle at the far walls, comes
+ * back to where the excursion started, looks at the same wall again (a place
+ * seen before: loop-closure opportunity), and only then returns to the marker.
+ */
+function roomLoop(): Waypoint[] {
+  const c: [number, number] = [0.35, -0.4];
+  const r = 1.6;
+  const at = (deg: number, y = H): { eye: Vec3; target: Vec3 } => {
+    const a = (deg * Math.PI) / 180;
+    const ex = c[0] + r * Math.sin(a);
+    const ez = c[1] + r * Math.cos(a);
+    return { eye: [ex, y, ez], target: [c[0] - 2.6 * Math.sin(a), 1.1, c[1] - 2.6 * Math.cos(a)] };
+  };
+  // Lead-in: step forward and raise the view gradually so the map grows before the marker leaves.
+  const ws: Waypoint[] = [...opening(), wp(4.5, [0.55, H, 1.05], [0.6, 0.1, -0.9]), wp(6, [0.6, H, 0.95], [0.5, 0.6, -2.6])];
+  const t0 = 7.5;
+  const step = 1.8;
+  for (let k = 0; k <= 12; k++) {
+    const p = at(k * 30 + 10);
+    ws.push(wp(t0 + k * step, p.eye, p.target));
+  }
+  const back = at(370);
+  const tEnd = t0 + 12 * step;
+  ws.push(wp(tEnd + 2, back.eye, back.target)); // dwell on the place seen at the start
+  ws.push(wp(tEnd + 3.5, [0.35, H, 1.2], [0.15, 0.2, -0.6]));
+  ws.push(wp(tEnd + 5, [0.25, H, 1.25], O));
+  ws.push(wp(tEnd + 6.5, [0.1, H, 1.25], O));
+  return ws;
+}
+
+/** A long room (8 × 13 m): walk ~7 m away along one side, turn round, come back along the other side. */
+function largeArea(): Waypoint[] {
+  return [
+    ...opening(),
+    wp(4.5, [0.5, H, 0.9], [1.0, 0.5, -2.0]),
+    wp(8, [1.0, H, -0.6], [1.6, 0.7, -5.0]),
+    wp(12, [1.4, H, -2.4], [1.2, 0.8, -7.5]),
+    wp(16, [1.5, H, -4.2], [0.6, 0.9, -9.5]),
+    wp(20, [1.4, H, -6.0], [-1.5, 0.9, -9.8]),
+    wp(23, [0.8, H, -6.8], [-3.8, 0.9, -7.5]),
+    wp(26, [-0.2, H, -6.6], [-3.5, 0.9, -3.5]),
+    wp(29, [-0.9, H, -5.6], [-1.5, 0.8, 0.0]),
+    wp(33, [-1.2, H, -3.8], [-0.8, 0.7, 2.6]),
+    wp(37, [-1.1, H, -1.9], [0.3, 0.6, 2.9]),
+    wp(40, [-0.6, H, -0.4], [0.8, 0.5, 2.8]),
+    wp(42.5, [-0.2, H, 0.6], [0.6, 0.3, 2.5]),
+    wp(45, [0.2, H, 1.1], [0.4, 0.2, 1.0]),
+    wp(47, [0.25, H, 1.25], [0.05, 0, 0]),
+    wp(48.5, [0.1, H, 1.25], O),
+  ];
+}
+
+/** Two fast turns (~175°/s, no blur) while away from the marker: the constant-velocity model misses their onset. */
+function fastTurn(): Waypoint[] {
+  const w = walk1m();
+  const e: Vec3 = [1.2, H, 0.3];
+  return [...w.slice(0, 5), wp(8.5, e, [2.4, 0.5, -2.2]), wp(8.9, e, [3.0, 0.6, 1.2]), wp(9.3, e, [2.4, 0.5, -2.2]), wp(10.3, e, [2.4, 0.5, -2.2]), wp(10.7, e, [-0.6, 0.5, -3.0]), wp(11.1, e, [2.4, 0.5, -2.2]), ...w.slice(7)];
+}
+
+/**
+ * Look at the right wall, walk across, then look at the left wall, which has
+ * the SAME texture, from the mirrored position: descriptors match the old
+ * landmarks perfectly, but the pose they imply is ~1 m and 180° away.
+ */
+function twinWalls(): Waypoint[] {
+  return [
+    ...opening(),
+    wp(4.5, [0.55, H, 1.05], [0.7, 0.1, -0.7]),
+    wp(6, [0.7, H, 0.9], [1.5, 0.4, -1.3]),
+    wp(8, [0.8, H, 0.6], [3.0, 0.8, -1.0]),
+    wp(10.5, [0.8, H, -0.2], [3.0, 1.0, -1.4]),
+    wp(13, [0.6, H, -0.8], [2.2, 1.0, -4.0]),
+    wp(15.5, [0.0, H, -1.0], [-0.2, 1.0, -4.0]),
+    wp(18, [-0.6, H, -0.8], [-2.2, 1.0, -4.0]),
+    wp(20.5, [-0.8, H, -0.2], [-3.0, 1.0, -1.4]),
+    wp(23, [-0.8, H, 0.6], [-3.0, 0.8, -1.0]),
+    wp(25, [-0.7, H, 0.9], [-1.5, 0.4, -1.3]),
+    wp(26.5, [-0.55, H, 1.05], [-0.7, 0.1, -0.7]),
+    wp(28, [-0.35, H, 1.2], [-0.05, 0, 0]),
+    wp(29.5, [-0.2, H, 1.25], O),
+  ];
+}
+
 const baseScene = (quads: Quad[] = []): Scene => ({ quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3 }), ...quads], background: 128 });
 
 export function scenarios(): Scenario[] {
@@ -164,6 +253,47 @@ export function scenarios(): Scenario[] {
       traj: new Trajectory(walk1m()),
       repeat: { sameTimestampEvery: 7, stalledEvery: 11 },
       expect: { initializes: true, minTrackedAfterExitS: 8, reacquires: true },
+    },
+    {
+      name: 'room-loop',
+      description: '~8 m loop around the room without the marker, back to a place seen before, then the marker',
+      group: 'extended',
+      scene: baseScene(),
+      traj: new Trajectory(roomLoop()),
+      expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 0.6 },
+    },
+    {
+      name: 'large-area',
+      description: 'long room 8 × 13 m: ~7 m away from the marker and back along the other side (~16 m without the marker)',
+      group: 'extended',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 5, halfX: 4, zMin: -10, zMax: 3 })], background: 128 },
+      traj: new Trajectory(largeArea()),
+      expect: { initializes: true, minTrackedAfterExitS: 10, maxAteM: 1.5 },
+    },
+    {
+      name: 'fast-turn',
+      description: 'two fast turns ~175°/s (sharp images) away from the marker',
+      group: 'extended',
+      scene: baseScene(),
+      traj: new Trajectory(fastTurn()),
+      expect: { initializes: true, recovers: true },
+    },
+    {
+      name: 'occlusion',
+      description: 'lens covered for 1.2 s while walking (frames keep coming, black), then uncovered',
+      group: 'extended',
+      scene: baseScene(),
+      traj: new Trajectory(walk1m()),
+      cover: [[8.6, 9.8]],
+      expect: { initializes: true, recovers: true },
+    },
+    {
+      name: 'twin-walls',
+      description: 'NEGATIVE for loop closure: two walls with the same texture; a false loop must not be accepted',
+      group: 'extended',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3, twinWalls: true })], background: 128 },
+      traj: new Trajectory(twinWalls()),
+      expect: { initializes: true, minTrackedAfterExitS: 10, reacquires: true, maxAteM: 0.5 },
     },
     {
       name: 'wrong-marker',

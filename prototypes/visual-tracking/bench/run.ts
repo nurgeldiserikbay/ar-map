@@ -5,6 +5,9 @@
  *   npm run bench -- walk-1m walk-3m   # selected scenarios
  *   npm run bench -- --quick           # CI: shorter, fewer frames
  *   npm run bench -- --fps 15 --detect-every 3 --out path
+ *   npm run bench -- --group extended  # only the large-area / recovery scenarios
+ *   npm run bench -- --label vio --config '{"maxTracks":100}'   # A/B of tracker settings
+ *   npm run bench:compare -- before.json after.json            # delta table
  *
  * Every number here is from rendered images with exact ground truth. It is
  * NOT a phone measurement and must not be reported as one (docs/p0-07).
@@ -25,11 +28,15 @@ const opt = (name: string, def: string) => {
 const quick = flag('--quick');
 const fps = Number(opt('--fps', quick ? '15' : '20'));
 const detectEvery = Number(opt('--detect-every', '1'));
-const valued = new Set(['--fps', '--detect-every', '--out']);
+const valued = new Set(['--fps', '--detect-every', '--out', '--label', '--config', '--group']);
 const names = args.filter((a, i) => !a.startsWith('--') && !valued.has(args[i - 1] ?? ''));
 const outDir = opt('--out', join(import.meta.dirname, 'results'));
 
-const list = scenarios().filter((s) => !names.length || names.includes(s.name));
+/** Tracker config overrides as JSON, e.g. --config '{"maxTracks":100}' (A/B runs of the same code). */
+const trackerConfig = JSON.parse(opt('--config', '{}')) as Record<string, unknown>;
+const group = opt('--group', '');
+const list = scenarios()
+  .filter((s) => !group || (s.group ?? 'core') === group).filter((s) => !names.length || names.includes(s.name));
 if (!list.length) {
   console.error(`no scenarios match ${names.join(', ')}`);
   process.exit(2);
@@ -38,7 +45,7 @@ if (!list.length) {
 const results: { metrics: Metrics; failures: string[]; renderS: number; detectS: number }[] = [];
 for (const s of list) {
   const t0 = performance.now();
-  const run = runScenario(s, { fps, detectEvery });
+  const run = runScenario(s, { fps, detectEvery, tracker: trackerConfig });
   const m = computeMetrics(run);
   const failures = checkExpectations(s, m);
   results.push({ metrics: m, failures, renderS: run.renderMs / 1000, detectS: run.detectMs / 1000 });
@@ -62,13 +69,25 @@ for (const { metrics: m, failures } of results) {
   );
 }
 lines.push('');
+lines.push('Without the marker, resources and recovery (latency = tracker time per frame on this machine; a phone adds camera and queue latency, measure it on the test page):');
+lines.push('');
+lines.push('| scenario | ATE w/o marker rms / max, cm | rot w/o marker, ° | recoveries, s | frame mean→fps | frame max, ms | heap max, MB | landmarks max | keyframes max | map est., KB | events |');
+lines.push('|---|---|---|---|---|---|---|---|---|---|---|');
+for (const { metrics: m } of results) {
+  const ev = Object.entries(m.events).filter(([k]) => k !== 'duplicate-frame').map(([k, v]) => `${k} ${v}`).join(', ');
+  lines.push(
+    `| ${m.scenario} | ${cm(m.noMarkerAteRmsM)} / ${cm(m.noMarkerErrMaxM)} | ${f(m.noMarkerRotMeanDeg, 2)} | ${m.recoveryMs.map((x) => f(x / 1000, 1)).join(', ') || '—'} | ${f(m.throughputFps, 0)} | ${f(m.frameMsMax, 1)} | ${f(m.heapMaxMB, 0)} | ${m.landmarksMax} | ${m.keyframesMax} | ${f(m.mapKBEst, 0)} | ${ev || '—'} |`,
+  );
+}
+lines.push('');
 for (const { metrics: m, failures } of results) if (failures.length) lines.push(`- ${m.scenario}: ${failures.join('; ')}`);
 const md = lines.join('\n');
 console.log(md);
 mkdirSync(outDir, { recursive: true });
 const stamp = new Date().toISOString().slice(0, 10);
-const base = join(outDir, `synthetic-${quick ? 'quick-' : ''}${stamp}`);
-writeFileSync(`${base}.json`, JSON.stringify({ synthetic: true, fps, detectEvery, node: process.version, results }, null, 1));
+const label = opt('--label', '');
+const base = join(outDir, `synthetic-${quick ? 'quick-' : ''}${label ? label + '-' : ''}${stamp}`);
+writeFileSync(`${base}.json`, JSON.stringify({ synthetic: true, label, fps, detectEvery, trackerConfig, node: process.version, results }, null, 1));
 writeFileSync(`${base}.md`, md + '\n');
 console.error(`written ${base}.{json,md}`);
 process.exit(results.some((r) => r.failures.length) ? 1 : 0);

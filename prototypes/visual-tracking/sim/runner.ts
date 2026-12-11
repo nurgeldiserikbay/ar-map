@@ -91,8 +91,12 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
     let t0 = performance.now();
     const stalled = s.repeat && i > 0 && i % s.repeat.stalledEvery === 0 && lastImg;
     let img: Uint8ClampedArray;
+    const covered = s.cover?.some(([a, b]) => t >= a && t < b);
     if (stalled) img = lastImg!;
-    else {
+    else if (covered) {
+      img = new Uint8ClampedArray(W * H);
+      for (let k = 0; k < img.length; k++) img[k] = 12 + (r() - 0.5) * 2 * (o.noise ?? 2);
+    } else {
       const blur = s.blur?.find((b) => t >= b.from && t < b.to);
       img = blur
         ? renderBlurred(Kfull, Array.from({ length: 6 }, (_, k) => s.traj.at(t - (blur.exposureMs / 1000) * (k / 5))), s.scene, { t, noise: o.noise ?? 2, rng: r })

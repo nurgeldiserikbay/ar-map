@@ -66,6 +66,8 @@ export interface RoomOptions {
   /** 'textured' (default), 'flat' (uniform planes: low texture), 'floor-only' (texture on the floor only: planar scene). */
   texture?: 'textured' | 'flat' | 'floor-only';
   halfX?: number;
+  /** Left and right walls get the same texture (a repeated pattern: false loop-closure bait). */
+  twinWalls?: boolean;
   zMin?: number;
   zMax?: number;
   height?: number;
@@ -85,7 +87,7 @@ export function room(o: RoomOptions = {}): Quad[] {
     quad([-hx, H, z0], [1, 0, 0], [0, 0, 1], 2 * hx, z1 - z0, t(1, 170)), // ceiling
     quad([-hx, 0, z0], [1, 0, 0], [0, 1, 0], 2 * hx, H, t(2, 140)), // back wall (−Z)
     quad([-hx, 0, z1], [1, 0, 0], [0, 1, 0], 2 * hx, H, t(3, 135)), // front wall (+Z)
-    quad([-hx, 0, z0], [0, 0, 1], [0, 1, 0], z1 - z0, H, t(4, 150)), // left wall (−X)
+    quad([-hx, 0, z0], [0, 0, 1], [0, 1, 0], z1 - z0, H, o.twinWalls ? t(5, 145) : t(4, 150)), // left wall (−X)
     quad([hx, 0, z0], [0, 0, 1], [0, 1, 0], z1 - z0, H, t(5, 145)), // right wall (+X)
   ];
 }

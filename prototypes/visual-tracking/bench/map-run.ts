@@ -19,7 +19,7 @@ const quick = args.includes('--quick');
 const oi = args.indexOf('--out');
 const outDir = oi >= 0 ? args[oi + 1]! : join(import.meta.dirname, 'results');
 const names = args.filter((a, i) => !a.startsWith('--') && args[i - 1] !== '--out');
-const list = names.length ? names : ['walk-1m', 'walk-3m'];
+const list = names.length ? names : ['walk-1m', 'walk-3m', 'room-loop', 'large-area'];
 const fps = quick ? 10 : 15;
 
 const rows = [];
@@ -60,11 +60,11 @@ const md = [
   '',
   'Отрендеренные сцены с точной геометрией, не телефон. fps ' + fps + (quick ? ', --quick' : '') + '.',
   '',
-  '| сценарий | кадров | ключевых кадров | точек в карте (из увиденных) | отброшено: σ неизвестна / σ велика / мало наблюдений / не заякорены | ошибка точек медиана / p90 / max, мм | доля в 95% эллипсе | ошибка/σ (медиана) | размер черновика, КБ | релокализация: первый кадр, медиана ошибки, мм |',
+  '| сценарий | кадров | ключевых кадров | точек в карте (из увиденных) | отброшено: σ неизвестна / σ велика / мало наблюдений / не заякорены | ошибка точек медиана / p90 / max, мм | доля в 95% эллипсе | ошибка/σ (медиана) | размер черновика, КБ | релокализация: первый кадр (время, вычисления), медиана ошибки, мм |',
   '|---|---|---|---|---|---|---|---|---|---|',
   ...rows.map(
     (r) =>
-      `| ${r.scenario} | ${r.frames} | ${r.keyframes} | ${r.stats.exported} (${r.stats.seen}) | ${r.stats.filtered.sigmaUnknown} / ${r.stats.filtered.sigmaTooLarge} / ${r.stats.filtered.fewObservations} / ${r.stats.filtered.notAnchored} | ${mm(r.landmarkError.medianM)} / ${mm(r.landmarkError.p90M)} / ${mm(r.landmarkError.maxM)} | ${(r.landmarkError.within95 * 100).toFixed(0)}% | ${r.landmarkError.medianErrOverSigma.toFixed(2)} | ${(r.draftBytes / 1024).toFixed(0)} | ${r.relocalization.firstPoseFrame ?? '—'}, ${mm(r.relocalization.medianPosErrM)} |`,
+      `| ${r.scenario} | ${r.frames} | ${r.keyframes} | ${r.stats.exported} (${r.stats.seen}) | ${r.stats.filtered.sigmaUnknown} / ${r.stats.filtered.sigmaTooLarge} / ${r.stats.filtered.fewObservations} / ${r.stats.filtered.notAnchored} | ${mm(r.landmarkError.medianM)} / ${mm(r.landmarkError.p90M)} / ${mm(r.landmarkError.maxM)} | ${(r.landmarkError.within95 * 100).toFixed(0)}% | ${r.landmarkError.medianErrOverSigma.toFixed(2)} | ${(r.draftBytes / 1024).toFixed(0)} | ${r.relocalization.firstPoseFrame ?? "—"} (${r.relocalization.firstPoseMs ?? "—"} мс, вычисления ${r.relocalization.computeToFirstPoseMs?.toFixed(0) ?? "—"} мс), ${mm(r.relocalization.medianPosErrM)} |`,
   ),
   '',
 ];

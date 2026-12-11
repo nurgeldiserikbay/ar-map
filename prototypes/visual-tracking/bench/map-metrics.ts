@@ -126,6 +126,10 @@ export interface RelocStats {
   priorLandmarks: number;
   /** Frames until the first pose in the map frame (null = never). */
   firstPoseFrame: number | null;
+  /** Capture time from the first frame to the first pose, ms (relocalisation time). */
+  firstPoseMs: number | null;
+  /** Tracker compute spent until the first pose, ms (this machine). */
+  computeToFirstPoseMs: number | null;
   posedFrames: number;
   frames: number;
   medianPosErrM: number;
@@ -137,7 +141,9 @@ export function relocalizeFromDraft(draft: MapDraftV1, s: Scenario, o: RunOption
   const run = runScenario(s, { ...o, prior });
   const errs: number[] = [];
   let first: number | null = null;
+  let computeMs = 0;
   run.frames.forEach((f, i) => {
+    if (first === null) computeMs += f.out.timings.totalMs;
     if (!f.out.camFromMap) return;
     if (first === null) first = i;
     errs.push(vnorm(vsub(cameraCenter(f.out.camFromMap), cameraCenter(f.gt))));
@@ -145,6 +151,8 @@ export function relocalizeFromDraft(draft: MapDraftV1, s: Scenario, o: RunOption
   return {
     priorLandmarks: prior.length,
     firstPoseFrame: first,
+    firstPoseMs: first === null ? null : run.frames[first]!.tMs - run.frames[0]!.tMs,
+    computeToFirstPoseMs: first === null ? null : computeMs,
     posedFrames: errs.length,
     frames: run.frames.length,
     medianPosErrM: quantile(errs, 0.5),

@@ -9,3 +9,6 @@ INSERT INTO ar_map.project_actors(project_id,actor_id,child_mode,adult_write_con
  VALUES('e2e','owner',false,true),('e2e','player',false,true);
 
 INSERT INTO ar_map.resource_quotas(kind,scope_id,used,max_units) VALUES('project_spaces','e2e',0,2);
+
+INSERT INTO ar_map.project_actors(project_id,actor_id,child_mode,adult_write_consent) VALUES('e2e','limited',false,true);
+INSERT INTO ar_map.request_windows VALUES('e2e','limited','upload',floor(extract(epoch FROM clock_timestamp())/60)::bigint+1,5);

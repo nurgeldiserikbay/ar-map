@@ -1,6 +1,7 @@
 import {createServer} from 'node:http';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {submitMap,IngestionError} from './ingestion.mjs';
+import {submitAnchor,getAnchor} from './anchors.mjs';
 import {manageMap} from './management.mjs';
 import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
@@ -29,11 +30,18 @@ export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
   active++;
   try{
    if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{status:'ok'});return}
-   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback)$/.exec(req.url??'');
+   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors)(?:\/([A-Za-z0-9_-]{1,80}))?$/.exec(req.url??'');
    if(!route)fail(404,'NOT_FOUND');
-   const [,spaceId,mapId,action]=route;
+   const [,spaceId,mapId,action,anchorId]=route;
+   if(anchorId&&action!=='anchors')fail(404,'NOT_FOUND');
    const authorization=req.headers.authorization,token=tokenOf(authorization);
    if(!token)fail(401,'AUTH_REQUIRED');
+   if(action==='anchors'&&req.method==='POST'&&!anchorId){
+    const bytes=await bodyOf(req,bodyTimeoutMs,4096);
+    const result=await submitAnchor({db,digest:digest(token),spaceId,mapId,bytes,idempotencyKey:req.headers['idempotency-key']});
+    json(res,result.replayed?200:201,result);return;
+   }
+   if(action==='anchors'&&req.method==='GET'&&anchorId){json(res,200,await getAnchor({db,digest:digest(token),spaceId,mapId,anchorId}));return;}
    if(action==='drafts'&&req.method==='POST'){
     const gen=req.headers['x-map-generation'];
     if(typeof gen!=='string'||!/^\d{1,16}$/.test(gen)||!Number.isSafeInteger(Number(gen)))fail(400,'GENERATION');

@@ -25,7 +25,7 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache,maxConcurrent=16,bodyTimeoutMs=10000}){
+export function createMapServer({db,blobCache=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
  let active=0;
  const server=createServer(async(req,res)=>{

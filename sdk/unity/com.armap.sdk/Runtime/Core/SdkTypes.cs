@@ -3,9 +3,9 @@ using System.Collections.Generic;
 
 namespace ArMap.Sdk
 {
-    // C# shapes of docs/contracts/sdk-v1.md (owned by ChatGPT). The adapter builds against them and does not
-    // redefine them: when the common C# wrapper of the contract appears, these types are replaced by it.
-    // CapabilitySnapshot is prose-only in the contract; its shape here is the adapter's reading.
+    // C# shapes of docs/contracts/sdk-v1.md and docs/contracts/sdk-server-v1.md (owned by ChatGPT). The adapter
+    // builds against them and does not redefine them: when the common C# wrapper of the contract appears, these
+    // types are replaced by it. Same shapes as sdk/web/src/sdk-types.ts.
 
     public enum FrameKind { Session, Map, Anchor, Marker, Enu, Ecef, Camera }
 
@@ -45,7 +45,7 @@ namespace ArMap.Sdk
         public bool Calibrated;
     }
 
-    public enum SdkErrorCode { Unsupported, PermissionDenied, TrackingLost, RevisionMismatch, Conflict, Unauthorized, RateLimited, Network, InvalidArgument, Cancelled, Internal }
+    public enum SdkErrorCode { Unsupported, PermissionDenied, TrackingLost, RevisionMismatch, Conflict, Unauthorized, RateLimited, Network, InvalidArgument, NotFound, Cancelled, Internal }
 
     public sealed class SdkException : Exception
     {
@@ -82,14 +82,60 @@ namespace ArMap.Sdk
     using System.Threading;
     using System.Threading.Tasks;
 
-    // Inputs and records described in prose only by sdk-v1; minimal reading, same as sdk/web/src/sdk-types.ts.
+    // sdk-server-v1 §2 and its reserved types.
+    /// <summary>Server map a session is bound to at start. The map FrameRef id is FrameId, not MapId.</summary>
+    public sealed class MapContext
+    {
+        public readonly string SpaceId, MapId, FrameId, MapRevision;
+        /// <summary>Nonnegative safe integer (≤ 2^53 − 1, the same bound as the web wrapper).</summary>
+        public readonly long Generation;
+        public MapContext(string spaceId, string mapId, string frameId, string mapRevision, long generation)
+        {
+            SpaceId = spaceId; MapId = mapId; FrameId = frameId; MapRevision = mapRevision; Generation = generation;
+        }
+        public bool IsValid => Ids.Valid(SpaceId) && Ids.Valid(MapId) && Ids.Valid(FrameId) && Ids.Valid(MapRevision) && Generation >= 0 && Generation <= Ids.MaxSafeInteger;
+    }
+
+    public static class Ids
+    {
+        public const long MaxSafeInteger = 9007199254740991;
+        /// <summary>[A-Za-z0-9_-]{1,80}, as everywhere in the server API.</summary>
+        public static bool Valid(string x)
+        {
+            if (string.IsNullOrEmpty(x) || x.Length > 80) return false;
+            foreach (var c in x) if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-')) return false;
+            return true;
+        }
+    }
+
+    /// <summary>Optional fields mean "the configured context", never arbitrary access.</summary>
     public sealed class LocalizationRequest { public string SpaceId; public string MapId; public string[] Methods; }
-    public sealed class AnchorCreate { public FrameRef Parent; public RigidPose Pose; public string IdempotencyKey; public string Scope; }
-    public sealed class AnchorRecord { public string Id; public string Revision; public SdkPose Pose; public string MapRevision; public IReadOnlyDictionary<string, object> Provenance; }
-    public sealed class NearbyQuery { public string Scope; public double RadiusM; public string Cursor; }
+    /// <summary>Pose is T_map_from_anchor in metres (never T_session_from_anchor).</summary>
+    public sealed class AnchorCreate { public RigidPose Pose; public string IdempotencyKey; }
+    /// <summary>Child (anchor) revision = immutable creation revision; parent (map) revision = current resolved revision.</summary>
+    public sealed class AnchorRecord { public string Id; public SdkPose Pose; public string CreatedRevision; public string MapRevision; public long Generation; public double[] Covariance6; }
+    public sealed class NearbyQuery { public V3 Center; public double RadiusM; public string Cursor; }
     public sealed class AnchorPage { public IReadOnlyList<AnchorRecord> Anchors; public string Cursor; public bool Approximate; }
-    public sealed class SceneCheckRequest { }
+    public sealed class SceneCheckRequest { public PoseEstimate Pose; }
     public sealed class SceneCheckResult { public SdkPose? Correction; public double[] Covariance6; public string Reason; }
+
+    /// <summary>Wire receipt of a create (anchors-v2): the id, and whether it was an idempotent replay.</summary>
+    public readonly struct AnchorReceipt
+    {
+        public readonly string AnchorId;
+        public readonly bool Replayed;
+        public AnchorReceipt(string anchorId, bool replayed) { AnchorId = anchorId; Replayed = replayed; }
+    }
+
+    /// <summary>
+    /// Anchor transport bound to one MapContext: the C# shape of createAnchorClient() in
+    /// contracts/sdk-anchor-client.mjs. Fails with SdkException carrying the contract's error code.
+    /// </summary>
+    public interface IAnchorTransport
+    {
+        Task<AnchorReceipt> CreateAsync(string idempotencyKey, RigidPose mapFromAnchor, CancellationToken ct);
+        Task<AnchorRecord> ResolveAsync(string anchorId, CancellationToken ct);
+    }
 
     /// <summary>
     /// The contract interface of sdk-v1 in C#: same semantics as the TypeScript SpatialSession, with C# ownership

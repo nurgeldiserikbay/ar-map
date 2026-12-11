@@ -49,6 +49,6 @@ PGHOST=localhost PGUSER=armap PGDATABASE=armap ARMAP_REQUIRE_DB=1 npm test   # 1
 Без `PGHOST` цепочка с сервером пропускается, а в CI (`ARMAP_REQUIRE_DB=1`) это ошибка.
 
 ## Чего нет
-- Unity: обёртка ещё на старых типах, без якорей и без входа VO (следующий шаг).
+- Unity: типы, якоря и вход VO переведены на sdk-server-v1 и проверены в `sdk/unity/CoreTests` (30 тестов), но с настоящим сервером не запускались: в CI нет Unity и связки dotnet + сервер.
 - Реальные телефоны, реальная камера, освещение.
 - Nearby и scene check: на сервере их нет, в SDK они `UNSUPPORTED`.

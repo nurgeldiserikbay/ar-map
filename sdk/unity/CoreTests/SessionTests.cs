@@ -183,10 +183,12 @@ namespace ArMap.Sdk.Tests
         public void ServerCallsUnsupported()
         {
             var s = new MarkerSpatialSession("m", "1", true);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(new AnchorCreate())).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            var create = new AnchorCreate { Pose = Poses.Identity, IdempotencyKey = "k" };
+            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(create)).Code, Is.EqualTo(SdkErrorCode.Unsupported));
             Assert.That(Assert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a")).Code, Is.EqualTo(SdkErrorCode.Unsupported));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.NearbyAnchorsAsync(new NearbyQuery())).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.NearbyAnchorsAsync(new NearbyQuery { RadiusM = 10 })).Code, Is.EqualTo(SdkErrorCode.Unsupported));
             Assert.That(Assert.ThrowsAsync<SdkException>(() => s.CheckSceneAsync(new SceneCheckRequest())).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That(s.Capabilities().Flags[Capability.SharedAnchors].Status, Is.EqualTo(Availability.Unavailable));
         }
     }
 }

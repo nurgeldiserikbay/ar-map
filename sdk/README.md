@@ -18,11 +18,11 @@
 | `capabilities()` | `capabilities()` | `Capabilities()` |
 | `subscribePose` / `subscribeState` → отписка | функция отписки | `IDisposable` |
 | `localize(input, signal)` | `Promise`, `AbortSignal` | `Task`, `CancellationToken` |
-| `createAnchor`, `resolveAnchor` | anchors-v2 через транспорт `contracts/sdk-anchor-client.mjs`, если заданы `context` и `anchors`; иначе `UNSUPPORTED` | `Unsupported` (ещё не перенесено) |
+| `createAnchor`, `resolveAnchor` | anchors-v2 через транспорт `contracts/sdk-anchor-client.mjs`, если заданы `context` и `anchors`; иначе `UNSUPPORTED` | то же через `IAnchorTransport`; `HttpAnchorTransport` — порт эталонного клиента на C# с теми же правилами |
 | `nearbyAnchors`, `checkScene` | `UNSUPPORTED` (на сервере нет) | `Unsupported` |
 | `stop()` | `Promise<void>`, повторный вызов безопасен | `StopAsync()` |
 | вход провайдера (sdk-server-v1 §3) | `push(FrameSample)`, `tick(ms)` | `Push(FrameSample)`, `Tick(ms)`, `Pump()` в `Update` |
-| VO P0-07 как провайдер | `voFrameSample(out)`, `voCameraPose(out)` | нет |
+| VO как провайдер | `voFrameSample(out)`, `voCameraPose(out)` | `VoSource.Sample(...)` (то же отображение состояний; своего VO в Unity нет) |
 
 Правила одинаковые и проверены одинаковыми тестами:
 - **STANDARD**, когда платформа даёт трекинг мира (WebXR, другой SLAM, AR Foundation): поза комнаты держится, пока мир отслеживается. Потеря трекинга мира её сбрасывает, следующая фиксация открывает новую эпоху.
@@ -61,18 +61,27 @@ session.SubscribePose(e => {
 Перевести позу в свои игровые понятия (корень ёлки в virtual-world, `PlaceFrame` в PetFriend) игра делает у себя.
 
 ## Предложения к контракту (для ChatGPT)
-Пункты 1–6 закрыты в `docs/contracts/sdk-server-v1.md`. Web-обёртка переведена на эти формы (`MapContext`, `AnchorCreate`, `AnchorRecord`, `NOT_FOUND`, `NearbyQuery`, `SceneCheckRequest`). Unity ещё на старых типах, это следующий шаг.
+Пункты 1–6 закрыты в `docs/contracts/sdk-server-v1.md`. Обе обёртки переведены на эти формы (`MapContext`, `AnchorCreate`, `AnchorRecord`, `NOT_FOUND`, `NearbyQuery`, `SceneCheckRequest`).
+
+Unity:
+```csharp
+var ctx = new MapContext(spaceId, mapId, frameId, mapRevision, generation);   // из GET head
+var anchors = new HttpAnchorTransport(baseUrl, ctx, ct => tokenProvider.GetAsync(ct));
+var session = new MarkerSpatialSession(ctx, anchors, worldTracking: true);
+var mapFromAnchor = MarkerSpatialSession.AnchorPoseFromSession(lastEstimate, sessionFromObject);
+var a = await session.CreateAnchorAsync(new AnchorCreate { Pose = mapFromAnchor, IdempotencyKey = key });
+```
 
 ## Ограничения
 - Не запускалось в играх и на телефонах.
 - Слой Unity (`UnityConvert`) в CI не компилируется, потому что нужна лицензия Unity. Локально он собран против заглушек UnityEngine.
 - В Unity нет согласия нескольких меток: `RoomFix.FromSingleMarker` всегда `unverified`.
-- Unity не переведена на `sdk-server-v1`: нет якорей и входа VO.
+- `HttpAnchorTransport` проверен на заготовленных ответах (те же случаи, что у эталонного клиента). С настоящим сервером его гоняет только web-цепочка `tests/integration`. CORS и настоящий провайдер токенов не реализованы.
 - Подключение к PetFriend всё ещё упирается в ADR-043 в petfriend-docs («своя платформа позиционирования не строится»).
 
 ## Проверка
 ```bash
 cd sdk/web && npm ci && npm run typecheck && npm test        # 34 теста
-cd sdk/unity/CoreTests && dotnet test                         # 17 тестов
+cd sdk/unity/CoreTests && dotnet test                         # 30 тестов
 ```
 Сквозные цепочки с сервером и Postgres: `tests/integration`, см. `docs/testing/cross-module.md`.

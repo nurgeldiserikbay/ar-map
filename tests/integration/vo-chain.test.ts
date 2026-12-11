@@ -39,7 +39,7 @@ describe('VO → SDK session → engine (walk-1m, marker leaves the view for ~10
   let run: RunResult;
   let out: ReturnType<typeof driveSession>;
   beforeAll(() => {
-    // 20 fps as in the P0-07 bench. At 10 fps see the 'disputed reacquisition' block below.
+    // 20 fps as in the P0-07 bench; 10 fps with a large drift is checked below.
     run = runScenario(scenario('walk-1m'), { fps: 20 });
     out = driveSession(run.frames, { mapId: 'room', mapRevision: 'local' });
   });
@@ -117,21 +117,33 @@ describe('VO loss and recovery (interruption: no frames for a while)', () => {
   });
 });
 
-describe('disputed reacquisition (walk-1m at 10 fps: drift ~16 cm when the marker returns)', () => {
-  it('while the tracker reports a marker conflict the session never claims tracking', () => {
-    const run = runScenario(scenario('walk-1m'), { fps: 10 });
+describe('marker conflict (moved-marker: the printed marker was moved while away)', () => {
+  it('while the tracker reports a conflict the session never claims tracking', () => {
+    const run = runScenario(scenario('moved-marker'), { fps: 10 });
     const { steps } = driveSession(run.frames, { mapId: 'room', mapRevision: 'local' });
     const disputed = steps.filter((s) => s.rec.out.consistency === 'conflict');
-    // Finding (P0-07 tracker): after an accepted reacquisition the next marker frames are rejected as
-    // conflicts and the drift is never corrected while the marker stays in view. Recorded in
-    // docs/testing/cross-module.md. Whatever the tracker does, the SDK must report it as limited.
-    if (disputed.length) expect(disputed.some((s) => s.est)).toBe(true);
+    expect(disputed.length).toBeGreaterThan(5);
+    expect(disputed.some((s) => s.est)).toBe(true);
     for (const s of disputed) {
       if (!s.est) continue;
       expect(s.est.tracking).toBe('limited');
       expect(s.est.consistency).toBe('conflict');
     }
     for (const s of steps) if (s.est?.tracking === 'tracking') expect(s.rec.out.consistency).not.toBe('conflict');
+  });
+});
+
+describe('large drift corrected on reacquisition (walk-1m at 10 fps, ~16 cm drift)', () => {
+  it('after the marker returns the SDK estimates are tracking and the points land right again', () => {
+    const run = runScenario(scenario('walk-1m'), { fps: 10 });
+    const { steps } = driveSession(run.frames, { mapId: 'room', mapRevision: 'local' });
+    const re = steps.findIndex((s) => s.rec.out.events.includes('marker-reacquired'));
+    expect(re).toBeGreaterThan(0);
+    const late = steps.slice(re).filter((s) => s.rec.tMs > steps[re]!.rec.tMs + 500 && s.est);
+    expect(late.length).toBeGreaterThan(10);
+    expect(late.every((s) => s.est!.tracking === 'tracking')).toBe(true);
+    const errs = late.flatMap((s) => POINTS.map((p) => norm(sub(viaEngine(s.est!, s.camera!, p), truthInEngineCamera(s.rec.gt, p)))));
+    expect(Math.max(...errs)).toBeLessThan(0.06);
   });
 });
 

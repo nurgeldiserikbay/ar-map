@@ -55,6 +55,20 @@ describe('tracker on synthetic sequences', () => {
     expect(late.some((f) => f.out.state === 'lost')).toBe(true);
   }, 60_000);
 
+  it('corrects a large drift on reacquisition and then agrees with the marker (regression, 10 fps)', () => {
+    // At 10 fps the walk drifts ~16 cm while the marker is away. The correction used to be fused with
+    // the drifting landmarks, landed on a wrong pose, and every later marker frame was a "conflict".
+    const run = runScenario(scenario('walk-1m'), { fps: 10 });
+    const re = run.frames.find((f) => f.out.events.includes('marker-reacquired'))!;
+    expect(re.out.drift?.accepted).toBe(true);
+    expect(re.out.drift!.driftM).toBeGreaterThan(0.08);
+    const after = run.frames.filter((f) => f.tMs > re.tMs);
+    expect(after.some((f) => f.out.consistency === 'conflict')).toBe(false);
+    const late = after.filter((f) => f.tMs > re.tMs + 500 && f.out.camFromMap);
+    expect(late.length).toBeGreaterThan(10);
+    expect(Math.max(...late.map(posErr))).toBeLessThan(0.05);
+  }, 120_000);
+
   it('repeated timestamps return the previous result unchanged', () => {
     const t = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M });
     const K = { fx: 251.2, fy: 251.2, cx: 159.5, cy: 119.5, width: 320, height: 240 };

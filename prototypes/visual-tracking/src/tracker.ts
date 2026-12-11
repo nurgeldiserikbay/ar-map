@@ -570,8 +570,14 @@ export class VisualTracker {
         const gateDeg = c.conflictGateDeg + c.conflictGateDegPerM * path;
         const within = d.dt <= gateM && (d.dr * 180) / Math.PI <= gateDeg;
         if (within || !voGood) {
-          const inl = corrs.filter((_, i) => vo!.inliers[i]);
-          const fused = refinePose(K, [...inl, ...markerCorrs(mk.corrs.map((x) => x.p), c.markerSizeM, c.markerWeight)], mk.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
+          // On reacquisition the landmarks made while the marker was away carry the drift being
+          // measured: fusing them would pull the "corrected" pose back toward the drifted map, the
+          // landmarks would then be corrected to a wrong pose and every later marker frame would
+          // read as a conflict. Fuse only landmarks that do not drift (made with the marker in view,
+          // or before it was lost); with none left, the marker pose is the correction target.
+          const steady = (i: number) => !reacquire || mapped[i]!.lm!.anchored || mapped[i]!.lm!.createdMs <= this.lastMarkerMs;
+          const inl = corrs.filter((_, i) => vo!.inliers[i] && steady(i));
+          const fused = inl.length >= c.limitedInliers || !reacquire ? refinePose(K, [...inl, ...markerCorrs(mk.corrs.map((x) => x.p), c.markerSizeM, c.markerWeight)], mk.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : mk.refine;
           T = fused.T;
           refine = fused;
           source = within ? 'marker+map' : 'marker';

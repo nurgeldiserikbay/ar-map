@@ -1,0 +1,27 @@
+import pg from 'pg';
+const {Pool}=pg;
+const local=new Set(['localhost','127.0.0.1','[::1]']);
+export function poolConfig(url,{max=8}={}){
+ const u=new URL(url);
+ if(!['postgres:','postgresql:'].includes(u.protocol)||!u.username||!u.password||!u.hostname||u.pathname.length<2||u.search||u.hash||!Number.isInteger(max)||max<1||max>32)throw Error('INVALID_DATABASE_CONFIG');
+ return {host:u.hostname.replace(/^\[|\]$/g,''),port:u.port?Number(u.port):5432,user:decodeURIComponent(u.username),password:decodeURIComponent(u.password),database:decodeURIComponent(u.pathname.slice(1)),ssl:local.has(u.hostname)?false:{rejectUnauthorized:true},max,connectionTimeoutMillis:3000,idleTimeoutMillis:10000,statement_timeout:5000,lock_timeout:3000,query_timeout:6500,application_name:'ar-map'};
+}
+export function createDbPool(url,options){
+ const pool=new Pool(poolConfig(url,options));
+ // Never log connection strings, SQL parameters or driver error details.
+ pool.on('error',()=>console.error('AR_MAP_DB_IDLE_ERROR'));
+ return pool;
+}
+export async function verifyDbRole(pool,expected){
+ if(!['ar_map_api','ar_map_identity'].includes(expected))throw Error('INVALID_ROLE');
+ const forbidden=expected==='ar_map_api'?'ar_map_identity':'ar_map_api';
+ const r=await pool.query(`SELECT current_user=session_user AS direct_login,
+ pg_has_role(current_user,$1,'USAGE') AS allowed,
+ pg_has_role(current_user,$2,'MEMBER') AS other_role,
+ pg_has_role(current_user,'ar_map_owner','MEMBER') AS owner_role,
+ (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) AS elevated,
+ has_table_privilege(current_user,'ar_map.sessions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AS direct_table
+ FROM pg_roles WHERE rolname=current_user`,[expected,forbidden]);
+ const a=r.rows[0];
+ if(r.rows.length!==1||!a.direct_login||!a.allowed||a.other_role||a.owner_role||a.elevated||a.direct_table)throw Error('UNSAFE_DATABASE_ROLE');
+}

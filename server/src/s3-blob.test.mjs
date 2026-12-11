@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {Readable} from 'node:stream';
+import {createServer} from 'node:http';
 import {createHash} from 'node:crypto';
-import {GetObjectCommand,PutObjectCommand} from '@aws-sdk/client-s3';
+import {S3Client,GetObjectCommand,PutObjectCommand} from '@aws-sdk/client-s3';
 import {createS3BlobCache,objectKey,s3Config} from './s3-blob.mjs';
 import {loadPublishedBlob} from './published-blob.mjs';
 const bytes=Buffer.from('{"map":1}'),digest=createHash('sha256').update(bytes).digest('hex');
@@ -45,4 +46,26 @@ test('deadline aborts request and stalled body',async()=>{
  const body=new Readable({read(){}});
  const slow=createS3BlobCache({...cfg,timeoutMs:20,client:{send:async()=>({ContentLength:bytes.length,Body:body})}});
  assert.equal(await slow.get(meta),null);assert.equal(body.destroyed,true);
+});
+
+test('official SDK signs and transmits exact bytes over loopback test protocol',async t=>{
+ let stored,authorized=true,requestPath;
+ const server=createServer(async(req,res)=>{
+  authorized&&=typeof req.headers.authorization==='string'&&req.headers.authorization.startsWith('AWS4-HMAC-SHA256 ');
+  requestPath=req.url;
+  if(req.method==='PUT'){
+   const chunks=[];for await(const chunk of req)chunks.push(chunk);
+   stored=Buffer.concat(chunks);res.writeHead(200,{'etag':'"test"'});res.end();
+  }else if(req.method==='GET'&&stored){
+   res.writeHead(200,{'content-length':stored.length,'content-type':'application/octet-stream'});res.end(stored);
+  }else{res.writeHead(404);res.end()}
+ });
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{server.closeAllConnections();server.close(r)}));
+ const options={...cfg,region:'us-east-1',endpoint:'http://127.0.0.1:'+server.address().port,allowInsecureLoopback:true,timeoutMs:2000};
+ const client=new S3Client({...s3Config(options).clientConfig,credentials:{accessKeyId:'test-key',secretAccessKey:'test-secret'}});
+ t.after(()=>client.destroy());
+ const cache=createS3BlobCache({...options,client});
+ await cache.put(meta,bytes);
+ assert.deepEqual(stored,bytes);assert.equal(requestPath.split('?')[0],'/'+cfg.bucket+'/'+objectKey(meta));
+ assert.deepEqual(await cache.get(meta),bytes);assert.equal(authorized,true);
 });

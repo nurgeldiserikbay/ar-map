@@ -32,12 +32,20 @@ import {
 import { RoomController, type Result } from './controller.ts';
 import type { Vec3 } from './math.ts';
 import { FrameTimer } from './measure.ts';
+import { CameraReader, flipRows } from './camera.ts';
+import { MarkerDetector, markerSvg } from './detector.ts';
+import { MarkerAccumulator, flatFrameFromCorners, intrinsicsFromProjection, type FlatEstimate } from './marker.ts';
+import { FrameError, type Pose } from './math.ts';
 import { Recorder, isoNow, makeRunRecord, newId } from './recorder.ts';
-import { MemoryKV, RoomStore, isValidId, type KV } from './store.ts';
+import { MemoryKV, RELOC_METHODS, RoomStore, isValidId, type KV, type RelocMethod } from './store.ts';
 
 const APP_VERSION = '0.1.0';
 /** A hit older than this is not used for a measurement (the user may have moved). */
 const MAX_HIT_AGE_MS = 250;
+/** Marker detection rate while searching, ms between camera reads. */
+const MARKER_PERIOD_MS = 150;
+/** A converged marker estimate older than this is not attached. */
+const MAX_MARKER_AGE_MS = 1000;
 
 const $ = <T extends HTMLElement>(id: string) => {
   const el = document.getElementById(id);
@@ -120,6 +128,69 @@ const xrAnchors: { R1?: XRAnchor; R2?: XRAnchor } = {};
 let trackingOk = false;
 let sessionStartReported = false;
 const frameTimer = new FrameTimer(5000);
+
+// ---- marker state
+let glBinding: XRWebGLBinding | null = null;
+let cameraReader: CameraReader | null = null;
+const detector = new MarkerDetector();
+const accumulator = new MarkerAccumulator(10);
+let lastMarkerRead = 0;
+/** null = unknown; true = image rows must be flipped to read top → bottom. */
+let flipCamera: boolean | null = null;
+let triesInOrientation = 0;
+let lastMarker: { est: FlatEstimate; t: number } | null = null;
+let markerStats = { reads: 0, detections: 0, lastDetectMs: 0, lastError: '' };
+
+const method = (): RelocMethod => $<HTMLSelectElement>('method').value as RelocMethod;
+const markerId = () => parseInt($<HTMLInputElement>('markerId').value, 10);
+const markerSizeM = () => parseFloat($<HTMLInputElement>('markerCm').value) / 100;
+
+/** Try to find the configured marker in the current camera image and feed the accumulator. */
+function scanMarker(frame: XRFrame, ref: XRReferenceSpace, now: number): void {
+  if (!glBinding || !cameraReader || now - lastMarkerRead < MARKER_PERIOD_MS) return;
+  lastMarkerRead = now;
+  const viewerPose = frame.getViewerPose(ref);
+  const view = viewerPose?.views[0];
+  if (!view || viewerPose.emulatedPosition) return;
+  let img;
+  try {
+    img = cameraReader.read(glBinding, view);
+  } finally {
+    renderer.resetState();
+  }
+  if (!img) return;
+  markerStats.reads++;
+  const t0 = performance.now();
+  // Orientation of the camera texture is unspecified: try one, switch after 20 empty reads, lock on success.
+  const flip = flipCamera ?? triesInOrientation % 40 < 20;
+  const rgba = flip ? flipRows(img.rgba, img.width, img.height) : new Uint8ClampedArray(img.rgba.buffer, 0, img.rgba.length);
+  const dets = detector.detect(img.width, img.height, rgba);
+  markerStats.lastDetectMs = performance.now() - t0;
+  const id = markerId();
+  const det = dets.find((d) => d.id === id);
+  if (!det) {
+    if (flipCamera === null) triesInOrientation++;
+    return;
+  }
+  if (flipCamera === null) {
+    flipCamera = flip;
+    log(`camera image orientation locked: ${flip ? 'flipped' : 'as read'}`);
+  }
+  markerStats.detections++;
+  const K = intrinsicsFromProjection(view.projectionMatrix, img.width, img.height);
+  const t = view.transform;
+  const sessionFromView: Pose = {
+    t: [t.position.x, t.position.y, t.position.z],
+    q: [t.orientation.x, t.orientation.y, t.orientation.z, t.orientation.w],
+  };
+  try {
+    const flat = flatFrameFromCorners(sessionFromView, K, det.corners, markerSizeM());
+    const est = accumulator.push(flat.frame);
+    if (est) lastMarker = { est, t: now };
+  } catch (e) {
+    markerStats.lastError = e instanceof FrameError ? e.message : String(e);
+  }
+}
 let lastStatus = '';
 
 const statusEl = $<HTMLDivElement>('status');
@@ -157,6 +228,9 @@ function updateStatus(): void {
     `marks: ${c.marks.R1 ? 'R1 ' : ''}${c.marks.R2 ? 'R2' : ''} · anchors: ${c.room?.anchors.length ?? 0} · records: ${recorder.count()}`,
     c.currentAttempt && !c.currentAttempt.done ? `relocalizing (${c.currentAttempt.sessionKind})…` : '',
     c.loopInProgress ? 'loop in progress' : '',
+    method() === 'marker-aruco' || markerStats.reads
+      ? `marker: reads ${markerStats.reads}, seen ${markerStats.detections}, detect ${markerStats.lastDetectMs.toFixed(0)} ms${markerStats.lastError ? ` · ${markerStats.lastError}` : ''}`
+      : '',
     statusEl.dataset['last'] ?? '',
   ].filter(Boolean);
   const text = parts.join('\n');
@@ -198,6 +272,25 @@ function onXRFrame(_time: number, frame?: XRFrame): void {
     } else {
       reticle.visible = false;
     }
+  }
+
+  const needMarker = method() === 'marker-aruco' && !controller.frame;
+  const wantAttach = $<HTMLButtonElement>('attachMarker').dataset['armed'] === '1';
+  if (needMarker || wantAttach) scanMarker(frame, ref, now);
+  if (needMarker && lastMarker && now - lastMarker.t < MAX_MARKER_AGE_MS) {
+    const r = controller.onMarkerEstimate(markerId(), markerSizeM(), lastMarker.est.frame, now);
+    if (r) {
+      const e = lastMarker.est;
+      show({ ok: r.ok, message: `${r.message} (spread ${(e.spreadM * 100).toFixed(1)} cm, ${e.spreadYawDeg.toFixed(1)}°, n=${e.used})` });
+    }
+    lastMarker = null;
+    accumulator.reset();
+  }
+  if (wantAttach && lastMarker && now - lastMarker.t < MAX_MARKER_AGE_MS) {
+    show(controller.attachMarker(markerId(), markerSizeM(), lastMarker.est.frame));
+    $<HTMLButtonElement>('attachMarker').dataset['armed'] = '0';
+    lastMarker = null;
+    accumulator.reset();
   }
 
   // Follow ARCore map refinements of the reference marks.
@@ -266,6 +359,11 @@ async function startAR(): Promise<void> {
     log('invalid room id');
     return;
   }
+  if (!RELOC_METHODS.includes(method())) return;
+  if (!(markerSizeM() > 0.02 && markerSizeM() < 2) || !(markerId() >= 0 && markerId() < 250)) {
+    log('marker id must be 0–249 and size 2–200 cm');
+    return;
+  }
   const xr = navigator.xr;
   if (!xr || !caps?.immersiveAr) {
     log('immersive-ar is not supported here; see capabilities above');
@@ -282,6 +380,7 @@ async function startAR(): Promise<void> {
         ...(caps.device.os ? { os: caps.device.os } : {}),
         ...(caps.device.browser ? { browser: caps.device.browser } : {}),
         roomId,
+        method: method(),
         lighting: $<HTMLSelectElement>('lighting').value as Lighting,
         ...(notes ? { notes } : {}),
       }),
@@ -311,6 +410,21 @@ async function startAR(): Promise<void> {
   overlay.addEventListener('beforexrselect', (ev) => ev.preventDefault());
 
   await renderer.xr.setSession(session);
+  glBinding = null;
+  cameraReader = null;
+  if (caps.enabledFeatures?.includes('camera-access') || caps.enabledFeatures === null) {
+    try {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      glBinding = new XRWebGLBinding(session, gl);
+      cameraReader = new CameraReader(gl);
+    } catch (e) {
+      log(`camera access unavailable: ${String(e)}`);
+    }
+  }
+  if (method() === 'marker-aruco' && !cameraReader) log('marker method needs camera-access; it is not available in this session');
+  accumulator.reset();
+  lastMarker = null;
+  markerStats = { reads: 0, detections: 0, lastDetectMs: 0, lastError: '' };
   const viewerSpace = await session.requestReferenceSpace('viewer');
   hitSource = (await session.requestHitTestSource?.({ space: viewerSpace })) ?? null;
   if (!hitSource) log('hit-test source unavailable');
@@ -366,6 +480,8 @@ onClick('reRegister', () => {
   xrAnchors.R2?.delete();
   delete xrAnchors.R1;
   delete xrAnchors.R2;
+  accumulator.reset();
+  lastMarker = null;
   show(controller.reRegister(performance.now()));
 });
 onClick('relocFail', () => {
@@ -400,7 +516,28 @@ onClick('loopEnd', () => {
   if (p && controller) show(controller.loopEnd(p, performance.now()));
 });
 
+onClick('attachMarker', () => {
+  if (!controller?.frame) {
+    show({ ok: false, message: 'register the room frame first' });
+    return;
+  }
+  accumulator.reset();
+  lastMarker = null;
+  $<HTMLButtonElement>('attachMarker').dataset['armed'] = '1';
+  show({ ok: true, message: `looking for marker #${markerId()}: hold the phone still above it` });
+});
+
 // ---- setup screen actions
+onClick('markerSvg', () => {
+  const id = markerId();
+  if (!(id >= 0 && id < 250)) return;
+  const blob = new Blob([markerSvg(id)], { type: 'image/svg+xml' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `ar-map-marker-${id}.svg`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+});
 onClick('start', startAR);
 onClick('export', () => {
   const blob = new Blob([recorder.toJsonl()], { type: 'application/x-ndjson' });

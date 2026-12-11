@@ -110,7 +110,7 @@ export const MAX_HEIGHT_DIFF_M = 0.1;
 
 export class FrameError extends Error {
   constructor(
-    readonly code: 'baseline-too-short' | 'marks-not-level',
+    readonly code: 'baseline-too-short' | 'marks-not-level' | 'marker-not-flat',
     message: string,
   ) {
     super(message);
@@ -165,4 +165,34 @@ export function predictedReRegistrationRms(sigmaTap: number, baseline: number, x
 
 export function poseIsFinite(p: Pose): boolean {
   return [...p.t, ...p.q].every(Number.isFinite);
+}
+
+/** Row-major 3×3 rotation matrix → unit quaternion [x, y, z, w] (Shepperd's method). */
+export function quatFromMatrix(m: readonly number[]): Quat {
+  const [m00, m01, m02, m10, m11, m12, m20, m21, m22] = m as [number, number, number, number, number, number, number, number, number];
+  const tr = m00 + m11 + m22;
+  let q: Quat;
+  if (tr > 0) {
+    const s = Math.sqrt(tr + 1) * 2;
+    q = [(m21 - m12) / s, (m02 - m20) / s, (m10 - m01) / s, 0.25 * s];
+  } else if (m00 > m11 && m00 > m22) {
+    const s = Math.sqrt(1 + m00 - m11 - m22) * 2;
+    q = [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s];
+  } else if (m11 > m22) {
+    const s = Math.sqrt(1 + m11 - m00 - m22) * 2;
+    q = [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s];
+  } else {
+    const s = Math.sqrt(1 + m22 - m00 - m11) * 2;
+    q = [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s];
+  }
+  return qNormalize(q);
+}
+
+/**
+ * Gravity-aligned frame with the given origin and heading: +X = horizontal
+ * projection of `heading`, +Y up. Same construction as the two-point frame.
+ */
+export function frameFromOriginAndHeading(origin: Vec3, heading: Vec3): Pose {
+  if (horizontalNorm(heading) < 1e-6) throw new FrameError('marker-not-flat', 'heading is vertical');
+  return { t: [origin[0], origin[1], origin[2]], q: qFromYaw(Math.atan2(-heading[2], heading[0])) };
 }

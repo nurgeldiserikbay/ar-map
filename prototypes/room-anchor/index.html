@@ -39,6 +39,17 @@
         <option value="mixed">mixed</option>
         <option value="unknown">unknown</option>
       </select>
+      <label for="method">Способ релокализации</label>
+      <select id="method">
+        <option value="reference-points-2pt">Две метки на полу (R1, R2)</option>
+        <option value="marker-aruco">Напечатанный маркер</option>
+      </select>
+      <label for="markerId">Маркер: номер (0–249, словарь ARUCO_MIP_36h12) и сторона чёрного квадрата, см</label>
+      <div style="display:flex;gap:8px">
+        <input id="markerId" type="number" value="0" min="0" max="249" inputmode="numeric" />
+        <input id="markerCm" type="number" value="17" step="0.1" inputmode="decimal" />
+      </div>
+      <p><button id="markerSvg">Скачать маркер (SVG)</button></p>
       <label for="notes">Условия (без личных данных, до 500 символов)</label>
       <input id="notes" maxlength="500" placeholder="шторы открыты, лампа выкл." />
       <label for="tempC">Температура батареи, °C (из adb, необязательно)</label>
@@ -65,6 +76,7 @@
           <button id="markR1">R1</button>
           <button id="markR2">R2</button>
           <button id="reRegister">Перерегистрация</button>
+          <button id="attachMarker">Привязать маркер</button>
           <button id="relocFail">Не удалось</button>
           <button id="exitAr">Выход</button>
         </div>

@@ -4,7 +4,7 @@
  * (needed for the "app-restart" relocalization case).
  */
 import type { BenchRecord, Lighting, RunRecord } from '../../../bench/src/schema.ts';
-import type { KV } from './store.ts';
+import type { KV, RelocMethod } from './store.ts';
 
 const KEY = 'ar-map.proto.bench.v1';
 export const MAX_RECORDS = 20_000;
@@ -82,6 +82,7 @@ export function makeRunRecord(p: {
   roomId: string;
   lighting: Lighting;
   notes?: string;
+  method?: RelocMethod;
   now?: Date;
 }): RunRecord {
   return {
@@ -91,7 +92,7 @@ export function makeRunRecord(p: {
     startedAt: isoNow(p.now),
     synthetic: false,
     appVersion: p.appVersion,
-    method: 'reference-points-2pt',
+    method: p.method ?? 'reference-points-2pt',
     device: {
       model: p.model,
       ...(p.os ? { os: p.os } : {}),

@@ -13,6 +13,7 @@ import {
   invert,
   qFromYaw,
   sub,
+  yawOf,
   type Pose,
   type Vec3,
 } from './math.ts';
@@ -151,6 +152,62 @@ export class RoomController {
       });
     }
     return ok(msg);
+  }
+
+  /**
+   * A converged marker estimate (gravity-aligned marker frame in session
+   * coordinates, see marker.ts). Creates the room if none exists; otherwise
+   * relocalizes if the room has this marker attached and an attempt is open.
+   * Returns null when the estimate is not used (nothing to report).
+   */
+  onMarkerEstimate(id: number, sizeM: number, sessionFromMarker: Pose, nowMs: number): Result | null {
+    if (!this.room) {
+      this.room = {
+        schema: 1,
+        roomId: this.roomId,
+        method: 'marker-aruco',
+        createdAt: isoNow(this.now()),
+        baselineM: 0,
+        marker: { id, sizeM, roomFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 1] } },
+        anchors: [],
+      };
+      this.frame = sessionFromMarker;
+      this.store.save(this.room);
+      return ok(`room "${this.roomId}" created on marker #${id}. Press "re-register" before measuring.`);
+    }
+    const m = this.room.marker;
+    if (!m || m.id !== id || this.frame) return null;
+    if (Math.abs(m.sizeM - sizeM) > 1e-6) {
+      return fail(`marker size ${(sizeM * 100).toFixed(1)} cm differs from the stored ${(m.sizeM * 100).toFixed(1)} cm`);
+    }
+    this.frame = compose(sessionFromMarker, invert(m.roomFromMarker));
+    if (this.attempt && !this.attempt.done) {
+      this.attempt.done = true;
+      this.attempt.success = true;
+      this.relocalizedThisPage = true;
+      this.recorder.add({
+        kind: 'reloc',
+        v: 1,
+        runId: this.runId,
+        attemptId: this.attempt.attemptId,
+        t: isoNow(this.now()),
+        sessionKind: this.attempt.sessionKind,
+        success: true,
+        timeToRelocalizeMs: Math.max(0, nowMs - this.attempt.startMs),
+      });
+    }
+    return ok(`relocalized by marker #${id}`);
+  }
+
+  /** Remember where a printed marker lies in the current room frame, so later sessions can relocalize by it. */
+  attachMarker(id: number, sizeM: number, sessionFromMarker: Pose): Result {
+    if (!this.room || !this.frame) return fail('register the room frame first');
+    if (!Number.isInteger(id) || id < 0 || !(sizeM > 0.02 && sizeM < 2)) return fail('invalid marker');
+    const roomFromMarker = compose(invert(this.frame), sessionFromMarker);
+    this.room.marker = { id, sizeM, roomFromMarker };
+    this.store.save(this.room);
+    const yawDeg = (yawOf(roomFromMarker.q) * 180) / Math.PI;
+    return ok(`marker #${id} attached at ${horizontalNorm(roomFromMarker.t).toFixed(2)} m from origin, yaw ${yawDeg.toFixed(1)}°`);
   }
 
   /** Update R1/R2 when the platform refines its map (XRAnchor poses). Does not create records. */

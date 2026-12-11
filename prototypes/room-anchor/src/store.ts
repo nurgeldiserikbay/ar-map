@@ -29,13 +29,28 @@ export interface StoredAnchor {
   poseRoom: Pose;
 }
 
+export type RelocMethod = 'reference-points-2pt' | 'marker-aruco';
+export const RELOC_METHODS: readonly RelocMethod[] = ['reference-points-2pt', 'marker-aruco'];
+
+export interface StoredMarker {
+  /** ArUco id (dictionary ARUCO_MIP_36h12). */
+  id: number;
+  /** Side of the black square, metres, as measured on the print. */
+  sizeM: number;
+  /** Gravity-aligned marker frame expressed in the room frame. */
+  roomFromMarker: Pose;
+}
+
 export interface StoredRoom {
   schema: typeof STORE_SCHEMA;
   roomId: string;
-  method: 'reference-points-2pt';
+  /** How the room frame was defined at creation. */
+  method: RelocMethod;
   createdAt: string;
-  /** Horizontal R1–R2 distance at creation, metres. Re-registration warns if it differs a lot. */
+  /** Horizontal R1–R2 distance at creation, metres (0 for marker-created rooms). Re-registration warns if it differs a lot. */
   baselineM: number;
+  /** Printed marker attached to this room, if any. Lets any room be relocalized by marker. */
+  marker?: StoredMarker;
   anchors: StoredAnchor[];
 }
 
@@ -66,7 +81,7 @@ export function parseRoom(json: string): StoredRoom | null {
   }
   if (typeof x !== 'object' || x === null) return null;
   const r = x as Partial<StoredRoom>;
-  if (r.schema !== STORE_SCHEMA || r.method !== 'reference-points-2pt') return null;
+  if (r.schema !== STORE_SCHEMA || !RELOC_METHODS.includes(r.method as RelocMethod)) return null;
   if (typeof r.roomId !== 'string' || !isValidId(r.roomId)) return null;
   if (typeof r.createdAt !== 'string' || typeof r.baselineM !== 'number' || !Number.isFinite(r.baselineM)) return null;
   if (!Array.isArray(r.anchors) || r.anchors.length > MAX_ANCHORS_PER_ROOM) return null;
@@ -79,7 +94,23 @@ export function parseRoom(json: string): StoredRoom | null {
     if (typeof s.createdAt !== 'string' || !isPose(s.poseRoom)) return null;
     anchors.push({ anchorId: s.anchorId, targetId: s.targetId, createdAt: s.createdAt, poseRoom: s.poseRoom });
   }
-  return { schema: STORE_SCHEMA, roomId: r.roomId, method: r.method, createdAt: r.createdAt, baselineM: r.baselineM, anchors };
+  let marker: StoredMarker | undefined;
+  if (r.marker !== undefined) {
+    const m = r.marker as Partial<StoredMarker> | null;
+    if (!m || !Number.isInteger(m.id) || m.id! < 0 || m.id! > 1000) return null;
+    if (typeof m.sizeM !== 'number' || !(m.sizeM > 0.02 && m.sizeM < 2)) return null;
+    if (!isPose(m.roomFromMarker)) return null;
+    marker = { id: m.id!, sizeM: m.sizeM, roomFromMarker: m.roomFromMarker };
+  }
+  return {
+    schema: STORE_SCHEMA,
+    roomId: r.roomId,
+    method: r.method as RelocMethod,
+    createdAt: r.createdAt,
+    baselineM: r.baselineM,
+    ...(marker ? { marker } : {}),
+    anchors,
+  };
 }
 
 export class RoomStore {

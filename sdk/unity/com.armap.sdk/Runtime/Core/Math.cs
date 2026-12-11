@@ -61,3 +61,21 @@ namespace ArMap.Sdk
         }
     }
 }
+
+namespace ArMap.Sdk
+{
+    public static class Poses
+    {
+        public static readonly RigidPose Identity = new RigidPose(new V3(0, 0, 0), Q4.Identity);
+
+        /// <summary>a ∘ b: T_x_from_z = T_x_from_y ∘ T_y_from_z.</summary>
+        public static RigidPose Compose(RigidPose a, RigidPose b) => new RigidPose(a.Q.Rotate(b.T) + a.T, RoomFix.Mul(a.Q, b.Q));
+
+        /// <summary>T_y_from_x of T_x_from_y.</summary>
+        public static RigidPose Invert(RigidPose p)
+        {
+            var qi = new Q4(-p.Q.X, -p.Q.Y, -p.Q.Z, p.Q.W);
+            return new RigidPose(-qi.Rotate(p.T), qi);
+        }
+    }
+}

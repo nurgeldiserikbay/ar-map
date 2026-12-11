@@ -31,6 +31,8 @@ BEGIN
  BEGIN PERFORM ar_map.create_anchor(repeat('b',64),'s','m','f','r1',1,t,q,'ak2','a2');RAISE EXCEPTION 'anchor limit';EXCEPTION WHEN SQLSTATE 'P0429' THEN NULL;END;
  PERFORM ar_map.mutate_anchor(repeat('b',64),'s','m','a1','r1',1,1,false,t,q);
  BEGIN PERFORM ar_map.mutate_anchor(repeat('b',64),'s','m','a1','r1',1,2,false,t,q);RAISE EXCEPTION 'edit limit';EXCEPTION WHEN SQLSTATE 'P0429' THEN NULL;END;
+ PERFORM ar_map.mutate_anchor(repeat('b',64),'s','m','a1','r1',1,2,true,NULL,NULL);
+ IF EXISTS(SELECT 1 FROM ar_map.resolve_anchor(repeat('b',64),'s','m','a1')) THEN RAISE EXCEPTION 'quota blocked deletion';END IF;
  BEGIN PERFORM 1 FROM ar_map.resource_quotas;RAISE EXCEPTION 'direct quota read';EXCEPTION WHEN insufficient_privilege THEN NULL;END;
 END $$;
 RESET ROLE;

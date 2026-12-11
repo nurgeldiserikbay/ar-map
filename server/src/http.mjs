@@ -2,6 +2,7 @@ import {createServer} from 'node:http';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {submitMap,IngestionError} from './ingestion.mjs';
 import {submitAnchor,getAnchor} from './anchors.mjs';
+import {spatialFeed} from './spatial-feed.mjs';
 import {listAnchors,mutateAnchor} from './anchor-lifecycle.mjs';
 import {revokeOwnSession} from './sessions.mjs';
 import {administerSpace} from './spaces.mjs';
@@ -51,13 +52,16 @@ export function createMapServer({db,maxConcurrent=16,bodyTimeoutMs=10000}){
     const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
     json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
    }
-   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors)(?:\/([A-Za-z0-9_-]{1,80}))?(?:\?([^#]{0,256}))?$/.exec(req.url??'');
+   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors|changes)(?:\/([A-Za-z0-9_-]{1,80}))?(?:\?([^#]{0,256}))?$/.exec(req.url??'');
    if(!route)fail(404,'NOT_FOUND');
    const [,spaceId,mapId,action,anchorId,queryString]=route;
-   if(queryString!==undefined&&(action!=='anchors'||anchorId||req.method!=='GET'))fail(400,'REQUEST');
+   if(queryString!==undefined&&(!['anchors','changes'].includes(action)||anchorId||req.method!=='GET'))fail(400,'REQUEST');
    if(anchorId&&action!=='anchors')fail(404,'NOT_FOUND');
    const authorization=req.headers.authorization,token=tokenOf(authorization);
    if(!token)fail(401,'AUTH_REQUIRED');
+   if(action==='changes'&&req.method==='GET'&&!anchorId){
+    json(res,200,await spatialFeed({db,digest:digest(token),spaceId,mapId,params:new URLSearchParams(queryString??'')}));return;
+   }
    if(action==='anchors'&&req.method==='GET'&&!anchorId){
     const params=new URLSearchParams(queryString??'');
     for(const k of params.keys())if(!['cursor','limit'].includes(k)||params.getAll(k).length!==1)fail(400,'REQUEST');

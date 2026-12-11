@@ -1,0 +1,59 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {createDbPool,verifyDbRole} from '../src/postgres.mjs';
+import {createMapServer} from '../src/http.mjs';
+import {issueVerifiedSession} from '../src/sessions.mjs';
+import {createAnchorClient} from '../../contracts/sdk-anchor-client.mjs';
+test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, revocation',{timeout:45000},async t=>{
+ const api=createDbPool(process.env.AR_MAP_TEST_API_URL),identity=createDbPool(process.env.AR_MAP_TEST_IDENTITY_URL);
+ t.after(async()=>{await Promise.all([api.end(),identity.end()])});
+ await verifyDbRole(api,'ar_map_api');await verifyDbRole(identity,'ar_map_identity');
+ await assert.rejects(verifyDbRole(api,'ar_map_identity'),/UNSAFE_DATABASE_ROLE/);
+ await assert.rejects(api.query('SELECT * FROM ar_map.sessions'),{code:'42501'});
+ const owner=await issueVerifiedSession({db:identity,principal:{projectId:'e2e',actorId:'owner'}});
+ const player=await issueVerifiedSession({db:identity,principal:{projectId:'e2e',actorId:'player'}});
+ const server=createMapServer({db:api});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r))});
+ const base='http://127.0.0.1:'+server.address().port;
+ async function call(path,token,method='GET',body,headers={}){
+  const r=await fetch(base+path,{method,headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'}),...headers},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+  return r;
+ }
+ async function checked(path,token,method,body,status,headers){
+  const r=await call(path,token,method,body,headers);assert.equal(r.status,status,method+' '+path);return r.json();
+ }
+ const {spaceId}=await checked('/v1/spaces',owner.token,'POST',{scope:'home'},201);
+ const root='/v1/spaces/'+spaceId;
+ await checked(root+'/members/player',owner.token,'PUT',{role:'contributor'},200);
+ const {mapId,frameId}=await checked(root+'/maps',owner.token,'POST',{},201);
+ const path=root+'/maps/'+mapId;
+ const draft={schema:1,spaceId,mapId,baseRevision:null,frameId,convention:'RH_Y_UP',producer:'device',descriptorAlgorithm:null,landmarks:[{id:'p',position:[1,2,3],descriptor:null,observations:2}]};
+ const opts={'idempotency-key':'map-first','x-map-generation':'0'};
+ const receipt=await checked(path+'/drafts',player.token,'POST',draft,202,opts);
+ const replay=await checked(path+'/drafts',player.token,'POST',draft,200,opts);assert.equal(replay.candidateId,receipt.candidateId);
+ assert.equal((await call(path+'/head',owner.token)).status,404);
+ assert.equal((await call(path+'/review',player.token,'POST',{candidateId:receipt.candidateId,accept:true})).status,403);
+ await checked(path+'/review',owner.token,'POST',{candidateId:receipt.candidateId,accept:true},200);
+ const published=await checked(path+'/publish',owner.token,'POST',{candidateId:receipt.candidateId,expectedRevision:null,expectedGeneration:0},200);
+ const head=await call(path+'/head',player.token);assert.equal(head.status,200);
+ assert.equal(head.headers.get('x-map-revision'),published.revisionId);
+ const raw=Buffer.from(await head.arrayBuffer());assert.equal(raw.toString(),JSON.stringify(draft));assert.equal(head.headers.get('x-map-sha256'),createHash('sha256').update(raw).digest('hex'));
+ const context={spaceId,mapId,frameId,mapRevision:published.revisionId,generation:1};
+ const client=createAnchorClient({baseUrl:base,context,getToken:async()=>player.token});
+ const observer=createAnchorClient({baseUrl:base,context,getToken:async()=>owner.token});
+ const bootstrap=await checked(path+'/changes',owner.token,'GET',undefined,200);assert.equal(bootstrap.status,'reset');assert.equal(bootstrap.cursor,'0');
+ const anchor=await client.create({idempotencyKey:'a1',t:[1,2,3],q:[0,0,0,1]});
+ assert.deepEqual((await observer.resolve(anchor.anchorId)).pose.t,[1,2,3]);
+ const patch={mapRevision:published.revisionId,generation:1,anchorVersion:'1',t:[2,3,4],q:[0,0,0,1]};
+ const updates=await Promise.all([call(path+'/anchors/'+anchor.anchorId,player.token,'PATCH',patch),call(path+'/anchors/'+anchor.anchorId,player.token,'PATCH',patch)]);
+ assert.deepEqual(updates.map(r=>r.status).sort(),[200,409]);await Promise.all(updates.map(r=>r.arrayBuffer()));
+ assert.deepEqual((await observer.resolve(anchor.anchorId)).pose.t,[2,3,4]);
+ const changes=await checked(path+'/changes?generation=1&cursor=0',owner.token,'GET',undefined,200);
+ assert.deepEqual(changes.events.map(e=>e.kind),['create','update']);
+ await checked(path+'/anchors/'+anchor.anchorId,player.token,'DELETE',{mapRevision:published.revisionId,generation:1,anchorVersion:'2'},200);
+ await assert.rejects(observer.resolve(anchor.anchorId),{code:'NOT_FOUND'});
+ assert.equal((await call('/v1/session',player.token,'DELETE')).status,204);
+ assert.equal((await call(path+'/head',player.token)).status,403);
+ await assert.rejects(client.resolve(anchor.anchorId),{code:'UNAUTHORIZED'});
+});

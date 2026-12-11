@@ -17,3 +17,9 @@ CREATE ROLE ar_map_exchange_test LOGIN PASSWORD 'ci-exchange-only-password';
 GRANT ar_map_exchange TO ar_map_exchange_test;
 INSERT INTO ar_map.projects(id) VALUES('exchange-e2e');
 INSERT INTO ar_map.project_actors(project_id,actor_id,child_mode,adult_write_consent) VALUES('exchange-e2e','actor',false,true);
+
+-- Dedicated load fixture; never deploy.
+INSERT INTO ar_map.projects(id) VALUES('load-e2e');
+INSERT INTO ar_map.project_actors(project_id,actor_id,child_mode,adult_write_consent) VALUES('load-e2e','load-owner',false,true),('load-e2e','load-limited',false,true);
+INSERT INTO ar_map.project_actors(project_id,actor_id,child_mode,adult_write_consent) SELECT 'load-e2e','load-player-'||i,false,true FROM generate_series(0,7) i;
+INSERT INTO ar_map.request_windows VALUES('load-e2e','load-limited','upload',floor(extract(epoch FROM clock_timestamp())/60)::bigint+10,5);

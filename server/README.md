@@ -24,3 +24,5 @@ Persistent spatial notifications: authenticated fetch SSE /stream (see docs/cont
 Server merge: POST /merges, reviewer GET /merges/{candidateId}; see docs/contracts/server-map-merge-v1.md.
 
 Optional loopback Prometheus metrics: MAP_METRICS_PORT=9091 for API, IDENTITY_METRICS_PORT=9092 for identity. See docs/contracts/observability-v1.md. Do not expose metrics publicly.
+
+CI-only backend load baseline: npm run test:load, explicit AR_MAP_LOAD_TEST=1 and disposable local fixture. See docs/testing/backend-load-v1.md. No production capacity claim.

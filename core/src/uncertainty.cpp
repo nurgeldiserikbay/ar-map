@@ -4,46 +4,47 @@
 #include <limits>
 namespace {
 using M=ar_cov6;
-bool finite(const M& c){for(double x:c.v)if(!std::isfinite(x))return false;return true;}
 // Symmetric Jacobi eigensolver, scaled before arithmetic. Fixed dimension,
 // bounded iterations, no dependency or pivot-order sensitivity.
-struct Spectrum{double v[6][6]{},lambda[6]{},scale{};int rank{};};
+template<int N> struct Eigen{double v[N][N]{},lambda[N]{},positive[N]{},scale{};int rank{};};
+using Spectrum=Eigen<6>;
 constexpr double rankTol=1e-12;
-bool spectrum(const M& c,Spectrum& e){
- if(!finite(c))return false;
- for(double x:c.v)e.scale=std::max(e.scale,std::abs(x));
- for(int i=0;i<6;++i)e.v[i][i]=1;
+template<int N> bool spectral(const double* data,Eigen<N>& e){
+ for(int i=0;i<N*N;++i){const double x=data[i];if(!std::isfinite(x))return false;e.scale=std::max(e.scale,std::abs(x));}
+ for(int i=0;i<N;++i)e.v[i][i]=1;
  if(e.scale==0)return true;
- double a[6][6]{};
- for(int i=0;i<6;++i)for(int j=0;j<6;++j){
-  const double x=c.v[i*6+j]/e.scale,y=c.v[j*6+i]/e.scale;
+ double a[N][N]{};
+ for(int i=0;i<N;++i)for(int j=0;j<N;++j){
+  const double x=data[i*N+j]/e.scale,y=data[j*N+i]/e.scale;
   if(std::abs(x-y)>rankTol)return false;
   a[i][j]=.5*(x+y);
  }
  bool converged=false;
- for(int iteration=0;iteration<512;++iteration){
+ for(int iteration=0;iteration<32*N*N;++iteration){
   int p=0,q=1;double largest=0;
-  for(int i=0;i<6;++i)for(int j=i+1;j<6;++j)if(std::abs(a[i][j])>largest){largest=std::abs(a[i][j]);p=i;q=j;}
+  for(int i=0;i<N;++i)for(int j=i+1;j<N;++j)if(std::abs(a[i][j])>largest){largest=std::abs(a[i][j]);p=i;q=j;}
   if(largest<=8*std::numeric_limits<double>::epsilon()){converged=true;break;}
   const double pp=a[p][p],qq=a[q][q],pq=a[p][q];
   const double angle=.5*std::atan2(2*pq,qq-pp),cs=std::cos(angle),sn=std::sin(angle);
-  for(int i=0;i<6;++i)if(i!=p&&i!=q){
+  for(int i=0;i<N;++i)if(i!=p&&i!=q){
    const double x=a[i][p],y=a[i][q];
    a[i][p]=a[p][i]=cs*x-sn*y;a[i][q]=a[q][i]=sn*x+cs*y;
   }
   a[p][p]=cs*cs*pp-2*cs*sn*pq+sn*sn*qq;
   a[q][q]=sn*sn*pp+2*cs*sn*pq+cs*cs*qq;
   a[p][q]=a[q][p]=0;
-  for(int i=0;i<6;++i){const double x=e.v[i][p],y=e.v[i][q];e.v[i][p]=cs*x-sn*y;e.v[i][q]=sn*x+cs*y;}
+  for(int i=0;i<N;++i){const double x=e.v[i][p],y=e.v[i][q];e.v[i][p]=cs*x-sn*y;e.v[i][q]=sn*x+cs*y;}
  }
  if(!converged)return false;
- for(int i=0;i<6;++i){
+ for(int i=0;i<N;++i){
   if(!std::isfinite(a[i][i])||a[i][i]<-rankTol)return false;
+  e.positive[i]=std::max(0.0,a[i][i]);
   e.lambda[i]=a[i][i]>rankTol?a[i][i]:0;
   if(e.lambda[i]>0)++e.rank;
  }
  return true;
 }
+bool spectrum(const M& c,Spectrum& e){return spectral<6>(c.v,e);}
 bool psd(const M& c){Spectrum e{};return spectrum(c,e);}
 ar_status distance(const M& c,const double r[6],int rank,double nullTol,double& value){
  if(rank<1||rank>6||!std::isfinite(nullTol)||nullTol<0)return AR_INVALID;
@@ -91,6 +92,58 @@ M propagate(const double (&a)[6][6],const M& c){
  }
  return r;
 }
+// Validate the complete joint covariance, not just its marginals.
+// Diagonal equilibration prevents a large variance hiding invalid small modes.
+bool joint(const M& a,const M& b,const ar_cross6& crossCov,Eigen<12>& eig,double (&sd)[12]){
+ double block[144]{};
+ for(int i=0;i<6;++i)for(int j=0;j<6;++j){
+  block[i*12+j]=a.v[i*6+j];block[(i+6)*12+j+6]=b.v[i*6+j];
+  block[i*12+j+6]=block[(j+6)*12+i]=crossCov.v[i*6+j];
+ }
+ for(int i=0;i<12;++i){
+  const double v=block[i*12+i];if(!std::isfinite(v)||v<0)return false;
+  sd[i]=std::sqrt(v);
+ }
+ double normalized[144]{};
+ for(int i=0;i<12;++i)for(int j=0;j<12;++j){
+  const double v=block[i*12+j];if(!std::isfinite(v))return false;
+  if(sd[i]==0||sd[j]==0){if(v!=0)return false;continue;}
+  const double rho=(v/std::max(sd[i],sd[j]))/std::min(sd[i],sd[j]);
+  if(!std::isfinite(rho)||std::abs(rho)>1+rankTol)return false;
+  normalized[i*12+j]=rho;
+ }
+ return spectral<12>(normalized,eig);
+}
+// Gram propagation H Sigma H^T; avoid subtraction of nearly equal large
+// covariance terms. Preserve all positive eigenvalues, including small modes.
+ar_status joint_propagate(const M& a,const M& b,const ar_cross6& crossCov,const double (&h)[6][12],M& result){
+ Eigen<12> eig{};double sd[12]{};
+ if(!joint(a,b,crossCov,eig,sd))return AR_INVALID;
+ double g[6][12]{};
+ for(int i=0;i<6;++i)for(int k=0;k<12;++k){
+  double sum=0;
+  for(int j=0;j<12;++j)sum+=h[i][j]*(sd[j]*eig.v[j][k]);
+  g[i][k]=sum*std::sqrt(eig.scale*eig.positive[k]);
+  if(!std::isfinite(g[i][k]))return AR_RANGE;
+ }
+ for(int i=0;i<6;++i)for(int j=i;j<6;++j){
+  double sum=0;for(int k=0;k<12;++k)sum+=g[i][k]*g[j][k];
+  result.v[i*6+j]=result.v[j*6+i]=sum;
+ }
+ return psd(result)?AR_OK:AR_RANGE;
+}
+// Spectral inverse scaled to a caller's common information unit.
+bool information(const Spectrum& e,double unit,M& out){
+ if(e.rank!=6||!(unit>0))return false;
+ const double scale=unit/e.scale;
+ for(int i=0;i<6;++i)for(int j=i;j<6;++j){
+  double sum=0;for(int k=0;k<6;++k)sum+=e.v[i][k]*e.v[j][k]*(scale/e.lambda[k]);
+  if(!std::isfinite(sum))return false;
+  out.v[i*6+j]=out.v[j*6+i]=sum;
+ }
+ return true;
+}
+
 }
 extern "C" {
 ar_status ar_cov_validate(const ar_cov6* c){return c&&psd(*c)?AR_OK:AR_INVALID;}
@@ -149,5 +202,52 @@ ar_status ar_cov_convert_basis(ar_basis from,ar_basis to,const ar_cov6* c,ar_cov
  for(int i=0;i<3;++i)for(int j=0;j<3;++j){a[i][j]=b[i][j];a[i+3][j+3]=determinant*b[i][j];}
  const auto result=propagate(a,*c);if(!psd(result))return AR_RANGE;
  *out=result;return AR_OK;
+}
+ar_status ar_cov_compose_correlated(const ar_pose* a,const ar_cov6* ca,const ar_cov6* cb,const ar_cross6* crossCov,ar_cov6* out){
+ if(!a||!ca||!cb||!crossCov||!out)return AR_INVALID;
+ double ad[6][6]{},h[6][12]{};
+ if(!adj(*a,ad))return AR_INVALID;
+ for(int i=0;i<6;++i){h[i][i]=1;for(int j=0;j<6;++j)h[i][j+6]=ad[i][j];}
+ M r{};const auto status=joint_propagate(*ca,*cb,*crossCov,h,r);
+ if(status==AR_OK)*out=r;
+ return status;
+}
+ar_status ar_cov_innovation_correlated(const ar_cov6* a,const ar_cov6* b,const ar_cross6* crossCov,ar_cov6* out){
+ if(!a||!b||!crossCov||!out)return AR_INVALID;
+ double h[6][12]{};
+ for(int i=0;i<6;++i){h[i][i]=1;h[i][i+6]=-1;}
+ M r{};const auto status=joint_propagate(*a,*b,*crossCov,h,r);
+ if(status==AR_OK)*out=r;
+ return status;
+}
+ar_status ar_cov_intersection6(const double ma[6],const ar_cov6* ca,const double mb[6],const ar_cov6* cb,double weight,double mean_out[6],ar_cov6* cov_out){
+ if(!ma||!mb||!ca||!cb||!mean_out||!cov_out||!std::isfinite(weight)||weight<0||weight>1)return AR_INVALID;
+ for(int i=0;i<6;++i)if(!std::isfinite(ma[i])||!std::isfinite(mb[i]))return AR_INVALID;
+ Spectrum a{},b{};
+ if(!spectrum(*ca,a)||!spectrum(*cb,b)||a.rank!=6||b.rank!=6)return AR_INVALID;
+ double mean[6]{};M cov{};
+ if(weight==0||weight==1){
+  cov=weight==1?*ca:*cb;for(int i=0;i<6;++i)mean[i]=weight==1?ma[i]:mb[i];
+ }else{
+  const double unit=std::min(a.scale,b.scale);
+  M ia{},ib{},combined{};
+  if(!information(a,unit,ia)||!information(b,unit,ib))return AR_RANGE;
+  for(int i=0;i<36;++i)combined.v[i]=weight*ia.v[i]+(1-weight)*ib.v[i];
+  Spectrum e{};M inv{};
+  if(!spectrum(combined,e)||!information(e,1,inv))return AR_RANGE;
+  // Mean uses the same scaled information matrices; no covariance/mean
+  // unit mismatch. Center at A to avoid cancellation for equal estimates.
+  double delta[6]{},rhs[6]{};
+  for(int i=0;i<6;++i){delta[i]=mb[i]-ma[i];if(!std::isfinite(delta[i]))return AR_RANGE;}
+  for(int i=0;i<6;++i)for(int j=0;j<6;++j)rhs[i]+=(1-weight)*ib.v[i*6+j]*delta[j];
+  for(int i=0;i<6;++i){
+   double correction=0;for(int j=0;j<6;++j)correction+=inv.v[i*6+j]*rhs[j];
+   mean[i]=ma[i]+correction;if(!std::isfinite(mean[i]))return AR_RANGE;
+  }
+  for(int i=0;i<36;++i)cov.v[i]=inv.v[i]*unit;
+  Spectrum checked{};if(!spectrum(cov,checked)||checked.rank!=6)return AR_RANGE;
+ }
+ for(int i=0;i<6;++i)mean_out[i]=mean[i];
+ *cov_out=cov;return AR_OK;
 }
 }

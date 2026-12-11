@@ -55,5 +55,43 @@ int main(){
   check(ar_cov_mahalanobis_projected6(&diag,scaled,5,0,&d)==AR_OK&&eq(d,2));
   diag.v[35]=-scale*.01;check(ar_cov_validate(&diag)==AR_INVALID);
  }
+ // Perfectly correlated unit errors: composition variance 4, difference 0.
+ ar_cov6 unit{};ar_cross6 crossCov{};for(int i=0;i<6;++i){unit.v[i*7]=1;crossCov.v[i*7]=1;}
+ ar_pose identity{{0,0,0},{0,0,0,1}};
+ check(ar_cov_compose_correlated(&identity,&unit,&unit,&crossCov,&out)==AR_OK);
+ for(int i=0;i<36;++i)check(eq(out.v[i],4*unit.v[i]));
+ check(ar_cov_innovation_correlated(&unit,&unit,&crossCov,&out)==AR_OK);
+ for(double v:out.v)check(eq(v,0));
+ // Independent cross block agrees with old ABI, including translation lever arm.
+ crossCov={};check(ar_cov_compose_correlated(&p,&unit,&unit,&crossCov,&out)==AR_OK);
+ check(ar_cov_compose_independent(&p,&unit,&unit,&back)==AR_OK);
+ for(int i=0;i<36;++i)check(eq(out.v[i],back.v[i]));
+ // Nonsymmetric cross block must contribute C + C^T.
+ crossCov.v[1]=.5;check(ar_cov_innovation_correlated(&unit,&unit,&crossCov,&out)==AR_OK);
+ check(eq(out.v[1],-.5)&&eq(out.v[6],-.5));
+ auto saved=out;crossCov.v[1]=2;
+ check(ar_cov_innovation_correlated(&unit,&unit,&crossCov,&out)==AR_INVALID);
+ for(int i=0;i<36;++i)check(eq(out.v[i],saved.v[i]));
+ // Extremely disparate scales cannot conceal an impossible correlation.
+ ar_cov6 small{},large{};small.v[0]=1e-100;large.v[0]=1e100;crossCov={};crossCov.v[0]=2;
+ check(ar_cov_innovation_correlated(&small,&large,&crossCov,&out)==AR_INVALID);
+ crossCov={};crossCov.v[1]=1e-30;check(ar_cov_innovation_correlated(&small,&large,&crossCov,&out)==AR_INVALID);
+ // CI must not reduce the covariance of identical correlated evidence.
+ double ma[6]{1,2,3,0,0,0},mb[6]{3,4,5,0,0,0},mu[6]{};
+ check(ar_cov_intersection6(ma,&unit,ma,&unit,.5,mu,&out)==AR_OK);
+ for(int i=0;i<36;++i)check(eq(out.v[i],unit.v[i]));
+ for(int i=0;i<6;++i)check(eq(mu[i],ma[i]));
+ auto wide=unit;for(double& v:wide.v)v*=4;
+ check(ar_cov_intersection6(ma,&unit,mb,&wide,.5,mu,&out)==AR_OK);
+ check(eq(out.v[0],1.6)&&eq(mu[0],1.4)&&eq(mu[1],2.4));
+ check(ar_cov_intersection6(ma,&unit,mb,&wide,0,mu,&out)==AR_OK&&eq(mu[0],3)&&eq(out.v[0],4));
+ check(ar_cov_intersection6(ma,&unit,mb,&wide,1,mu,&out)==AR_OK&&eq(mu[0],1)&&eq(out.v[0],1));
+ check(ar_cov_intersection6(ma,&unit,mb,&wide,-.1,mu,&out)==AR_INVALID&&eq(mu[0],1)&&eq(out.v[0],1));
+ check(ar_cov_intersection6(ma,&zero,mb,&wide,.5,mu,&out)==AR_INVALID);
+ // Non-diagonal estimates: CI invariant when exchanging inputs and weights.
+ double reverse[6]{};check(ar_cov_intersection6(ma,&c,mb,&wide,.25,mu,&out)==AR_OK);
+ check(ar_cov_intersection6(mb,&wide,ma,&c,.75,reverse,&back)==AR_OK);
+ for(int i=0;i<6;++i)check(eq(mu[i],reverse[i]));
+ for(int i=0;i<36;++i)check(eq(out.v[i],back.v[i]));
  std::cout<<"uncertainty invariants passed\n";
 }

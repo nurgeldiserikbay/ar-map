@@ -19,10 +19,11 @@ async function readAssertion(req){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==1||typeof value.assertion!=='string'||value.assertion.length>8192)fail(400,'REQUEST');
  return value.assertion;
 }
-export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({limit:60}),maxConcurrent=8}){
+export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({limit:60}),maxConcurrent=8,metrics=undefined}){
  if(typeof exchange!=='function'||!Number.isInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>64)throw Error('INVALID_IDENTITY_CONFIG');
  let active=0;
  const server=createServer(async(req,res)=>{
+  metrics?.request(req,res);
   if(active>=maxConcurrent){respond(res,503,{code:'BUSY'});return}
   active++;let handled=false,closed=false,released=false;
   const release=()=>{if(handled&&closed&&!released){released=true;active--}};

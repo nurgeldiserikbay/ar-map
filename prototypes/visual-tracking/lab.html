@@ -70,6 +70,14 @@
       </select>
       <p><small>Для сравнения пройдите один и тот же тест дважды: «До» и «После». В отчёте записан вариант.</small></p>
 
+      <h3>5. Вычисления (сравнение скорости на телефоне)</h3>
+      <select id="core">
+        <option value="wasm">C++/WASM: BA + KLT, PnP, детектор</option>
+        <option value="ba-only">C++/WASM только BA, остальное TypeScript (как до переноса KLT/PnP)</option>
+        <option value="ts">Всё на TypeScript</option>
+      </select>
+      <p><small>Результаты трекинга одинаковые, меняется только время кадра. Пройдите один тест с «C++/WASM: BA + KLT…» и с «только BA» и сравните «время кадра» и этапы в итоге. В отчёте записано, что реально работало.</small></p>
+
       <button id="start" class="primary">Начать тест</button>
       <pre id="log"></pre>
       <p><small>Стенд P0-07 · <a href="./">обычная страница трекинга</a> · <a href="../">все прототипы</a></small></p>

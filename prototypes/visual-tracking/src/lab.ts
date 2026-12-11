@@ -169,10 +169,21 @@ const imuRate = new RateMeter();
 let profile: DeviceProfile = profileById('default');
 let test: TestDef = TESTS[0]!;
 let variant = 'after';
-/** Local BA: C++/WASM by default; ?ba=ts for an A/B run with the TypeScript BA. */
-const baParam: 'ts' | 'wasm' = new URLSearchParams(location.search).get('ba') === 'ts' ? 'ts' : 'wasm';
+/**
+ * What runs in the C++ core (WASM): 'wasm' = local BA + KLT/templates/detector/PnP (default),
+ * 'ba-only' = local BA only (the state before KLT/PnP moved), 'ts' = everything in TypeScript.
+ * Chosen on the setup screen; ?core=… preselects it (?ba=ts = 'ts', as before).
+ */
+type CoreChoice = 'wasm' | 'ba-only' | 'ts';
+const qs = new URLSearchParams(location.search);
+const coreQuery = (qs.get('core') ?? (qs.get('ba') === 'ts' ? 'ts' : null)) as CoreChoice | null;
+if (coreQuery && ['wasm', 'ba-only', 'ts'].includes(coreQuery)) $<HTMLSelectElement>('core').value = coreQuery;
+let coreChoice: CoreChoice = 'wasm';
 let baImpl: 'ts' | 'wasm' | null = null;
+let visionImpl: 'ts' | 'wasm' | null = null;
 const baMs: number[] = [];
+/** Tracker stage times per frame (FrameOutput.timings), for the before/after comparison. */
+const stageMs = { klt: [] as number[], pose: [] as number[], map: [] as number[], total: [] as number[] };
 let markerCm = 17;
 let t0 = 0;
 let stopTimer: number | null = null;
@@ -211,6 +222,8 @@ function resetStats(): void {
   samples.length = 0;
   baMs.length = 0;
   baImpl = null;
+  visionImpl = null;
+  for (const a of Object.values(stageMs)) a.length = 0;
   sentTimes.clear();
   sent = dropped = 0;
   heapMaxMB = landmarksMax = 0;
@@ -227,6 +240,7 @@ async function start(): Promise<void> {
   profile = profileById(profileSel.value);
   test = TESTS.find((t) => t.id === testSel.value)!;
   variant = $<HTMLSelectElement>('variant').value;
+  coreChoice = $<HTMLSelectElement>('core').value as CoreChoice;
   const hfovStr = $<HTMLInputElement>('hfov').value.trim();
   W = profile.width;
   resetStats();
@@ -270,7 +284,8 @@ async function start(): Promise<void> {
     detectEvery: 2,
     recordGray: false,
     adaptive: variant === 'after' ? { targetFps: profile.targetFps, startLevel: profile.startLevel } : null,
-    ba: baParam,
+    ba: coreChoice === 'ts' ? 'ts' : 'wasm',
+    vision: coreChoice === 'wasm' ? 'wasm' : 'ts',
   };
   post(cfg);
   running = true;
@@ -344,6 +359,16 @@ function onReply(r: FromWorker): void {
     log(`локальный BA: ${baImpl === 'wasm' ? 'C++/WASM' : 'TypeScript'}`);
   }
   if (r.ba.ms !== null && baMs.length < 20_000) baMs.push(+r.ba.ms.toFixed(2));
+  if (r.vision.impl !== visionImpl) {
+    visionImpl = r.vision.impl;
+    log(`KLT, PnP, детектор: ${visionImpl === 'wasm' ? 'C++/WASM' : 'TypeScript'}`);
+  }
+  if (stageMs.total.length < 20_000 && o.state !== 'initializing') {
+    stageMs.klt.push(+o.timings.kltMs.toFixed(2));
+    stageMs.pose.push(+o.timings.poseMs.toFixed(2));
+    stageMs.map.push(+o.timings.mapMs.toFixed(2));
+    stageMs.total.push(+o.timings.totalMs.toFixed(2));
+  }
   for (const e of o.events) eventCounts[e] = (eventCounts[e] ?? 0) + 1;
   if (o.events.length) log(o.events.join(', '));
   if (o.drift) drift.push({ t: Math.round(o.tMs - t0), ...pick(o.drift, ['driftM', 'driftDeg', 'pathM', 'gapMs', 'accepted']) });
@@ -402,7 +427,9 @@ function summary() {
     loops,
     marks,
     events: { ...eventCounts },
-    localBa: { impl: baImpl, requested: baParam, runs: baMs.length, msP50: pct(baMs, 50), msP95: pct(baMs, 95), msMax: baMs.length ? Math.max(...baMs) : null },
+    compute: { requested: coreChoice, ba: baImpl, vision: visionImpl },
+    trackerStagesMs: Object.fromEntries(Object.entries(stageMs).map(([k, v]) => [k, { p50: pct(v, 50), p95: pct(v, 95) }])),
+    localBa: { impl: baImpl, requested: coreChoice === 'ts' ? 'ts' : 'wasm', runs: baMs.length, msP50: pct(baMs, 50), msP95: pct(baMs, 95), msMax: baMs.length ? Math.max(...baMs) : null },
     perfLevels: [...new Set(samples.map((s) => s.level).filter((x) => x !== null))],
     imu: last ? { ...last.out.imu, api: imuSource?.info.api ?? 'off', measuredHz: +imuRate.hz.toFixed(0) } : null,
   };
@@ -505,6 +532,7 @@ function stop(): void {
   const sm = summary();
   log(
     `ИТОГ «${test.label}» (${variant}): ${sm.fps ?? '—'} кадр/с, обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс, задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс, ` +
+      `вычисления ${coreLabel(sm.compute)}, этапы трекера p95: KLT ${f1(sm.trackerStagesMs.klt!.p95)}, PnP ${f1(sm.trackerStagesMs.pose!.p95)}, карта ${f1(sm.trackerStagesMs.map!.p95)}, всего ${f1(sm.trackerStagesMs.total!.p95)} мс, ` +
       `пропуски ${(sm.droppedShare * 100).toFixed(0)} %, локальный BA ${sm.localBa.impl ?? '—'} (${sm.localBa.runs} выз., p95 ${sm.localBa.runs ? sm.localBa.msP95.toFixed(1) : '—'} мс), память ${sm.heapMaxMB ?? '—'} МБ, карта ${sm.landmarksMax} т., потери ${sm.losses}, восстановление ${sm.recoveryMs.join(', ') || '—'} мс, ` +
       `релокализация ${sm.relocalizationMs.join(', ') || '—'} мс, петли ${loops.filter((l) => l.accepted).length}, дрейф ${drift.map((d) => (d.driftM * 100).toFixed(1)).join(', ') || '—'} см. Сохраните отчёт кнопкой ниже.`,
   );
@@ -514,11 +542,13 @@ function stop(): void {
     const b = document.createElement('button');
     b.id = 'saveReport';
     b.textContent = 'Сохранить отчёт JSON';
-    b.addEventListener('click', () => lastReport && download(`tracking-lab-${lastReport.profile}-${lastReport.test}-${lastReport.variant}-${Date.now()}.json`, JSON.stringify(lastReport)));
+    b.addEventListener('click', () => lastReport && download(`tracking-lab-${lastReport.profile}-${lastReport.test}-${lastReport.variant}-${lastReport.summary.compute.requested}-${Date.now()}.json`, JSON.stringify(lastReport)));
     $('start').after(b);
   }
 }
 let lastReport: ReturnType<typeof report> | null = null;
+const f1 = (x: number) => (Number.isFinite(x) ? x.toFixed(1) : '—');
+const coreLabel = (c: { ba: string | null; vision: string | null }) => `BA ${c.ba === 'wasm' ? 'C++/WASM' : c.ba ? 'TS' : '—'}, KLT/PnP/детектор ${c.vision === 'wasm' ? 'C++/WASM' : c.vision ? 'TS' : '—'}`;
 
 $('start').addEventListener('click', () => void start());
 $('stop').addEventListener('click', stop);

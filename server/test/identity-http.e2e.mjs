@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {generateKeyPairSync,sign,randomUUID} from 'node:crypto';
+import {createDbPool,verifyExchangeRole} from '../src/postgres.mjs';
+import {createAssertionVerifier,createIdentityExchange} from '../src/identity-exchange.mjs';
+import {createIdentityServer} from '../src/identity-http.mjs';
+import {createMapServer} from '../src/http.mjs';
+test('real signed assertion: two exchange replicas, one session, API access, revoke',{timeout:45000},async t=>{
+ const a=createDbPool(process.env.AR_MAP_TEST_EXCHANGE_URL),b=createDbPool(process.env.AR_MAP_TEST_EXCHANGE_URL),api=createDbPool(process.env.AR_MAP_TEST_API_URL);
+ t.after(()=>Promise.all([a.end(),b.end(),api.end()]));
+ await verifyExchangeRole(a);await verifyExchangeRole(b);await assert.rejects(verifyExchangeRole(api),/UNSAFE_DATABASE_ROLE/);
+ const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+ const verifyAssertion=createAssertionVerifier([{projectId:'exchange-e2e',issuer:'game',kid:'k1',publicKeyPem:publicKey.export({type:'spki',format:'pem'})}]);
+ async function start(server){await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{server.closeAllConnections();server.close(r)}));return 'http://127.0.0.1:'+server.address().port}
+ const x=await start(createIdentityServer({exchange:createIdentityExchange({db:a,verifyAssertion})}));
+ const y=await start(createIdentityServer({exchange:createIdentityExchange({db:b,verifyAssertion})}));
+ const game=await start(createMapServer({db:api}));
+ const now=Math.floor(Date.now()/1000),payload={iss:'game',aud:'ar-map-session-v1',project:'exchange-e2e',sub:'actor',jti:randomUUID(),iat:now,exp:now+60};
+ const enc=o=>Buffer.from(JSON.stringify(o)).toString('base64url');
+ const s=enc({alg:'EdDSA',typ:'ar-map+jwt',kid:'k1'})+'.'+enc(payload);
+ const assertion=s+'.'+sign(null,Buffer.from(s),privateKey).toString('base64url');
+ const call=url=>fetch(url+'/v1/session/exchange',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({assertion}),signal:AbortSignal.timeout(10000)});
+ const r=await Promise.all([call(x),call(y)]);assert.deepEqual(r.map(v=>v.status).sort(),[201,401]);
+ const token=(await r.find(v=>v.status===201).json()).token;
+ assert.equal((await call(x)).status,401);
+ const headers={authorization:'Bearer '+token,'content-type':'application/json'};
+ const created=await fetch(game+'/v1/spaces',{method:'POST',headers,body:'{"scope":"home"}'});assert.equal(created.status,201);
+ assert.equal((await fetch(game+'/v1/session',{method:'DELETE',headers})).status,204);
+ assert.equal((await fetch(game+'/v1/spaces',{method:'POST',headers,body:'{"scope":"home"}'})).status,403);
+});

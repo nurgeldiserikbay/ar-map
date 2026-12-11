@@ -16,3 +16,7 @@ Trusted project provisioning uses a separate ar_map_control login. See docs/cont
 Internal verified game-server identity exchange: see docs/contracts/identity-exchange-v1.md. Requires trusted Ed25519 issuer configuration and separate ar_map_exchange login; no public listener yet.
 
 Revoked-space operator erasure: docs/contracts/space-erasure-v1.md. Maintenance only; drain every storage writer and verify external deletion before DB finalization. Not a public endpoint.
+
+Separate identity process: npm run start:identity, with IDENTITY_DATABASE_URL and IDENTITY_ISSUERS_JSON. See docs/contracts/identity-http-v1.md. Do not expose directly to Internet before ingress and retention checks.
+
+Persistent spatial notifications: authenticated fetch SSE /stream (see docs/contracts/spatial-stream-v1.md), separate bounded stream slots, 2s DB polling, 25s connection. Not game-motion transport.

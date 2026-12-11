@@ -27,3 +27,13 @@ export async function verifyDbRole(pool,expected){
  const a=r.rows[0];
  if(r.rows.length!==1||!a.direct_login||!a.allowed||a.other_role||a.owner_role||a.control_role||a.exchange_role||a.elevated||a.direct_table)throw Error('UNSAFE_DATABASE_ROLE');
 }
+
+export async function verifyExchangeRole(pool){
+ const r=await pool.query(`SELECT current_user=session_user AS direct_login,
+ pg_has_role(current_user,'ar_map_exchange','USAGE') AS allowed,
+ EXISTS(SELECT 1 FROM pg_roles p WHERE p.rolname IN ('ar_map_owner','ar_map_api','ar_map_identity','ar_map_control') AND pg_has_role(current_user,p.oid,'MEMBER')) AS other_role,
+ (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) AS elevated,
+ EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='ar_map' AND c.relkind IN ('r','p') AND has_table_privilege(current_user,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE')) AS direct_table
+ FROM pg_roles WHERE rolname=current_user`);
+ const a=r.rows[0];if(r.rows.length!==1||!a.direct_login||!a.allowed||a.other_role||a.elevated||a.direct_table)throw Error('UNSAFE_DATABASE_ROLE');
+}

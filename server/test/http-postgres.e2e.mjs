@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createFileBlobCache} from '../src/blob-cache.mjs';
 import {createDbPool,verifyDbRole} from '../src/postgres.mjs';
+import {createRequestGuard} from '../src/request-limits.mjs';
 import {createMapServer} from '../src/http.mjs';
 import {issueVerifiedSession} from '../src/sessions.mjs';
 import {createAnchorClient} from '../../contracts/sdk-anchor-client.mjs';
@@ -19,7 +20,7 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  const player=await issueVerifiedSession({db:identity,principal:{projectId:'e2e',actorId:'player'}});
  const cacheDir=await mkdtemp(join(tmpdir(),'armap-e2e-blob-'));t.after(()=>rm(cacheDir,{recursive:true,force:true}));
  const blobCache=await createFileBlobCache(cacheDir);
- const server=createMapServer({db:api,blobCache});await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ const server=createMapServer({db:api,blobCache,requestGuard:createRequestGuard({db:api})});await new Promise(r=>server.listen(0,'127.0.0.1',r));
  t.after(async()=>{server.closeAllConnections();await new Promise(r=>server.close(r))});
  const base='http://127.0.0.1:'+server.address().port;
  async function call(path,token,method='GET',body,headers={}){
@@ -38,6 +39,12 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  await checked(root+'/members/player',owner.token,'PUT',{role:'contributor'},200);
  const {mapId,frameId}=await checked(root+'/maps',owner.token,'POST',{},201);
  const path=root+'/maps/'+mapId;
+ const limited=await issueVerifiedSession({db:identity,principal:{projectId:'e2e',actorId:'limited'}});
+ const api2=createDbPool(process.env.AR_MAP_TEST_API_URL);t.after(()=>api2.end());
+ const replica=createMapServer({db:api2,requestGuard:createRequestGuard({db:api2})});
+ await new Promise(r=>replica.listen(0,'127.0.0.1',r));t.after(async()=>{replica.closeAllConnections();await new Promise(r=>replica.close(r))});
+ const requests=await Promise.all([call(path+'/drafts',limited.token,'POST'),fetch('http://127.0.0.1:'+replica.address().port+path+'/drafts',{method:'POST',headers:{authorization:'Bearer '+limited.token},signal:AbortSignal.timeout(10000)})]);
+ assert.deepEqual(requests.map(r=>r.status).sort(),[400,429]);await Promise.all(requests.map(r=>r.arrayBuffer()));
  const draft={schema:1,spaceId,mapId,baseRevision:null,frameId,convention:'RH_Y_UP',producer:'device',descriptorAlgorithm:null,landmarks:[{id:'p',position:[1,2,3],descriptor:null,observations:2}]};
  const opts={'idempotency-key':'map-first','x-map-generation':'0'};
  const receipt=await checked(path+'/drafts',player.token,'POST',draft,202,opts);

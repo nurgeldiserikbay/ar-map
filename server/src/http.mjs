@@ -8,6 +8,7 @@ import {spatialFeed} from './spatial-feed.mjs';
 import {listAnchors,mutateAnchor} from './anchor-lifecycle.mjs';
 import {revokeOwnSession} from './sessions.mjs';
 import {administerSpace} from './spaces.mjs';
+import {submitMerge,getMergeEvidence} from './map-merge.mjs';
 import {manageMap} from './management.mjs';
 import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
@@ -62,14 +63,14 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
     json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
    }
-   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors|changes)(?:\/([A-Za-z0-9_-]{1,80}))?(?:\?([^#]{0,256}))?$/.exec(req.url??'');
+   const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors|changes|merges)(?:\/([A-Za-z0-9_-]{1,80}))?(?:\?([^#]{0,256}))?$/.exec(req.url??'');
    if(!route)fail(404,'NOT_FOUND');
    const [,spaceId,mapId,action,anchorId,queryString]=route;
    if(queryString!==undefined&&(!['anchors','changes'].includes(action)||anchorId||req.method!=='GET'))fail(400,'REQUEST');
-   if(anchorId&&action!=='anchors')fail(404,'NOT_FOUND');
+   if(anchorId&&!['anchors','merges'].includes(action))fail(404,'NOT_FOUND');
    const authorization=req.headers.authorization,token=tokenOf(authorization);
    if(!token)fail(401,'AUTH_REQUIRED');
-   if(requestGuard)await requestGuard.actor(digest(token),req.method==='GET'?'read':action==='drafts'?'upload':'write');
+   if(requestGuard)await requestGuard.actor(digest(token),req.method==='GET'?'read':['drafts','merges'].includes(action)?'upload':'write');
    if(action==='changes'&&req.method==='GET'&&!anchorId){
     json(res,200,await spatialFeed({db,digest:digest(token),spaceId,mapId,params:new URLSearchParams(queryString??'')}));return;
    }
@@ -90,6 +91,12 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     json(res,result.replayed?200:201,result);return;
    }
    if(action==='anchors'&&req.method==='GET'&&anchorId){json(res,200,await getAnchor({db,digest:digest(token),spaceId,mapId,anchorId}));return;}
+   if(action==='merges'&&req.method==='POST'&&!anchorId){
+    const bytes=await bodyOf(req,bodyTimeoutMs,65536);
+    const result=await submitMerge({db,digest:digest(token),spaceId,mapId,idempotencyKey:req.headers['idempotency-key'],bytes});
+    json(res,result.replayed?200:202,result);return;
+   }
+   if(action==='merges'&&req.method==='GET'&&anchorId){json(res,200,await getMergeEvidence({db,digest:digest(token),spaceId,mapId,candidateId:anchorId}));return;}
    if(action==='drafts'&&req.method==='POST'){
     const gen=req.headers['x-map-generation'];
     if(typeof gen!=='string'||!/^\d{1,16}$/.test(gen)||!Number.isSafeInteger(Number(gen)))fail(400,'GENERATION');

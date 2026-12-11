@@ -10,6 +10,8 @@ extern "C" {
    for compose; correlated measurements must not use that function. */
 typedef struct { double v[36]; } ar_cov6;
 typedef struct { double v[9]; } ar_cov3;
+/* Cross covariance E[xi_A xi_B^T], row-major, not necessarily symmetric. */
+typedef struct { double v[36]; } ar_cross6;
 ar_status ar_cov_validate(const ar_cov6* c);
 ar_status ar_cov_transform(const ar_pose* parent_from_old,const ar_cov6* c,ar_cov6* out);
 ar_status ar_cov_compose_independent(const ar_pose* a,const ar_cov6* ca,const ar_cov6* cb,ar_cov6* out);
@@ -27,6 +29,18 @@ ar_status ar_cov_mahalanobis_projected6(const ar_cov6* innovation,const double r
 ar_status ar_cov_inverse(const ar_pose* pose,const ar_cov6* c,ar_cov6* out);
 /* Basis-only transform diag(B,det(B)*B), axial rotation tangent. */
 ar_status ar_cov_convert_basis(ar_basis from,ar_basis to,const ar_cov6* c,ar_cov6* out);
+/* Known cross covariance; validate complete joint 12x12 PSD block.
+   Composition: xi_A + Ad(A) xi_B. Innovation: xi_A - xi_B, same tangent.
+   Cross covariance must use the stated tangent convention for each input. */
+ar_status ar_cov_compose_correlated(const ar_pose* a,const ar_cov6* ca,const ar_cov6* cb,const ar_cross6* cross_cov,ar_cov6* out);
+ar_status ar_cov_innovation_correlated(const ar_cov6* a,const ar_cov6* b,const ar_cross6* cross_cov,ar_cov6* out);
+/* Covariance intersection for two calibrated full-rank estimates expressed
+   in the SAME linearized 6D tangent, common frame/revision/linearization.
+   Explicit weight on A in [0,1]. Not SE(3) pose averaging; caller performs
+   log/exp, relinearization, evidence identity and physical gating.
+   Unknown covariance, singular marginals, and nonfinite values rejected.
+   Both outputs unchanged on failure; caller supplies disjoint outputs. */
+ar_status ar_cov_intersection6(const double mean_a[6],const ar_cov6* ca,const double mean_b[6],const ar_cov6* cb,double weight,double mean_out[6],ar_cov6* cov_out);
 #ifdef __cplusplus
 }
 #endif

@@ -2,81 +2,169 @@
   {
     "scenario": "walk-1m",
     "frames": 271,
-    "keyframes": 159,
-    "keyframePathM": 3.7986897459838214,
+    "keyframes": 163,
+    "keyframePathM": 3.845448335169336,
     "stats": {
-      "seen": 608,
-      "retained": 608,
+      "seen": 619,
+      "retained": 619,
       "rejected": 0,
-      "exported": 287,
+      "exported": 289,
       "filtered": {
         "notAnchored": 0,
-        "fewObservations": 9,
+        "fewObservations": 15,
         "outliers": 0,
-        "sigmaUnknown": 173,
-        "sigmaTooLarge": 139,
+        "sigmaUnknown": 186,
+        "sigmaTooLarge": 129,
         "outOfBounds": 0
       }
     },
-    "draftBytes": 43685,
+    "draftBytes": 44046,
     "draftValid": true,
-    "sigmaMedianM": 0.016064825524908656,
+    "sigmaMedianM": 0.015535318065953681,
     "landmarkError": {
-      "n": 287,
-      "medianM": 0.004252817817009003,
-      "p90M": 0.01549125737976833,
-      "maxM": 0.0742301476791854,
-      "within95": 0.9825783972125436,
-      "medianErrOverSigma": 0.2782506565410843
+      "n": 289,
+      "medianM": 0.003927647378438365,
+      "p90M": 0.01652224205650793,
+      "maxM": 0.04676118571398725,
+      "within95": 0.9792387543252595,
+      "medianErrOverSigma": 0.2849163327395399
     },
     "relocalization": {
-      "priorLandmarks": 287,
+      "priorLandmarks": 289,
       "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 16.194601999999577,
       "posedFrames": 31,
       "frames": 31,
-      "medianPosErrM": 0.005121693565707089,
-      "maxPosErrM": 0.006579370897280108
+      "medianPosErrM": 0.005419864030461399,
+      "maxPosErrM": 0.00820561764854283
     },
-    "seconds": 29.630588825000004
+    "seconds": 23.473599016
   },
   {
     "scenario": "walk-3m",
     "frames": 571,
-    "keyframes": 415,
-    "keyframePathM": 9.335830005457119,
+    "keyframes": 416,
+    "keyframePathM": 9.185050358599128,
     "stats": {
-      "seen": 1169,
-      "retained": 1169,
+      "seen": 1191,
+      "retained": 1191,
       "rejected": 0,
-      "exported": 173,
+      "exported": 258,
       "filtered": {
-        "notAnchored": 50,
-        "fewObservations": 39,
+        "notAnchored": 0,
+        "fewObservations": 27,
         "outliers": 0,
-        "sigmaUnknown": 784,
-        "sigmaTooLarge": 123,
+        "sigmaUnknown": 768,
+        "sigmaTooLarge": 138,
         "outOfBounds": 0
       }
     },
-    "draftBytes": 26337,
+    "draftBytes": 39271,
     "draftValid": true,
-    "sigmaMedianM": 0.015009328434249467,
+    "sigmaMedianM": 0.02268958958035621,
     "landmarkError": {
-      "n": 173,
-      "medianM": 0.004729124630892102,
-      "p90M": 0.03223678408140439,
-      "maxM": 0.19527721992861863,
-      "within95": 0.953757225433526,
-      "medianErrOverSigma": 0.2807582698483237
+      "n": 258,
+      "medianM": 0.004781424250861369,
+      "p90M": 0.020087809287761785,
+      "maxM": 0.041540015720153686,
+      "within95": 0.9767441860465116,
+      "medianErrOverSigma": 0.2686633351496306
     },
     "relocalization": {
-      "priorLandmarks": 173,
+      "priorLandmarks": 258,
       "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 10.320628000001307,
       "posedFrames": 31,
       "frames": 31,
-      "medianPosErrM": 0.005002463262265562,
-      "maxPosErrM": 0.006301356962029308
+      "medianPosErrM": 0.0022005066309417893,
+      "maxPosErrM": 0.004456272571667352
     },
-    "seconds": 60.34604912500001
+    "seconds": 47.071334134000004
+  },
+  {
+    "scenario": "room-loop",
+    "frames": 535,
+    "keyframes": 62,
+    "keyframePathM": 1.6661285136637085,
+    "stats": {
+      "seen": 343,
+      "retained": 343,
+      "rejected": 0,
+      "exported": 219,
+      "filtered": {
+        "notAnchored": 0,
+        "fewObservations": 4,
+        "outliers": 0,
+        "sigmaUnknown": 10,
+        "sigmaTooLarge": 110,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 33358,
+    "draftValid": true,
+    "sigmaMedianM": 0.01591385231782101,
+    "landmarkError": {
+      "n": 219,
+      "medianM": 0.004704159355977453,
+      "p90M": 0.029379929888357907,
+      "maxM": 0.1035511678793632,
+      "within95": 0.9452054794520548,
+      "medianErrOverSigma": 0.37477971448865627
+    },
+    "relocalization": {
+      "priorLandmarks": 219,
+      "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 9.289090000005672,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.004632297017402917,
+      "maxPosErrM": 0.006084759381215974
+    },
+    "seconds": 42.33104277099999
+  },
+  {
+    "scenario": "large-area",
+    "frames": 728,
+    "keyframes": 326,
+    "keyframePathM": 19.19154906634127,
+    "stats": {
+      "seen": 2048,
+      "retained": 848,
+      "rejected": 1200,
+      "exported": 201,
+      "filtered": {
+        "notAnchored": 506,
+        "fewObservations": 17,
+        "outliers": 0,
+        "sigmaUnknown": 0,
+        "sigmaTooLarge": 124,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 30609,
+    "draftValid": true,
+    "sigmaMedianM": 0.018136027985658547,
+    "landmarkError": {
+      "n": 201,
+      "medianM": 0.003917577856706341,
+      "p90M": 0.020611698036661408,
+      "maxM": 0.053787927108892554,
+      "within95": 0.9850746268656716,
+      "medianErrOverSigma": 0.24631030798871265
+    },
+    "relocalization": {
+      "priorLandmarks": 201,
+      "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 14.89720199999283,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.0064004721343239425,
+      "maxPosErrM": 0.00956521440700926
+    },
+    "seconds": 61.61402426499998
   }
 ]

@@ -157,7 +157,31 @@ function largeArea(): Waypoint[] {
 function fastTurn(): Waypoint[] {
   const w = walk1m();
   const e: Vec3 = [1.2, H, 0.3];
-  return [...w.slice(0, 5), wp(8.5, e, [2.4, 0.5, -2.2]), wp(8.9, e, [3.0, 0.6, 1.2]), wp(9.3, e, [2.4, 0.5, -2.2]), wp(10.3, e, [2.4, 0.5, -2.2]), wp(10.7, e, [-0.6, 0.5, -3.0]), wp(11.1, e, [2.4, 0.5, -2.2]), ...w.slice(6)];
+  return [...w.slice(0, 5), wp(8.5, e, [2.4, 0.5, -2.2]), wp(8.9, e, [3.0, 0.6, 1.2]), wp(9.3, e, [2.4, 0.5, -2.2]), wp(10.3, e, [2.4, 0.5, -2.2]), wp(10.7, e, [-0.6, 0.5, -3.0]), wp(11.1, e, [2.4, 0.5, -2.2]), ...w.slice(7)];
+}
+
+/**
+ * Look at the right wall, walk across, then look at the left wall, which has
+ * the SAME texture, from the mirrored position: descriptors match the old
+ * landmarks perfectly, but the pose they imply is ~1 m and 180° away.
+ */
+function twinWalls(): Waypoint[] {
+  return [
+    ...opening(),
+    wp(4.5, [0.55, H, 1.05], [0.7, 0.1, -0.7]),
+    wp(6, [0.7, H, 0.9], [1.5, 0.4, -1.3]),
+    wp(8, [0.8, H, 0.6], [3.0, 0.8, -1.0]),
+    wp(10.5, [0.8, H, -0.2], [3.0, 1.0, -1.4]),
+    wp(13, [0.6, H, -0.8], [2.2, 1.0, -4.0]),
+    wp(15.5, [0.0, H, -1.0], [-0.2, 1.0, -4.0]),
+    wp(18, [-0.6, H, -0.8], [-2.2, 1.0, -4.0]),
+    wp(20.5, [-0.8, H, -0.2], [-3.0, 1.0, -1.4]),
+    wp(23, [-0.8, H, 0.6], [-3.0, 0.8, -1.0]),
+    wp(25, [-0.7, H, 0.9], [-1.5, 0.4, -1.3]),
+    wp(26.5, [-0.55, H, 1.05], [-0.7, 0.1, -0.7]),
+    wp(28, [-0.35, H, 1.2], [-0.05, 0, 0]),
+    wp(29.5, [-0.2, H, 1.25], O),
+  ];
 }
 
 const baseScene = (quads: Quad[] = []): Scene => ({ quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3 }), ...quads], background: 128 });
@@ -262,6 +286,14 @@ export function scenarios(): Scenario[] {
       traj: new Trajectory(walk1m()),
       cover: [[8.6, 9.8]],
       expect: { initializes: true, recovers: true },
+    },
+    {
+      name: 'twin-walls',
+      description: 'NEGATIVE for loop closure: two walls with the same texture; a false loop must not be accepted',
+      group: 'extended',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3, twinWalls: true })], background: 128 },
+      traj: new Trajectory(twinWalls()),
+      expect: { initializes: true, minTrackedAfterExitS: 10, reacquires: true, maxAteM: 0.5 },
     },
     {
       name: 'wrong-marker',

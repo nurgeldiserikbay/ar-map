@@ -1,0 +1,189 @@
+/**
+ * SYNTHETIC scenarios with ground truth: hand-held walks around a room with a
+ * printed marker on the floor at the map origin, plus negative fixtures
+ * (ADR P0-07 acceptance list). The map frame of the tracker coincides with
+ * the world frame here because the marker lies at the origin with yaw 0.
+ */
+import { floorMarker, movingBox, room, type Quad, type Scene } from './scene.ts';
+import { Trajectory, type Waypoint } from './trajectory.ts';
+import type { Vec3 } from '../src/geometry.ts';
+
+export const MARKER_ID = 7;
+export const MARKER_SIZE_M = 0.18;
+const H = 1.35;
+const O: Vec3 = [0, 0, 0];
+
+export interface Scenario {
+  name: string;
+  description: string;
+  scene: Scene;
+  traj: Trajectory;
+  /** Seconds with no frames delivered (sensor interruption). */
+  gaps?: [number, number][];
+  /** Seconds where the image is motion-blurred (exposure in ms). */
+  blur?: { from: number; to: number; exposureMs: number }[];
+  /** Every Nth frame is delivered twice with the same timestamp, and every Mth frame is a stalled image with a new timestamp. */
+  repeat?: { sameTimestampEvery: number; stalledEvery: number };
+  /** What a correct tracker must do (checked by tests and shown in the report). */
+  expect: {
+    initializes: boolean;
+    /** Must keep a pose for at least this many seconds after the marker leaves the view. */
+    minTrackedAfterExitS?: number;
+    /** Must re-acquire the marker at the end with an accepted correction. */
+    reacquires?: boolean;
+    /** Must report a marker conflict at some point. */
+    conflict?: boolean;
+    /** Must recover after losing tracking. */
+    recovers?: boolean;
+    /** Regression guard on the max position error, metres (default 0.25). Not an accuracy target. */
+    maxAteM?: number;
+  };
+}
+
+const wp = (t: number, eye: Vec3, target: Vec3, roll = 0): Waypoint => ({ t, eye, target, roll });
+
+/** Shared opening: marker in view, sideways arc to build a metric map. */
+const opening = (): Waypoint[] => [wp(0, [-0.35, H, 1.2], O), wp(1.5, [0, H, 1.25], O), wp(3, [0.35, H, 1.2], O)];
+
+/** About 1 m walk away from the marker, ~10 s without the marker, then back to it. */
+function walk1m(): Waypoint[] {
+  return [
+    ...opening(),
+    wp(4.5, [0.45, H, 1.0], [0.9, 0.3, -1.5]),
+    wp(6.5, [0.9, H, 0.55], [1.5, 0.35, -2.5]),
+    wp(8.5, [1.2, H, 0.3], [2.4, 0.5, -2.2]),
+    wp(11, [1.35, H, 0.15], [1.0, 0.5, -3.0]),
+    wp(13.5, [1.15, H, 0.35], [1.8, 0.4, -2.6]),
+    wp(15, [0.8, H, 0.8], [0.6, 0.1, -1.0]),
+    wp(16.5, [0.5, H, 1.15], [0.1, 0, 0]),
+    wp(18, [0.2, H, 1.25], O),
+  ];
+}
+
+/** About 3 m walk, ~30 s without the marker. */
+function walk3m(): Waypoint[] {
+  return [
+    ...opening(),
+    wp(4.5, [0.45, H, 1.0], [0.9, 0.3, -1.5]),
+    wp(8, [1.0, H, 0.2], [1.6, 0.4, -2.8]),
+    wp(12, [1.6, H, -0.7], [2.0, 0.6, -3.5]),
+    wp(16, [1.9, H, -1.6], [0.5, 0.6, -3.8]),
+    wp(20, [1.4, H, -2.1], [-1.5, 0.6, -3.5]),
+    wp(24, [0.6, H, -1.9], [-2.5, 0.5, -2.0]),
+    wp(28, [0.0, H, -1.2], [-2.5, 0.5, -0.5]),
+    wp(31, [0.0, H, -0.5], [-1.5, 0.4, 1.5]),
+    wp(33, [0.2, H, 0.4], [1.2, 0.3, -1.5]),
+    wp(35, [0.4, H, 1.0], [0.6, 0.1, -1.0]),
+    wp(36.5, [0.35, H, 1.2], [0.05, 0, 0]),
+    wp(38, [0.1, H, 1.25], O),
+  ];
+}
+
+/** Standing still and turning: no parallax for new points. */
+function rotation(): Waypoint[] {
+  const e: Vec3 = [0.35, H, 1.2];
+  const yawTarget = (deg: number, y = 0.4): Vec3 => {
+    const a = (deg * Math.PI) / 180;
+    return [e[0] + 3 * Math.sin(a), y, e[2] - 3 * Math.cos(a)];
+  };
+  return [...opening(), wp(4.5, e, yawTarget(0, 0.2)), wp(7, e, yawTarget(60)), wp(9.5, e, yawTarget(-50, 0.8)), wp(12, e, yawTarget(30)), wp(14, e, [0.1, 0, 0]), wp(15.5, e, O)];
+}
+
+/** A fast whip (≈ 200°/s) in the middle of the walk. */
+function whip(): Waypoint[] {
+  const w = walk1m();
+  return [...w.slice(0, 6), wp(9.0, [1.25, H, 0.25], [3.0, 0.5, 0.5]), wp(9.6, [1.25, H, 0.25], [2.4, 0.5, -2.2]), ...w.slice(6)];
+}
+
+const baseScene = (quads: Quad[] = []): Scene => ({ quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3 }), ...quads], background: 128 });
+
+export function scenarios(): Scenario[] {
+  return [
+    {
+      name: 'walk-1m',
+      description: '~1 m walk, ~10 s without the marker, return to the marker',
+      scene: baseScene(),
+      traj: new Trajectory(walk1m()),
+      expect: { initializes: true, minTrackedAfterExitS: 8, reacquires: true },
+    },
+    {
+      name: 'walk-3m',
+      description: '~3 m loop, ~30 s without the marker, return to the marker',
+      scene: baseScene(),
+      traj: new Trajectory(walk3m()),
+      expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 0.5 },
+    },
+    {
+      name: 'pure-rotation',
+      description: 'standing and turning ±60°: tracking on the existing map, no new depth',
+      scene: baseScene(),
+      traj: new Trajectory(rotation()),
+      expect: { initializes: true },
+    },
+    {
+      name: 'floor-only',
+      description: 'only the floor is textured (planar scene)',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 4, texture: 'floor-only' })], background: 128 },
+      traj: new Trajectory(walk1m()),
+      expect: { initializes: true, reacquires: true },
+    },
+    {
+      name: 'low-texture',
+      description: 'NEGATIVE: blank walls and floor; must not fabricate a pose once the marker is gone',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ texture: 'flat' })], background: 128 },
+      traj: new Trajectory(walk1m()),
+      expect: { initializes: true },
+    },
+    {
+      name: 'motion-blur',
+      description: 'fast whip with 40 ms exposure blur; loss and recovery',
+      scene: baseScene(),
+      traj: new Trajectory(whip()),
+      blur: [{ from: 8.9, to: 9.7, exposureMs: 40 }],
+      expect: { initializes: true, recovers: true },
+    },
+    {
+      name: 'dynamic-object',
+      description: 'a textured box moves through the view',
+      scene: baseScene(movingBox([0.6, 0, -1.2], [0.45, 0.45, 0.45], 77, (t) => [Math.max(-1.5, Math.min(2.5, -1.5 + 0.6 * (t - 5))), 0, 0])),
+      traj: new Trajectory(walk1m()),
+      expect: { initializes: true, minTrackedAfterExitS: 8, reacquires: true },
+    },
+    {
+      name: 'interruption',
+      description: 'no frames for 1.5 s while the phone moves (sensor interruption), then resume',
+      scene: baseScene(),
+      traj: new Trajectory(walk1m()),
+      gaps: [[8.0, 9.5]],
+      expect: { initializes: true, recovers: true },
+    },
+    {
+      name: 'repeated-frames',
+      description: 'duplicate timestamps and stalled images',
+      scene: baseScene(),
+      traj: new Trajectory(walk1m()),
+      repeat: { sameTimestampEvery: 7, stalledEvery: 11 },
+      expect: { initializes: true, minTrackedAfterExitS: 8, reacquires: true },
+    },
+    {
+      name: 'wrong-marker',
+      description: 'NEGATIVE: only a marker with another id is printed; must never initialise',
+      scene: { quads: [floorMarker(MARKER_ID + 1, MARKER_SIZE_M), ...room({ seed: 3 })], background: 128 },
+      traj: new Trajectory(walk1m().slice(0, 5)),
+      expect: { initializes: false },
+    },
+    {
+      name: 'moved-marker',
+      description: 'NEGATIVE: a second copy of the same marker id lies 1.5 m away; must be reported as a conflict, not snapped to',
+      scene: baseScene([floorMarker(MARKER_ID, MARKER_SIZE_M, 1.4, -1.2, 0.4)]),
+      traj: new Trajectory(walk1m()),
+      expect: { initializes: true, conflict: true },
+    },
+  ];
+}
+
+export function scenario(name: string): Scenario {
+  const s = scenarios().find((x) => x.name === name);
+  if (!s) throw new RangeError(`unknown scenario ${name}`);
+  return s;
+}

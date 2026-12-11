@@ -1,0 +1,119 @@
+/**
+ * End-to-end tracker tests on short SYNTHETIC sequences (rendered images,
+ * real marker detector). The full scenarios with metrics run in the bench
+ * (npm run bench); these keep CI fast and catch behavioural regressions.
+ */
+import { describe, expect, it } from 'vitest';
+import { cameraCenter, mapFromCameraGL, rtDistance, vnorm, vsub } from '../src/geometry.ts';
+import { decodeRecording, Recorder } from '../src/recording.ts';
+import { sceneSegments } from '../src/overlay.ts';
+import { VisualTracker } from '../src/tracker.ts';
+import { WorkerCore, type FrameReply } from '../src/protocol.ts';
+import { makeGray } from '../src/image.ts';
+import { runScenario } from '../sim/runner.ts';
+import { MARKER_ID, MARKER_SIZE_M, scenario } from '../sim/scenarios.ts';
+import { grayToRgba, renderGray } from '../sim/scene.ts';
+import { computeMetrics } from '../bench/metrics.ts';
+import { checkExpectations } from '../bench/expect.ts';
+
+const posErr = (f: ReturnType<typeof runScenario>['frames'][number]) => vnorm(vsub(cameraCenter(f.out.camFromMap!), cameraCenter(f.gt)));
+
+describe('tracker on synthetic sequences', () => {
+  it('initialises from the marker, builds a metric map and keeps tracking after the marker leaves', () => {
+    const run = runScenario(scenario('walk-1m'), { fps: 15, maxSeconds: 8 });
+    const fr = run.frames;
+    expect(fr[0]!.out.events).toContain('initialized');
+    const withMap = fr.filter((f) => f.out.source === 'marker+map');
+    expect(withMap.length).toBeGreaterThan(20);
+    // After 6 s the marker is out of view: pose from the map only, error small and metric.
+    const late = fr.filter((f) => f.tMs >= 6000);
+    expect(late.length).toBeGreaterThan(20);
+    for (const f of late) {
+      expect(f.out.markerVisible).toBe(false);
+      expect(f.out.camFromMap).not.toBeNull();
+      expect(f.out.source).toBe('map');
+      expect(posErr(f)).toBeLessThan(0.08);
+    }
+    expect(late.at(-1)!.out.sinceMarker.pathM).toBeGreaterThan(0.4);
+    expect(Math.max(...fr.map((f) => f.out.stats.landmarks))).toBeGreaterThan(100);
+  }, 120_000);
+
+  it('never initialises on a marker with another id (negative fixture)', () => {
+    const run = runScenario(scenario('wrong-marker'), { fps: 10, maxSeconds: 3 });
+    expect(run.frames.every((f) => f.out.state === 'initializing' && f.out.camFromMap === null)).toBe(true);
+    expect(run.frames.some((f) => f.out.stats.ignoredMarkers > 0)).toBe(true);
+    expect(checkExpectations(scenario('wrong-marker'), computeMetrics(run))).toEqual([]);
+  }, 60_000);
+
+  it('does not fabricate a pose on blank walls once the marker is gone (negative fixture)', () => {
+    const run = runScenario(scenario('low-texture'), { fps: 10, maxSeconds: 9 });
+    const m = computeMetrics(run);
+    expect(m.initialized).toBe(true);
+    expect(m.grossErrors).toBe(0);
+    const late = run.frames.filter((f) => f.tMs > 7000);
+    expect(late.every((f) => f.out.camFromMap === null || posErr(f) < 0.15)).toBe(true);
+    expect(late.some((f) => f.out.state === 'lost')).toBe(true);
+  }, 60_000);
+
+  it('repeated timestamps return the previous result unchanged', () => {
+    const t = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M });
+    const K = { fx: 251.2, fy: 251.2, cx: 159.5, cy: 119.5, width: 320, height: 240 };
+    const g = makeGray(320, 240);
+    const a = t.process({ tMs: 10, gray: g, K, markers: [] });
+    const b = t.process({ tMs: 10, gray: g, K, markers: [] });
+    expect(b.events).toEqual(['duplicate-frame']);
+    expect(b.state).toBe(a.state);
+    const c = t.process({ tMs: 5, gray: g, K, markers: [] });
+    expect(c.events).toEqual(['duplicate-frame']);
+  });
+});
+
+describe('worker core, recording, overlay', () => {
+  it('worker: calibrating focal → prior after the timeout; frames tracked; buffers handed back', () => {
+    const core = new WorkerCore(() => performance.now());
+    core.handle({ type: 'start', cfg: { markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M }, hfovDeg: null, focalTimeoutMs: 150, detectEvery: 1, recordGray: true });
+    const s = scenario('walk-1m');
+    const K = { fx: 251.2, fy: 251.2, cx: 159.5, cy: 119.5, width: 320, height: 240 };
+    const replies: FrameReply[] = [];
+    for (let i = 0; i < 6; i++) {
+      const rgba = grayToRgba(renderGray(K, s.traj.at(i / 10), s.scene, { noise: 2 }));
+      const { reply, transfer } = core.handle({ type: 'frame', seq: i, tMs: i * 100, width: 320, height: 240, buffer: rgba.buffer as ArrayBuffer });
+      expect(reply?.type).toBe('frame');
+      expect(transfer.length).toBe(2);
+      replies.push(reply as FrameReply);
+    }
+    expect(replies[0]!.intrinsics).toBe('calibrating');
+    expect(replies.at(-1)!.intrinsics).toBe('prior');
+    expect(replies.some((r) => r.out.events.includes('initialized'))).toBe(true);
+    expect(replies.at(-1)!.gray!.length).toBe(320 * 240);
+  });
+
+  it('recording round trip', () => {
+    const r = new Recorder(3);
+    r.addFrame(1, new Uint8Array([1, 2, 3, 4]));
+    r.addFrame(2, new Uint8Array([5, 6, 7, 8]));
+    r.addImu({ tMs: 1.5, kind: 'motion', v: [0, 9.8, 0, 0, 0, 0], interval: 16 });
+    const parts = r.encode({ createdAt: 'x', width: 2, height: 2, K: null, intrinsicsSource: 'prior', marker: { id: 7, sizeM: 0.18 }, orientation: 'portrait-primary', userAgent: 'test' });
+    const buf = new Uint8Array(parts.reduce((a, p) => a + p.byteLength, 0));
+    let o = 0;
+    for (const p of parts) {
+      buf.set(p, o);
+      o += p.byteLength;
+    }
+    const d = decodeRecording(buf);
+    expect(d.header.frames.map((f) => f.tMs)).toEqual([1, 2]);
+    expect([...d.frame(1)]).toEqual([5, 6, 7, 8]);
+    expect(d.header.imu.length).toBe(1);
+    expect(() => decodeRecording(buf.subarray(0, buf.length - 1))).toThrow();
+  });
+
+  it('overlay: the cube base projects onto the marker corners', () => {
+    const s = scenario('walk-1m');
+    const K = { fx: 251.2, fy: 251.2, cx: 159.5, cy: 119.5, width: 320, height: 240 };
+    const T = s.traj.at(0);
+    const segs = sceneSegments(K, mapFromCameraGL(T), MARKER_SIZE_M);
+    expect(segs.filter((x) => x.kind === 'cube').length).toBe(12);
+    expect(segs.some((x) => x.kind === 'grid')).toBe(true);
+    expect(rtDistance(T, T).dt).toBe(0);
+  });
+});

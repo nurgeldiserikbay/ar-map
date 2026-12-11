@@ -72,3 +72,29 @@ jobs:
           name: ar-map-web-${{ github.sha }}
           path: ${{ runner.temp }}/ar-map-web
           retention-days: 14
+
+  # Public test site: https://ar-map-proto.pages.dev (Cloudflare Pages project "ar-map-proto").
+  # Runs only for main, after the tests. Needs the repo secret CLOUDFLARE_API_TOKEN
+  # (permission: Account > Cloudflare Pages > Edit); without it the deploy is skipped with a notice.
+  # The account id is not a secret; a repo variable CLOUDFLARE_ACCOUNT_ID overrides it.
+  deploy-pages:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency: deploy-pages
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: ar-map-web-${{ github.sha }}
+          path: web
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID || '03c259792720e88cb080b031e9e29810' }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "::notice::CLOUDFLARE_API_TOKEN is not set: skipping the Cloudflare Pages deploy"
+            exit 0
+          fi
+          npx --yes wrangler@4 pages deploy web --project-name ar-map-proto --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=true

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MarkerDriftMonitor, activeBindings, bindMarker, relocalize, setStatus, type MarkerBinding, type MarkerObservation } from '../src/bindings.ts';
+import { MarkerDriftMonitor, activeBindings, bindMarker, maximalCliques, relocalize, setStatus, type MarkerBinding, type MarkerObservation } from '../src/bindings.ts';
 import { compose, norm, qFromYaw, sub, type Pose } from '../src/math.ts';
 
 const T = '2026-12-11T10:00:00Z';
@@ -83,6 +83,144 @@ describe('relocalize', () => {
       expect(r.used).toEqual([{ markerId: 1, version: 2 }]);
       expect(r.sizeMismatch).toEqual([{ markerId: 3, version: 1 }]);
     }
+  });
+});
+
+/** Four markers: A(1), B(2), C(3), D(4). */
+function room4(): MarkerBinding[] {
+  return bindMarker(room(), { markerId: 4, sizeM: 0.17, surface: 'floor', roomFromMarker: flat(2, -3, 0.2) }, T).bindings;
+}
+const byId = (bs: MarkerBinding[], id: number) => bs.find((b) => b.markerId === id && b.status !== 'retired')!;
+/** Observation of `b` as if the whole room sat at `shift` instead (marker moved rigidly with others). */
+function observeShifted(b: MarkerBinding, dx: number): MarkerObservation {
+  const moved = compose(flat(dx, 0, 0), b.roomFromMarker);
+  return observe(b, moved);
+}
+
+describe('relocalize: consensus regressions (uncertainty-v1 §Marker consensus)', () => {
+  it('duplicate marker ids cannot inflate the vote', () => {
+    const bs = room();
+    const movedB = flat(2.4, 0.3, 0.5);
+    // Old behaviour: B twice agreed with itself → group of 2 → "verified" moved frame.
+    const r = relocalize(bs, [observe(bs[1]!, movedB), observe(bs[1]!, movedB), observe(bs[0]!)]);
+    expect(r.rejected).toEqual([{ markerId: 2, reason: 'duplicate-observation' }]);
+    expect(r.kind).toBe('ok');
+    if (r.kind !== 'ok') return;
+    expect(r.consistency).toBe('unverified');
+    expect(r.used).toEqual([{ markerId: 1, version: 1 }]);
+    expect(norm(sub(r.sessionFromRoom.t, sessionFromRoom.t))).toBeLessThan(1e-9);
+  });
+
+  it('duplicate ids only → none, never verified', () => {
+    const bs = room();
+    const r = relocalize(bs, [observe(bs[0]!), observe(bs[0]!)]);
+    expect(r.kind).toBe('none');
+    expect(r.rejected).toEqual([{ markerId: 1, reason: 'duplicate-observation' }]);
+  });
+
+  it('two non-retired bindings of one id are ambiguous and excluded', () => {
+    const bs = [...room(), { ...room()[1]!, version: 7 }];
+    const r = relocalize(bs, [observe(bs[0]!), observe(bs[1]!), observe(bs[2]!)]);
+    expect(r.rejected).toEqual([{ markerId: 2, reason: 'ambiguous-binding' }]);
+    expect(r.kind === 'ok' && r.used.map((u) => u.markerId)).toEqual([1, 3]);
+  });
+
+  it('A~B, B~C but A≁C (chain) is not a group around B → tie conflict', () => {
+    const bs = room();
+    // A at -3 cm, B exact, C at +3 cm: neighbours within 5 cm, A–C 6 cm apart.
+    const r = relocalize(bs, [observeShifted(bs[0]!, -0.03), observe(bs[1]!), observeShifted(bs[2]!, 0.03)]);
+    expect(r.kind).toBe('conflict');
+    if (r.kind === 'conflict') expect(r.reason).toBe('tie');
+  });
+
+  it('chain plus a fourth agreeing marker resolves to the unique largest clique', () => {
+    const bs = room4();
+    const r = relocalize(bs, [observeShifted(bs[0]!, -0.03), observe(bs[1]!), observeShifted(bs[2]!, 0.03), observe(byId(bs, 4))]);
+    // Cliques: {A,B,D}? A–D 3 cm ok → {A,B,D} and {B,C,D}: equal size → still a tie.
+    expect(r.kind).toBe('conflict');
+    const r2 = relocalize(bs, [observeShifted(bs[0]!, -0.03), observe(bs[1]!), observeShifted(bs[2]!, 0.06), observe(byId(bs, 4))]);
+    expect(r2.kind).toBe('ok');
+    if (r2.kind === 'ok') {
+      expect(r2.used.map((u) => u.markerId)).toEqual([1, 2, 4]);
+      expect(r2.outliers.map((o) => o.markerId)).toEqual([3]);
+      expect(r2.consistency).toBe('consistent');
+    }
+  });
+
+  it('equal-size incompatible clusters → conflict, independent of input order', () => {
+    const bs = room4();
+    const obs = [observe(bs[0]!), observe(bs[1]!), observeShifted(bs[2]!, 0.5), observeShifted(byId(bs, 4), 0.5)];
+    for (const o of [obs, [...obs].reverse(), [obs[2]!, obs[0]!, obs[3]!, obs[1]!]]) {
+      const r = relocalize(bs, o);
+      expect(r.kind).toBe('conflict');
+      if (r.kind === 'conflict') expect(r.reason).toBe('tie');
+    }
+  });
+
+  it('all-suspect agreement cannot relocalize', () => {
+    let bs = room();
+    bs = setStatus(setStatus(bs, 1, 1, 'suspect'), 2, 1, 'suspect');
+    const r = relocalize(bs, [observe(bs[0]!), observe(bs[1]!)]);
+    expect(r.kind).toBe('conflict');
+    if (r.kind === 'conflict') expect(r.reason).toBe('suspect-only');
+  });
+
+  it('an all-suspect cluster does not outvote an active marker, nor tie with it', () => {
+    let bs = room();
+    bs = setStatus(setStatus(bs, 2, 1, 'suspect'), 3, 1, 'suspect');
+    // B and C were moved together (agree with each other), A is in place.
+    const r = relocalize(bs, [observe(bs[0]!), observeShifted(bs[1]!, 0.5), observeShifted(bs[2]!, 0.5)]);
+    expect(r.kind).toBe('conflict');
+    if (r.kind === 'conflict') expect(r.reason).toBe('suspect-only');
+  });
+
+  it('one active + one suspect agreeing → ok but unverified', () => {
+    const bs = setStatus(room(), 2, 1, 'suspect');
+    const r = relocalize(bs, [observe(bs[0]!), observe(bs[1]!)]);
+    expect(r.kind).toBe('ok');
+    if (r.kind === 'ok') {
+      expect(r.consistency).toBe('unverified');
+      expect(r.verified).toBe(false);
+    }
+  });
+
+  it('invalid poses are rejected, not averaged', () => {
+    const bs = room();
+    const bad: MarkerObservation = { ...observe(bs[1]!), sessionFromMarker: { t: [NaN, 0, 0], q: [0, 0, 0, 1] } };
+    const nonUnit: MarkerObservation = { ...observe(bs[2]!), sessionFromMarker: { t: [0, 0, 0], q: [0, 0, 0, 2] } };
+    const r = relocalize(bs, [observe(bs[0]!), bad, nonUnit]);
+    expect(r.rejected).toEqual([
+      { markerId: 2, reason: 'invalid-pose' },
+      { markerId: 3, reason: 'invalid-pose' },
+    ]);
+    expect(r.kind === 'ok' && r.consistency).toBe('unverified');
+  });
+
+  it('result does not depend on observation order (random permutations)', () => {
+    const bs = room4();
+    const obs = [observe(bs[0]!), observeShifted(bs[1]!, 0.3), observe(bs[2]!), observe(byId(bs, 4))];
+    const ref = relocalize(bs, obs);
+    let seed = 7;
+    const rnd = () => ((seed = (seed * 1103515245 + 12345) % 2 ** 31) / 2 ** 31);
+    for (let k = 0; k < 20; k++) {
+      const p = [...obs].sort(() => rnd() - 0.5);
+      const r = relocalize(bs, p);
+      expect(r.kind).toBe(ref.kind);
+      if (r.kind === 'ok' && ref.kind === 'ok') {
+        expect([...r.used].sort((a, b) => a.markerId - b.markerId)).toEqual([...ref.used].sort((a, b) => a.markerId - b.markerId));
+        expect(norm(sub(r.sessionFromRoom.t, ref.sessionFromRoom.t))).toBeLessThan(1e-12);
+      }
+    }
+  });
+});
+
+describe('maximalCliques', () => {
+  it('finds triangles and does not merge a path', () => {
+    const edges = new Set(['0-1', '1-2', '0-2', '2-3']);
+    const adj = (i: number, j: number) => edges.has(`${Math.min(i, j)}-${Math.max(i, j)}`);
+    expect(maximalCliques(4, adj).sort()).toEqual([[0, 1, 2], [2, 3]].sort());
+    const path = new Set(['0-1', '1-2']);
+    expect(maximalCliques(3, (i, j) => path.has(`${Math.min(i, j)}-${Math.max(i, j)}`)).sort()).toEqual([[0, 1], [1, 2]].sort());
   });
 });
 

@@ -12,7 +12,8 @@
  *  3. explicit versions: re-binding a moved marker creates version n+1 and
  *     retires version n, so measurements and anchors stay traceable to the
  *     binding they used.
- * A single-marker relocalization is reported as `verified: false`.
+ * A single-marker relocalization is reported as `consistency: 'unverified'`.
+ * Consensus rules follow docs/contracts/uncertainty-v1.md §Marker consensus.
  *
  * All poses are gravity-aligned (rotation about +Y only), see surface.ts
  * `gravityFrameOfMarker`.
@@ -129,62 +130,184 @@ export interface Outlier extends UsedBinding {
   posM: number;
   yawDeg: number;
 }
+/**
+ * Observations excluded before the vote:
+ *  - duplicate-observation: the same printed id seen more than once in one
+ *    input (two prints of one id, or a caller bug) — the physical instance is
+ *    unknown, so none of them may vote (uncertainty-v1 §Marker consensus);
+ *  - ambiguous-binding: more than one non-retired binding for the id;
+ *  - invalid-pose: non-finite translation or non-unit quaternion;
+ *  - size: printed size differs from the binding (also in `sizeMismatch`).
+ */
+export type RejectReason = 'duplicate-observation' | 'ambiguous-binding' | 'invalid-pose' | 'size';
+export interface Rejected {
+  markerId: number;
+  reason: RejectReason;
+}
+/**
+ * `consistent`: ≥ 2 ACTIVE bindings of distinct markers agree pairwise.
+ * This is consistency evidence, not authentication (sdk-v1 PoseEstimate).
+ * `unverified`: a single marker, or a group whose agreement relies on
+ * suspect bindings.
+ */
+export type Consistency = 'consistent' | 'unverified';
+/**
+ * Why a relocalization was refused:
+ *  - disagree: no two candidates agree;
+ *  - tie: two or more equally large, mutually incompatible groups (also the
+ *    A~B, B~C, A≁C chain) — choosing one would depend on input order;
+ *  - suspect-only: the only agreement comes from suspect bindings.
+ */
+export type ConflictReason = 'disagree' | 'tie' | 'suspect-only';
 
 export type RelocOutcome =
-  | { kind: 'ok'; sessionFromRoom: Pose; used: UsedBinding[]; verified: boolean; outliers: Outlier[]; sizeMismatch: UsedBinding[] }
-  | { kind: 'conflict'; used: UsedBinding[]; spreadM: number; sizeMismatch: UsedBinding[] }
-  | { kind: 'none'; sizeMismatch: UsedBinding[] };
+  | {
+      kind: 'ok';
+      sessionFromRoom: Pose;
+      used: UsedBinding[];
+      consistency: Consistency;
+      /** = consistency === 'consistent'; kept for bench schema v1. */
+      verified: boolean;
+      outliers: Outlier[];
+      sizeMismatch: UsedBinding[];
+      rejected: Rejected[];
+    }
+  | { kind: 'conflict'; reason: ConflictReason; used: UsedBinding[]; spreadM: number; sizeMismatch: UsedBinding[]; rejected: Rejected[] }
+  | { kind: 'none'; sizeMismatch: UsedBinding[]; rejected: Rejected[] };
+
+/** Bound on candidates entering the clique search (more is rejected, not truncated silently). */
+export const MAX_OBSERVATIONS = 32;
+
+export function isValidPose(p: Pose): boolean {
+  if (!p || !Array.isArray(p.t) || !Array.isArray(p.q) || p.t.length !== 3 || p.q.length !== 4) return false;
+  if (![...p.t, ...p.q].every(Number.isFinite)) return false;
+  return Math.abs(Math.hypot(...p.q) - 1) <= 1e-6;
+}
 
 /**
- * Relocalize a room from the markers seen now.
- *  - 0 usable observations → none;
- *  - 1 → ok, verified = false (a moved marker cannot be detected);
- *  - ≥ 2 → largest mutually consistent group; ≥ 2 members → ok, verified,
- *    the rest are outliers (candidates for `suspect`); otherwise conflict.
- * `suspect` bindings are used only to vote, never alone.
+ * All maximal cliques of an undirected graph (Bron–Kerbosch with pivoting).
+ * n ≤ MAX_OBSERVATIONS, so the worst case (3^(n/3)) stays small in practice.
+ */
+export function maximalCliques(n: number, adj: (i: number, j: number) => boolean): number[][] {
+  const nb: Set<number>[] = Array.from({ length: n }, () => new Set<number>());
+  for (let i = 0; i < n; i++)
+    for (let j = i + 1; j < n; j++)
+      if (adj(i, j)) {
+        nb[i]!.add(j);
+        nb[j]!.add(i);
+      }
+  const out: number[][] = [];
+  const bk = (r: number[], p: Set<number>, x: Set<number>) => {
+    if (p.size === 0 && x.size === 0) {
+      out.push([...r].sort((a, b) => a - b));
+      return;
+    }
+    let pivot = -1;
+    let best = -1;
+    for (const u of [...p, ...x]) {
+      let c = 0;
+      for (const v of p) if (nb[u]!.has(v)) c++;
+      if (c > best) {
+        best = c;
+        pivot = u;
+      }
+    }
+    for (const v of [...p]) {
+      if (pivot >= 0 && nb[pivot]!.has(v)) continue;
+      bk([...r, v], new Set([...p].filter((w) => nb[v]!.has(w))), new Set([...x].filter((w) => nb[v]!.has(w))));
+      p.delete(v);
+      x.add(v);
+    }
+  };
+  bk([], new Set(Array.from({ length: n }, (_, i) => i)), new Set());
+  return out;
+}
+
+/**
+ * Relocalize a room from the markers seen now (uncertainty-v1 §Marker consensus):
+ *  1. reject duplicate ids, ambiguous bindings, invalid poses, wrong sizes;
+ *  2. 0 candidates → none; 1 → ok/unverified (suspect alone → conflict);
+ *  3. ≥ 2 → maximal cliques of the pairwise-agreement graph (every member
+ *     agrees with every other, not just with a centre); cliques without an
+ *     active binding are ignored; the unique largest clique of size ≥ 2 wins,
+ *     an equal-size rival → conflict 'tie'. `consistent` needs ≥ 2 active
+ *     members; the remaining candidates are outliers.
  */
 export function relocalize(bs: readonly MarkerBinding[], obs: readonly MarkerObservation[], tol: Tolerance = DEFAULT_TOLERANCE): RelocOutcome {
   const sizeMismatch: UsedBinding[] = [];
+  const rejected: Rejected[] = [];
+  const count = new Map<number, number>();
+  for (const o of obs) count.set(o.markerId, (count.get(o.markerId) ?? 0) + 1);
   const cands: { b: MarkerBinding; frame: Pose }[] = [];
+  const seen = new Set<number>();
   for (const o of obs) {
-    const b = bs.find((x) => x.markerId === o.markerId && x.status !== 'retired');
-    if (!b) continue;
+    if (seen.has(o.markerId)) continue;
+    seen.add(o.markerId);
+    const live = bs.filter((x) => x.markerId === o.markerId && x.status !== 'retired');
+    if (live.length === 0) continue;
+    if (count.get(o.markerId)! > 1) {
+      rejected.push({ markerId: o.markerId, reason: 'duplicate-observation' });
+      continue;
+    }
+    if (live.length > 1) {
+      rejected.push({ markerId: o.markerId, reason: 'ambiguous-binding' });
+      continue;
+    }
+    const b = live[0]!;
+    if (!isValidPose(o.sessionFromMarker) || !isValidPose(b.roomFromMarker) || !Number.isFinite(o.sizeM)) {
+      rejected.push({ markerId: o.markerId, reason: 'invalid-pose' });
+      continue;
+    }
     if (Math.abs(o.sizeM - b.sizeM) / b.sizeM > tol.sizeRel) {
       sizeMismatch.push({ markerId: b.markerId, version: b.version });
+      rejected.push({ markerId: o.markerId, reason: 'size' });
       continue;
     }
     cands.push({ b, frame: candidateFrame(b, o) });
   }
+  if (cands.length > MAX_OBSERVATIONS) throw new RangeError(`too many markers in one frame (> ${MAX_OBSERVATIONS})`);
   const id = (c: { b: MarkerBinding }) => ({ markerId: c.b.markerId, version: c.b.version });
-  if (cands.length === 0) return { kind: 'none', sizeMismatch };
+  const isActive = (j: number) => cands[j]!.b.status === 'active';
+  if (cands.length === 0) return { kind: 'none', sizeMismatch, rejected };
   if (cands.length === 1) {
     const c = cands[0]!;
-    if (c.b.status === 'suspect') return { kind: 'conflict', used: [id(c)], spreadM: 0, sizeMismatch };
-    return { kind: 'ok', sessionFromRoom: c.frame, used: [id(c)], verified: false, outliers: [], sizeMismatch };
+    if (c.b.status !== 'active') return { kind: 'conflict', reason: 'suspect-only', used: [id(c)], spreadM: 0, sizeMismatch, rejected };
+    return { kind: 'ok', sessionFromRoom: c.frame, used: [id(c)], consistency: 'unverified', verified: false, outliers: [], sizeMismatch, rejected };
   }
+  // Compare candidates at every marker that takes part (anchor-target proxy).
   const pts = cands.map((c) => c.b.roomFromMarker.t);
   const agree = (i: number, j: number) => {
     const d = disagreement(cands[i]!.frame, cands[j]!.frame, pts);
     return d.posM <= tol.posM && d.yawDeg <= tol.yawDeg;
   };
-  let best: number[] = [];
-  for (let i = 0; i < cands.length; i++) {
-    const group = cands.map((_, j) => j).filter((j) => j === i || agree(i, j));
-    // Prefer bigger groups, then groups with more active (non-suspect) members.
-    const score = (g: number[]) => g.length * 100 + g.filter((j) => cands[j]!.b.status === 'active').length;
-    if (score(group) > score(best)) best = group;
+  let spreadM = 0;
+  for (let i = 0; i < cands.length; i++)
+    for (let j = i + 1; j < cands.length; j++) spreadM = Math.max(spreadM, disagreement(cands[i]!.frame, cands[j]!.frame, pts).posM);
+  const all = cands.map(id);
+  const cliques = maximalCliques(cands.length, agree).filter((g) => g.length >= 2);
+  const trusted = cliques.filter((g) => g.some(isActive));
+  if (trusted.length === 0) {
+    return { kind: 'conflict', reason: cliques.length ? 'suspect-only' : 'disagree', used: all, spreadM, sizeMismatch, rejected };
   }
-  if (best.length < 2) {
-    let spreadM = 0;
-    for (let i = 0; i < cands.length; i++)
-      for (let j = i + 1; j < cands.length; j++) spreadM = Math.max(spreadM, disagreement(cands[i]!.frame, cands[j]!.frame, pts).posM);
-    return { kind: 'conflict', used: cands.map(id), spreadM, sizeMismatch };
-  }
-  const frame = meanFrame(best.map((j) => cands[j]!.frame));
+  const top = Math.max(...trusted.map((g) => g.length));
+  const best = trusted.filter((g) => g.length === top);
+  if (best.length > 1) return { kind: 'conflict', reason: 'tie', used: all, spreadM, sizeMismatch, rejected };
+  const group = best[0]!;
+  const frame = meanFrame(group.map((j) => cands[j]!.frame));
   const outliers: Outlier[] = cands
-    .filter((_, j) => !best.includes(j))
+    .filter((_, j) => !group.includes(j))
     .map((c) => ({ ...id(c), ...disagreement(frame, c.frame, [c.b.roomFromMarker.t]) }));
-  return { kind: 'ok', sessionFromRoom: frame, used: best.map((j) => id(cands[j]!)), verified: true, outliers, sizeMismatch };
+  const consistency: Consistency = group.filter(isActive).length >= 2 ? 'consistent' : 'unverified';
+  return {
+    kind: 'ok',
+    sessionFromRoom: frame,
+    used: group.map((j) => id(cands[j]!)),
+    consistency,
+    verified: consistency === 'consistent',
+    outliers,
+    sizeMismatch,
+    rejected,
+  };
 }
 
 /**

@@ -49,6 +49,12 @@ interface Attempt {
 export class RoomController {
   room: StoredRoom | null;
   frame: Pose | null = null;
+  /**
+   * What established `frame`: the R1/R2 marks, or a set of markers (and
+   * whether they were mutually consistent). A suspect marker is restored only
+   * by evidence independent of itself (uncertainty-v1 §Marker consensus).
+   */
+  private frameFrom: { kind: 'marks' } | { kind: 'markers'; ids: Set<number>; consistent: boolean } | null = null;
   marks: { R1?: Vec3; R2?: Vec3 } = {};
   private attempt: Attempt | null = null;
   private relocalizedThisPage = false;
@@ -79,6 +85,7 @@ export class RoomController {
   onSessionStart(nowMs: number): void {
     this.sessionsThisPage++;
     this.frame = null;
+    this.frameFrom = null;
     this.marks = {};
     this.tapSeries = null;
     this.loop = null;
@@ -100,6 +107,7 @@ export class RoomController {
     if (!this.room) return fail('no room yet: mark R1 and R2 first');
     this.closeAttemptIfOpen('abandoned');
     this.frame = null;
+    this.frameFrom = null;
     this.marks = {};
     this.startAttempt('same-session', nowMs);
     return ok('re-register: mark R1 and R2 again');
@@ -129,6 +137,7 @@ export class RoomController {
     }
     const baseline = horizontalNorm(sub(R2, R1));
     this.frame = frame;
+    this.frameFrom = { kind: 'marks' };
     if (!this.room) {
       this.room = {
         schema: STORE_SCHEMA,
@@ -191,6 +200,7 @@ export class RoomController {
         anchors: [],
       };
       this.frame = first.sessionFromMarker;
+      this.frameFrom = { kind: 'markers', ids: new Set([first.markerId]), consistent: false };
       this.store.save(this.room);
       return ok(`room "${this.roomId}" created on marker #${binding.markerId} v${binding.version}. Press "re-register" before measuring.`);
     }
@@ -203,13 +213,17 @@ export class RoomController {
       return null;
     }
     if (r.kind === 'conflict') {
-      return fail(
-        `markers ${r.used.map((m) => `#${m.markerId}`).join(', ')} disagree by up to ${(r.spreadM * 100).toFixed(0)} cm: one of them was moved. Show a third marker or re-bind.`,
-      );
+      const ids = r.used.map((m) => `#${m.markerId}`).join(', ');
+      if (r.reason === 'suspect-only') return fail(`markers ${ids} are suspect: they cannot relocalize the room without an active marker. Show another marker or re-bind.`);
+      if (r.reason === 'tie') return fail(`markers ${ids} form equally large groups that disagree (up to ${(r.spreadM * 100).toFixed(0)} cm): cannot tell which was moved. Show another marker or re-bind.`);
+      return fail(`markers ${ids} disagree by up to ${(r.spreadM * 100).toFixed(0)} cm: one of them was moved. Show a third marker or re-bind.`);
     }
     this.frame = r.sessionFromRoom;
-    for (const o of r.outliers) this.room.markers = setStatus(this.room.markers, o.markerId, o.version, 'suspect');
-    if (r.outliers.length) this.store.save(this.room);
+    this.frameFrom = { kind: 'markers', ids: new Set(r.used.map((u) => u.markerId)), consistent: r.consistency === 'consistent' };
+    // Only a consistent consensus (≥ 2 active markers) may demote another marker.
+    const demote = r.consistency === 'consistent' ? r.outliers : [];
+    for (const o of demote) this.room.markers = setStatus(this.room.markers, o.markerId, o.version, 'suspect');
+    if (demote.length) this.store.save(this.room);
     if (this.attempt && !this.attempt.done) {
       this.attempt.done = true;
       this.attempt.success = true;
@@ -230,10 +244,14 @@ export class RoomController {
     }
     const used = r.used.map((m) => `#${m.markerId} v${m.version}`).join(', ');
     let msg = `relocalized by marker ${used}`;
-    if (!r.verified) msg += ' — single marker, not verified: if it was moved, the whole room moved with it';
-    if (r.outliers.length) {
-      msg += `. Marker ${r.outliers.map((o) => `#${o.markerId} (off by ${(o.posM * 100).toFixed(0)} cm, ${o.yawDeg.toFixed(1)}°)`).join(', ')} marked suspect`;
+    if (!r.verified) {
+      msg += r.used.length === 1 ? ' — single marker, not verified: if it was moved, the whole room moved with it' : ' — not verified: the agreement relies on a suspect marker';
     }
+    if (r.outliers.length) {
+      msg += `. Marker ${r.outliers.map((o) => `#${o.markerId} (off by ${(o.posM * 100).toFixed(0)} cm, ${o.yawDeg.toFixed(1)}°)`).join(', ')} ${demote.length ? 'marked suspect' : 'disagrees'}`;
+    }
+    const dup = r.rejected.filter((x) => x.reason === 'duplicate-observation');
+    if (dup.length) msg += `. Id ${dup.map((x) => `#${x.markerId}`).join(', ')} seen twice: ignored`;
     return ok(msg);
   }
 
@@ -261,7 +279,9 @@ export class RoomController {
   /**
    * While the room frame is known, compare each visible bound marker with
    * where it should be. A marker that keeps disagreeing is marked suspect
-   * (it was moved); a suspect one that agrees again is restored.
+   * (it was moved); a suspect one that agrees again is restored, but only
+   * when the room frame came from independent evidence (the R1/R2 marks, or
+   * a consistent group of other markers), never from itself.
    */
   checkMarkers(obs: readonly MarkerObservation[]): Result | null {
     if (!this.room || !this.frame) return null;
@@ -276,13 +296,20 @@ export class RoomController {
         this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'suspect');
         this.store.save(this.room);
         res = fail(`marker #${b.markerId} is ${(d.posM * 100).toFixed(0)} cm / ${d.yawDeg.toFixed(1)}° away from where it was bound: marked suspect. Re-bind it if it was moved on purpose.`);
-      } else if (d.state === 'consistent' && b.status === 'suspect') {
+      } else if (d.state === 'consistent' && b.status === 'suspect' && this.independentOf(b.markerId)) {
         this.room.markers = setStatus(this.room.markers, b.markerId, b.version, 'active');
         this.store.save(this.room);
         res = ok(`marker #${b.markerId} agrees with the room again: restored`);
       }
     }
     return res;
+  }
+
+  private independentOf(markerId: number): boolean {
+    const f = this.frameFrom;
+    if (!f) return false;
+    if (f.kind === 'marks') return true;
+    return f.consistent && !f.ids.has(markerId);
   }
 
   /** Update R1/R2 when the platform refines its map (XRAnchor poses). Does not create records. */
@@ -293,6 +320,7 @@ export class RoomController {
     if (this.marks.R1 && this.marks.R2) {
       try {
         this.frame = frameFromTwoFloorPoints(this.marks.R1, this.marks.R2);
+        this.frameFrom = { kind: 'marks' };
       } catch {
         /* keep previous frame */
       }
@@ -436,6 +464,7 @@ export class RoomController {
     this.store.deleteRoom(this.roomId);
     this.room = null;
     this.frame = null;
+    this.frameFrom = null;
     this.marks = {};
     this.attempt = null;
   }

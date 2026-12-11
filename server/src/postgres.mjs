@@ -19,9 +19,10 @@ export async function verifyDbRole(pool,expected){
  pg_has_role(current_user,$1,'USAGE') AS allowed,
  pg_has_role(current_user,$2,'MEMBER') AS other_role,
  pg_has_role(current_user,'ar_map_owner','MEMBER') AS owner_role,
+ EXISTS(SELECT 1 FROM pg_roles p WHERE p.rolname='ar_map_control' AND pg_has_role(current_user,p.oid,'MEMBER')) AS control_role,
  (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls) AS elevated,
  has_table_privilege(current_user,'ar_map.sessions','SELECT,INSERT,UPDATE,DELETE,TRUNCATE') AS direct_table
  FROM pg_roles WHERE rolname=current_user`,[expected,forbidden]);
  const a=r.rows[0];
- if(r.rows.length!==1||!a.direct_login||!a.allowed||a.other_role||a.owner_role||a.elevated||a.direct_table)throw Error('UNSAFE_DATABASE_ROLE');
+ if(r.rows.length!==1||!a.direct_login||!a.allowed||a.other_role||a.owner_role||a.control_role||a.elevated||a.direct_table)throw Error('UNSAFE_DATABASE_ROLE');
 }

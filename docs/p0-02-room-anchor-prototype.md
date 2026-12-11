@@ -59,8 +59,8 @@ E|e|² = σ² · [1 + 2z²/L² + (1 − x/L)² + x²/L²]
 | Платформа | Статус для прототипа | Источник |
 | --- | --- | --- |
 | Chrome на Android с ARCore | Основная цель: `immersive-ar`, `hit-test`, `local-floor`, опционально `anchors`, `dom-overlay` | [caniuse: WebXR Anchors](https://caniuse.com/wf-webxr-anchors) |
-| Samsung Galaxy A51 | В списке ARCore есть «Samsung Galaxy A51» без Depth API и «Galaxy A51 5G» с Depth API. Нужно подтвердить на SM-A515F | [ARCore supported devices](https://developers.google.com/ar/devices) |
-| Redmi Note 13 Pro | **В списке ARCore не найден** (есть только Note 13 Pro+). Скорее всего, `immersive-ar` недоступен. Прототип покажет это в отчёте возможностей; режим фиксируется как неподдерживаемый (ворота G1) | там же, копия страницы от 2026-10-28 |
+| Samsung Galaxy A51 (не 5G, подтверждено пользователем 2026-12-11) | В списке ARCore есть, без Depth API. Основное устройство для прогона | [ARCore supported devices](https://developers.google.com/ar/devices) |
+| Redmi Note 13 Pro 4G (подтверждено 2026-12-11) | **В списке ARCore нет** (есть только Note 13 Pro+). `immersive-ar` в Chrome, скорее всего, недоступен. Прототип зафиксирует это в отчёте возможностей как неподдерживаемый режим (ворота G1). Пользователь подтвердил: для этого телефона нужен другой способ трекинга, см. [контекст](context/virtual-world-summary.md#открытый-вопрос-трекинг-без-arcore) | там же, копия страницы от 2026-10-28 |
 | iOS Safari | WebXR нет. Прототип сообщает об этом и не падает | docs/open-questions.md |
 | Android XR (Chrome) | Есть hit-test, anchors, depth. Не цель P0-02 | [Android XR: WebXR](https://developer.android.com/develop/xr/web) |
 
@@ -95,7 +95,7 @@ npm run build                       # проверка сборки
 
 ## Следующие шаги
 
-1. Прогон протокола на Galaxy A51, фиксация возможностей Redmi Note 13 Pro.
+1. Прогон протокола на Galaxy A51, фиксация возможностей Redmi Note 13 Pro 4G (ожидаем «AR недоступен»).
 2. Релокализатор по печатному маркеру через `camera-access` с тем же интерфейсом и тем же стендом.
 3. Нативный ARCore или Unity AR Foundation для устройств без WebXR, чтобы сравнить трекинг на одном телефоне.
 4. Свои отпечатки (ORB) — после выбора языка ядра (docs/open-questions.md).

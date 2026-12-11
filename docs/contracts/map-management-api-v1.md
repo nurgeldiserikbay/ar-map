@@ -1,0 +1,5 @@
+# Map management HTTP v1
+POST /v1/spaces/{spaceId}/maps/{mapId}/review: {candidateId,accept:boolean}.
+POST .../publish: {candidateId,expectedRevision:string|null,expectedGeneration:nonnegative safe integer}.
+POST .../rollback: {targetRevision,expectedRevision,expectedGeneration}.
+All require bearer, UTF-8 JSON, max 4096 bytes, no actor/role input. Responses 200; generation returned decimal string. 403 policy denial, 409 stale/conflict. Revision ID generated on server. Mutations are not retry-idempotent yet: after ambiguous network failure re-read head; review retry may conflict. No automatic publishing. Reviewer decision is not independent geometry verification; production requires evidence-based review and signed service policy. Session/project/space/consent/child checks in SQL, repeated after map lock. Publish and rollback verify stored SHA-256; old revisions without payload cannot be exposed. DB functions are still trusted-service invoker functions, not a public SQL interface. Restricted service grants, session issuance, audit of review decisions, actual HTTP-to-PostgreSQL integration, deadlines for DB and production deployment remain open.

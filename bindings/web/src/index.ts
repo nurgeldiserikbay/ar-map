@@ -66,6 +66,12 @@ export interface ArMapCore {
    * Returns new arrays; the inputs are not modified.
    */
   bundleAdjust(p: BaFlatProblem): BaFlatResult;
+  /**
+   * Per-frame vision kernels (core/include/ar_map/vision.h) over a persistent
+   * workspace in WASM memory: image pyramids are uploaded once per frame and
+   * affine templates live there between frames, so each stage is one call.
+   */
+  createVisionWorkspace(o: VisionWorkspaceOptions): VisionWorkspace;
   /** Bytes of WASM linear memory (constant for the life of the instance). */
   memoryBytes(): number;
 }
@@ -92,6 +98,59 @@ export interface BaFlatResult {
   cost: number;
   iterations: number;
   outliers: number;
+}
+
+export interface GrayLevel {
+  w: number;
+  h: number;
+  d: Float32Array;
+}
+
+export interface VisionWorkspaceOptions {
+  /** Largest level-0 image, pixels (w·h). */
+  maxPixels: number;
+  /** Image slots (pyramids kept in WASM memory), default 3. */
+  imageSlots?: number;
+  /** Affine template window half size (src/klt.ts AffineTemplate r). */
+  tplRadius: number;
+  /** Template records kept at once. */
+  tplCapacity: number;
+}
+
+export interface KltFlatOptions {
+  radius: number;
+  iterations: number;
+  maxResidual: number;
+  /** +Infinity disables the forward–backward check. */
+  maxFbPx: number;
+  minEigen: number;
+}
+
+export interface VisionWorkspace {
+  readonly tplRadius: number;
+  readonly tplCapacity: number;
+  /** Copy a pyramid (level 0 first) into an image slot. */
+  setImage(slot: number, levels: readonly GrayLevel[]): void;
+  /** out[4n] = x, y, residual, fb; ok[n]. */
+  kltTrack(prevSlot: number, nextSlot: number, pts: Float64Array, guesses: Float64Array, o: KltFlatOptions): { out: Float64Array; ok: Uint8Array };
+  /** Build templates from level 0 of an image slot at xy[2n] into template slots. */
+  tplInit(imageSlot: number, xy: Float64Array, slots: Int32Array): void;
+  /** Whether a template record is usable (its normal matrix was invertible). */
+  tplOk(slot: number): boolean;
+  /** out[3n] = x, y, residual; ok[n]. Updates the records (warp, brightness). */
+  tplAlign(imageSlot: number, xy: Float64Array, slots: Int32Array, maxResidual: number, iterations: number): { out: Float64Array; ok: Uint8Array };
+  /** Corners x, y, score (best first) on level 0 of an image slot. */
+  detectCorners(imageSlot: number, o: { cell: number; radius: number; minScore: number; border: number; max: number }, occupied: Uint8Array | null): Float64Array;
+  /** Robust Gauss–Newton pose refinement. X[3n], p[2n], w[n], init[12] = R (row-major) then t. */
+  pnpRefine(
+    K: ArrayLike<number>,
+    X: Float64Array,
+    p: Float64Array,
+    w: Float64Array,
+    init: Float64Array,
+    o: { iterations: number; huberPx: number; inlierPx: number },
+  ): { T: Float64Array; inliers: Uint8Array; H: Float64Array; nInliers: number; rmsPx: number; conditioning: number; relStd1px: number };
+  dispose(): void;
 }
 
 export interface LoadOptions {
@@ -286,6 +345,156 @@ function makeCore(m: ArMapCoreModule, abiVersion: number): ArMapCore {
         m._free(block);
       }
     },
+    createVisionWorkspace: (o) => makeVisionWorkspace(m, o, check),
     memoryBytes: () => m.HEAPU8.byteLength,
+  };
+}
+
+const MAX_LEVELS = 8;
+
+function makeVisionWorkspace(m: ArMapCoreModule, o: VisionWorkspaceOptions, check: (fn: string, code: number) => void): VisionWorkspace {
+  const nSlots = o.imageSlots ?? 3;
+  // A pyramid of 2× box levels holds < 4/3 of level 0.
+  const slotFloats = Math.ceil((o.maxPixels * 4) / 3) + 64;
+  const recSize = m._ar_tpl_record_size(o.tplRadius);
+  const imgBase = m._malloc(nSlots * slotFloats * 4);
+  const dimsBase = m._malloc(nSlots * MAX_LEVELS * 2 * 4);
+  const slab = m._malloc(o.tplCapacity * recSize * 8);
+  if (!imgBase || !dimsBase || !slab) {
+    for (const p of [imgBase, dimsBase, slab]) if (p) m._free(p);
+    throw new ArCoreError('createVisionWorkspace', 'RANGE', 2);
+  }
+  const levels = new Int32Array(nSlots);
+  const imgPtr = (s: number) => imgBase + s * slotFloats * 4;
+  const dimsPtr = (s: number) => dimsBase + s * MAX_LEVELS * 8;
+  // Per-call arrays: one block that only grows.
+  let scratch = 0;
+  let scratchBytes = 0;
+  const ensure = (bytes: number) => {
+    if (bytes <= scratchBytes) return scratch;
+    if (scratch) m._free(scratch);
+    scratchBytes = Math.max(bytes, 2 * scratchBytes, 64 * 1024);
+    scratch = m._malloc(scratchBytes);
+    if (!scratch) {
+      scratchBytes = 0;
+      throw new ArCoreError('vision', 'RANGE', 2);
+    }
+    return scratch;
+  };
+  /** Lay out arrays in the scratch block (8-byte aligned each); returns byte offsets. */
+  const layout = (sizes: number[]) => {
+    const offs: number[] = [];
+    let b = 0;
+    for (const n of sizes) {
+      offs.push(b);
+      b += Math.ceil(n / 8) * 8;
+    }
+    const base = ensure(b);
+    return offs.map((x) => base + x);
+  };
+  const putF64 = (ptr: number, a: ArrayLike<number>) => m.HEAPF64.set(a, ptr >> 3);
+  const level0 = (s: number) => {
+    if (!(s >= 0 && s < nSlots) || levels[s] === 0) throw new ArCoreError('vision', 'INVALID', 1);
+    const d = m.HEAP32.subarray(dimsPtr(s) >> 2, (dimsPtr(s) >> 2) + 2);
+    return { ptr: imgPtr(s), w: d[0]!, h: d[1]! };
+  };
+  const tplSlotsOk = (slots: Int32Array) => {
+    for (const s of slots) if (!(s >= 0 && s < o.tplCapacity)) throw new ArCoreError('vision', 'INVALID', 1);
+  };
+  return {
+    tplRadius: o.tplRadius,
+    tplCapacity: o.tplCapacity,
+    setImage(slot, lv) {
+      if (!(slot >= 0 && slot < nSlots) || lv.length < 1 || lv.length > MAX_LEVELS) throw new ArCoreError('setImage', 'INVALID', 1);
+      let off = 0;
+      for (const l of lv) off += l.w * l.h;
+      if (off > slotFloats || lv[0]!.w * lv[0]!.h > o.maxPixels) throw new ArCoreError('setImage', 'RANGE', 2);
+      let f = imgPtr(slot) >> 2;
+      const dims = m.HEAP32;
+      let di = dimsPtr(slot) >> 2;
+      for (const l of lv) {
+        if (l.d.length !== l.w * l.h) throw new ArCoreError('setImage', 'INVALID', 1);
+        m.HEAPF32.set(l.d, f);
+        f += l.w * l.h;
+        dims[di++] = l.w;
+        dims[di++] = l.h;
+      }
+      levels[slot] = lv.length;
+    },
+    kltTrack(a, b, pts, guesses, k) {
+      level0(a);
+      level0(b);
+      const n = pts.length / 2;
+      if (!Number.isInteger(n) || guesses.length !== pts.length) throw new ArCoreError('kltTrack', 'INVALID', 1);
+      const [pPts, pG, pOpt, pOut, pOk] = layout([16 * n, 16 * n, 40, 32 * n, n]);
+      putF64(pPts!, pts);
+      putF64(pG!, guesses);
+      putF64(pOpt!, [k.radius, k.iterations, k.maxResidual, k.maxFbPx, k.minEigen]);
+      check('kltTrack', m._ar_klt_track(imgPtr(a), dimsPtr(a), levels[a]!, imgPtr(b), dimsPtr(b), levels[b]!, n, pPts!, pG!, pOpt!, pOut!, pOk!));
+      return { out: m.HEAPF64.slice(pOut! >> 3, (pOut! >> 3) + 4 * n), ok: m.HEAPU8.slice(pOk!, pOk! + n) };
+    },
+    tplInit(s, xy, slots) {
+      const g = level0(s);
+      tplSlotsOk(slots);
+      const n = slots.length;
+      if (xy.length !== 2 * n) throw new ArCoreError('tplInit', 'INVALID', 1);
+      const [pXy, pSl] = layout([16 * n, 4 * n]);
+      putF64(pXy!, xy);
+      m.HEAP32.set(slots, pSl! >> 2);
+      check('tplInit', m._ar_tpl_init(g.ptr, g.w, g.h, o.tplRadius, n, pXy!, slab, pSl!));
+    },
+    tplOk(slot) {
+      return m.HEAPF64[(slab >> 3) + slot * recSize]! !== 0;
+    },
+    tplAlign(s, xy, slots, maxResidual, iterations) {
+      const g = level0(s);
+      tplSlotsOk(slots);
+      const n = slots.length;
+      if (xy.length !== 2 * n) throw new ArCoreError('tplAlign', 'INVALID', 1);
+      const [pXy, pSl, pOpt, pOut, pOk] = layout([16 * n, 4 * n, 16, 24 * n, n]);
+      putF64(pXy!, xy);
+      m.HEAP32.set(slots, pSl! >> 2);
+      putF64(pOpt!, [maxResidual, iterations]);
+      check('tplAlign', m._ar_tpl_align(g.ptr, g.w, g.h, o.tplRadius, n, pXy!, slab, pSl!, pOpt!, pOut!, pOk!));
+      return { out: m.HEAPF64.slice(pOut! >> 3, (pOut! >> 3) + 3 * n), ok: m.HEAPU8.slice(pOk!, pOk! + n) };
+    },
+    detectCorners(s, k, occupied) {
+      const g = level0(s);
+      const cap = Math.ceil(g.w / k.cell) * Math.ceil(g.h / k.cell);
+      const [pOpt, pOcc, pOut, pN] = layout([40, occupied ? occupied.length : 0, 24 * cap, 4]);
+      putF64(pOpt!, [k.cell, k.radius, k.minScore, k.border, k.max]);
+      if (occupied) m.HEAPU8.set(occupied, pOcc!);
+      check('detectCorners', m._ar_corners_detect(g.ptr, g.w, g.h, pOpt!, occupied ? pOcc! : 0, cap, pOut!, pN!));
+      const cnt = m.HEAP32[pN! >> 2]!;
+      return m.HEAPF64.slice(pOut! >> 3, (pOut! >> 3) + 3 * cnt);
+    },
+    pnpRefine(K, X, p, w, init, k) {
+      const n = w.length;
+      if (K.length !== 4 || X.length !== 3 * n || p.length !== 2 * n || init.length !== 12) throw new ArCoreError('pnpRefine', 'INVALID', 1);
+      const [pK, pX, pP, pW, pI, pOpt, pT, pH, pSt, pIn] = layout([32, 24 * n, 16 * n, 8 * n, 96, 24, 96, 288, 32, n]);
+      putF64(pK!, K);
+      putF64(pX!, X);
+      putF64(pP!, p);
+      putF64(pW!, w);
+      putF64(pI!, init);
+      putF64(pOpt!, [k.iterations, k.huberPx, k.inlierPx]);
+      check('pnpRefine', m._ar_pnp_refine(pK!, n, pX!, pP!, pW!, pI!, pOpt!, pT!, pIn!, pH!, pSt!));
+      const h = m.HEAPF64;
+      const st = pSt! >> 3;
+      return {
+        T: h.slice(pT! >> 3, (pT! >> 3) + 12),
+        inliers: m.HEAPU8.slice(pIn!, pIn! + n),
+        H: h.slice(pH! >> 3, (pH! >> 3) + 36),
+        nInliers: h[st]!,
+        rmsPx: h[st + 1]!,
+        conditioning: h[st + 2]!,
+        relStd1px: h[st + 3]!,
+      };
+    },
+    dispose() {
+      for (const p of [imgBase, dimsBase, slab, scratch]) if (p) m._free(p);
+      scratch = 0;
+      scratchBytes = 0;
+    },
   };
 }

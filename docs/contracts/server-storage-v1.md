@@ -1,0 +1,14 @@
+# Server storage v1 — implementation boundary
+Date: 2026-12-11. PostgreSQL 16 is the first storage baseline, not a deployed service. The SQL migration in server/db/001_map_storage.sql implements composite space/map identity, candidate quarantine and reviewer separation, immutable-by-service revision history, head generation, publish/rollback transactions and audit events. CI exercises SQL on PostgreSQL, not mocks. SQL tests use an isolated DB and roll back fixtures.
+
+## API service architecture
+Start as a modular monolith: authentication/session, space/project authorization, map ingestion, review/publish, anchor service, storage adapter, outbox worker. PostgreSQL source of truth; object store private, regional, encrypted; cache only after authorization, keyed by space/map/revision and policy version. No camera frames sent. Store validated exact bytes and digest; object key generated server-side, not trusted from client. Quarantine candidates, require independent reviewer and evidence; review authorization is NOT geometric validation. Background workers handle validation and optimization; never perform optimization in API transaction. Add PostGIS when geo candidate lookup is implemented. No deployment or external provider account creation in this iteration.
+
+## Trust boundary and limitations
+Migration is intentionally internal. Actor parameters must come from verified server session, never HTTP body. End-user access to DB forbidden; production service-role grants/RLS or security-definer hardening still required; current functions are invoker functions. SQL owner can alter tables: immutability is a service rule pending restricted grants and triggers. Review functions enforce role and reviewer separation but do not independently validate geometry, consent, project membership, child mode or region. Submission and read endpoints, idempotency records, blob staging/digest verification, deletion and retention are not implemented. Direct inserts in tests are trusted setup only. Revocation of space or membership must use compatible locking; project policy checks must be coordinated in same transaction before production. No claims of production-safe access control yet.
+
+## Next increments
+1. Trusted ingestion transaction with project + space ACL, child policy, strict body parser, idempotency and digest.
+2. HTTP contract with authentication, scoped read, draft submit, review, publish, rollback; safe error mapping and request deadlines.
+3. Object-store adapter and transactional outbox consumer, revocation/deletion, rate limits, audit retention.
+4. Concurrency tests across separate DB connections, privilege tests with restricted roles, load tests and metrics. Publish/rollback functions already lock the map head and increment generation to prevent stale writes/ABA; sequential SQL regression tests are not proof of race-free behavior.

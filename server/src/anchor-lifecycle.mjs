@@ -5,7 +5,7 @@ const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.te
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const safe=x=>Number.isSafeInteger(x)&&x>=0;
 const version=x=>typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x)&&BigInt(x)<=9223372036854775807n;
-async function query(db,sql,args){try{return await db.query(sql,args)}catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');if(e.code==='P0002')fail(404,'NOT_FOUND');if(e.code==='40001')fail(409,'CONFLICT');if(['22023','23514','23502','22003'].includes(e.code))fail(400,'REQUEST');fail(503,'UNAVAILABLE')}}
+async function query(db,sql,args){try{return await db.query(sql,args)}catch(e){if(e.code==='P0429')fail(429,'QUOTA_EXCEEDED');if(e.code==='42501')fail(403,'ACCESS_DENIED');if(e.code==='P0002')fail(404,'NOT_FOUND');if(e.code==='40001')fail(409,'CONFLICT');if(['22023','23514','23502','22003'].includes(e.code))fail(400,'REQUEST');fail(503,'UNAVAILABLE')}}
 export function anchorRecord(a,spaceId,mapId){
  const generation=String(a.generation),anchorVersion=String(a.anchor_version);
  if(![a.anchor_id,a.frame_id,a.created_revision,a.head_revision].every(id)||!/^\d{1,19}$/.test(generation)||!version(anchorVersion)||!validAnchorPose(a.pose_t,a.pose_q))fail(503,'INTEGRITY');

@@ -9,8 +9,8 @@ test('remote database enforces TLS, loopback development only',()=>{
  assert.throws(()=>poolConfig('postgresql://api@db.example.invalid/armap'),/INVALID_DATABASE_CONFIG/);
 });
 test('role guard rejects privilege escalation and wrong role',async()=>{
- const safe={direct_login:true,allowed:true,other_role:false,owner_role:false,elevated:false,direct_table:false};
+ const safe={direct_login:true,allowed:true,other_role:false,owner_role:false,control_role:false,elevated:false,direct_table:false};
  const db=rows=>({query:async()=>({rows})});
  await verifyDbRole(db([safe]),'ar_map_api');
- for(const delta of [{allowed:false},{other_role:true},{owner_role:true},{elevated:true},{direct_table:true},{direct_login:false}])await assert.rejects(verifyDbRole(db([{...safe,...delta}]),'ar_map_api'),/UNSAFE_DATABASE_ROLE/);
+ for(const delta of [{allowed:false},{other_role:true},{owner_role:true},{control_role:true},{elevated:true},{direct_table:true},{direct_login:false}])await assert.rejects(verifyDbRole(db([{...safe,...delta}]),'ar_map_api'),/UNSAFE_DATABASE_ROLE/);
 });

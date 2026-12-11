@@ -5,12 +5,18 @@ on:
     paths:
       - 'bench/**'
       - 'prototypes/**'
+      - 'core/**'
+      - 'bindings/web/**'
+      - 'tests/contracts/**'
       - '.github/workflows/p0-02-p0-04.yml'
   push:
     branches: [main]
     paths:
       - 'bench/**'
       - 'prototypes/**'
+      - 'core/**'
+      - 'bindings/web/**'
+      - 'tests/contracts/**'
       - '.github/workflows/p0-02-p0-04.yml'
   workflow_dispatch:
 
@@ -20,7 +26,10 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
+    env:
+      # Emscripten for the WASM build of core/ (bindings/web). Pinned: bump deliberately.
+      EMSDK_VERSION: 7.0.5
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -78,6 +87,34 @@ jobs:
       - name: visual-tracking — end-to-end in headless Chromium with a fake camera
         working-directory: prototypes/visual-tracking
         run: |
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: Emscripten ${{ env.EMSDK_VERSION }} (cached)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
+      - name: Emscripten — install and activate
+        run: |
+          d="$RUNNER_TEMP/emsdk"
+          if [ ! -x "$d/emsdk" ]; then
+            git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$d"
+            "$d/emsdk" install "$EMSDK_VERSION"
+          fi
+          "$d/emsdk" activate "$EMSDK_VERSION"
+          source "$d/emsdk_env.sh"
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+          echo "EMSDK=$EMSDK" >> "$GITHUB_ENV"
+          emcc --version | head -1
+      - name: core → WASM (bindings/web) — build, typecheck, test, page build, Chromium e2e
+        working-directory: bindings/web
+        run: |
+          npm ci
+          npm run build:wasm
+          npm run typecheck
+          npm test
+          npm run build
           npm install --no-save playwright@1.63.0
           npx playwright install --with-deps chromium
           npm run e2e

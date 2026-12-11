@@ -1,0 +1,58 @@
+import {createHash,randomUUID} from 'node:crypto';
+import {validateMapDraft,MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
+export class IngestionError extends Error {
+ constructor(status,code){super(code);this.status=status;this.code=code;}
+}
+const bad=(status,code)=>{throw new IngestionError(status,code)};
+const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
+// Bounded recursive JSON grammar; rejects duplicate decoded keys at every depth.
+// JSON.parse alone silently accepts duplicates. No unbounded nesting or token count.
+export function parseStrictJson(bytes){
+ if(!(bytes instanceof Uint8Array)||bytes.length===0||bytes.length>MAX_MAP_BYTES)bad(413,'BODY_SIZE');
+ let s;try{s=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}catch{bad(400,'UTF8')}
+ let i=0,tokens=0;
+ const ws=()=>{while(i<s.length&&/[ \t\r\n]/.test(s[i]))i++};
+ const err=()=>bad(400,'JSON');
+ function str(){
+  if(s[i++]!=='"')err();const start=i-1;
+  while(i<s.length){const c=s[i++];if(c==='"'){try{return JSON.parse(s.slice(start,i))}catch{err()}}
+   if(c==='\\'){if(i>=s.length)err();i++}else if(c.charCodeAt(0)<32)err()}
+  err();
+ }
+ function value(depth){
+  if(depth>16||++tokens>200000)bad(400,'JSON_LIMIT');ws();const c=s[i];
+  if(c==='{'){i++;ws();const keys=new Set();if(s[i]==='}'){i++;return}
+   for(;;){ws();const k=str();if(keys.has(k))bad(400,'DUPLICATE_KEY');keys.add(k);
+    ws();if(s[i++]!==':')err();value(depth+1);ws();const end=s[i++];if(end==='}')return;if(end!==',')err()}}
+  if(c==='['){i++;ws();if(s[i]===']'){i++;return}for(;;){value(depth+1);ws();const end=s[i++];if(end===']')return;if(end!==',')err()}}
+  if(c==='"'){str();return}
+  const re=/(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/y;re.lastIndex=i;
+  const m=re.exec(s);if(!m)err();i=re.lastIndex;
+ }
+ value(0);ws();if(i!==s.length)err();
+ try{return JSON.parse(s)}catch{err()}
+}
+// Adapter boundary: db.query must use parameterized SQL and trusted connection.
+// Authenticate within SQL transaction; no client-supplied actor or role.
+export async function submitMap({db,authorization,spaceId,mapId,idempotencyKey,generation,bytes}){
+ const token=typeof authorization==='string'&&/^Bearer [A-Za-z0-9_-]{43,128}$/.test(authorization)?authorization.slice(7):null;
+ if(!token)bad(401,'AUTH_REQUIRED');
+ if(!id(spaceId)||!id(mapId)||!id(idempotencyKey)||!Number.isSafeInteger(generation)||generation<0)bad(400,'REQUEST');
+ const body=Buffer.from(bytes instanceof Uint8Array?bytes:[]);
+ const draft=parseStrictJson(body);
+ const validated=validateMapDraft(draft);if(!validated.ok)bad(422,validated.code);
+ if(draft.spaceId!==spaceId||draft.mapId!==mapId)bad(400,'SCOPE');
+ const digest=createHash('sha256').update(token).digest('hex');
+ try{
+  const result=await db.query('SELECT * FROM ar_map.ingest_candidate($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+  [digest,spaceId,mapId,draft.frameId,draft.baseRevision,generation,draft.producer,idempotencyKey,randomUUID(),body]);
+  if(result.rows.length!==1)bad(500,'INTERNAL');
+  return {candidateId:result.rows[0].candidate_id,replayed:result.rows[0].replayed,state:'quarantined-at-submission'};
+ }catch(e){
+  if(e instanceof IngestionError)throw e;
+  if(e.code==='42501')bad(403,'ACCESS_DENIED');
+  if(e.code==='40001'||e.code==='23505')bad(409,'CONFLICT');
+  if(e.code==='22023')bad(400,'REQUEST');
+  bad(503,'UNAVAILABLE');
+ }
+}

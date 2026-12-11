@@ -1,0 +1,35 @@
+name: SDK platform wrappers (web + Unity core)
+on:
+  pull_request:
+    paths: ['sdk/**', 'prototypes/marker-core/src/**', 'tests/contracts/**', '.github/workflows/sdk.yml']
+  push:
+    branches: [main]
+    paths: ['sdk/**', 'prototypes/marker-core/src/**', 'tests/contracts/**', '.github/workflows/sdk.yml']
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: sdk-web — install, typecheck, test
+        working-directory: sdk/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+  unity-core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: com.armap.sdk core — NUnit outside Unity
+        working-directory: sdk/unity/CoreTests
+        run: dotnet test --nologo

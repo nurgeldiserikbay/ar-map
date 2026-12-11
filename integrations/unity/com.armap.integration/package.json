@@ -1,8 +1,0 @@
-{
-  "name": "com.armap.integration",
-  "version": "0.1.0",
-  "displayName": "ar-map integration",
-  "description": "Unity adapter over ar-map: SDK v1 session over marker relocalization, frame conversion (ar-map right-handed Y-up <-> Unity), place frames shared with PetFriend and virtual-world.",
-  "unity": "6000.0",
-  "author": { "name": "ar-map" }
-}

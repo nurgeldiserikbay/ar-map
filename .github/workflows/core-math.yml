@@ -1,0 +1,17 @@
+name: Portable core math
+on:
+  push:
+    paths: ['core/**', '.github/workflows/core-math.yml']
+  pull_request:
+    paths: ['core/**', '.github/workflows/core-math.yml']
+jobs:
+  native:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S core -B build -DCMAKE_BUILD_TYPE=Release
+      - run: cmake --build build --config Release
+      - run: ctest --test-dir build -C Release --output-on-failure

@@ -1,0 +1,21 @@
+{
+  "name": "@ar-map/bench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "P0-04 measurement bench: record schema and analyzer for AR Map positioning runs",
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "analyze": "tsx src/cli.ts",
+    "example": "tsx src/make-example.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "tsx": "^4.23.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.0"
+  }
+}

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:" />
+    <title>AR Map · P0-02 room anchor prototype</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color-scheme: dark; }
+      body { margin: 0; background: #111; color: #eee; }
+      main { padding: 16px; max-width: 640px; margin: 0 auto; }
+      label { display: block; margin: 8px 0 4px; font-size: 14px; color: #bbb; }
+      input, select, button { font-size: 16px; padding: 10px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+      input, select { width: 100%; box-sizing: border-box; }
+      button { margin: 4px 4px 4px 0; cursor: pointer; }
+      button.primary { background: #2563eb; border-color: #2563eb; }
+      button.danger { background: #7f1d1d; border-color: #991b1b; }
+      pre { white-space: pre-wrap; font-size: 12px; background: #000; padding: 8px; border-radius: 8px; max-height: 240px; overflow: auto; }
+      #overlay { display: none; position: fixed; inset: 0; pointer-events: none; }
+      #overlay .panel { pointer-events: auto; position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.6); padding: 8px; }
+      #overlay .row { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+      #overlay input { width: 72px; padding: 8px; }
+      #overlay button { padding: 8px 10px; font-size: 14px; margin: 0; }
+      #crosshair { position: absolute; left: 50%; top: 50%; width: 24px; height: 24px; margin: -12px 0 0 -12px; border: 2px solid #fff; border-radius: 50%; box-sizing: border-box; }
+      #status { position: absolute; top: 0; left: 0; right: 0; padding: 8px; background: rgba(0,0,0,.55); font-size: 13px; pointer-events: none; white-space: pre-line; }
+    </style>
+  </head>
+  <body>
+    <main id="setup">
+      <h2>AR Map · P0-02: якорь в комнате</h2>
+      <p>Прототип: создать якорь, сохранить, найти его снова после перезапуска и измерить ошибку. Данные остаются на телефоне. Протокол замеров: <code>docs/p0-04-measurement-bench.md</code>.</p>
+      <label for="roomId">ID комнаты (латиница, цифры, - _)</label>
+      <input id="roomId" value="room-a" autocomplete="off" />
+      <label for="lighting">Освещение</label>
+      <select id="lighting">
+        <option value="normal">normal</option>
+        <option value="bright">bright</option>
+        <option value="dim">dim</option>
+        <option value="mixed">mixed</option>
+        <option value="unknown">unknown</option>
+      </select>
+      <label for="notes">Условия (без личных данных, до 500 символов)</label>
+      <input id="notes" maxlength="500" placeholder="шторы открыты, лампа выкл." />
+      <label for="tempC">Температура батареи, °C (из adb, необязательно)</label>
+      <input id="tempC" type="number" step="0.1" inputmode="decimal" />
+      <p>
+        <button id="start" class="primary">Начать AR</button>
+        <button id="export">Экспорт замеров (.jsonl)</button>
+      </p>
+      <p>
+        <button id="clearBench" class="danger">Очистить замеры</button>
+        <button id="deleteRoom" class="danger">Удалить комнату</button>
+      </p>
+      <label>Возможности устройства</label>
+      <pre id="caps">проверка…</pre>
+      <label>Журнал</label>
+      <pre id="log"></pre>
+    </main>
+
+    <div id="overlay">
+      <div id="status"></div>
+      <div id="crosshair"></div>
+      <div class="panel">
+        <div class="row">
+          <button id="markR1">R1</button>
+          <button id="markR2">R2</button>
+          <button id="reRegister">Перерегистрация</button>
+          <button id="relocFail">Не удалось</button>
+          <button id="exitAr">Выход</button>
+        </div>
+        <div class="row">
+          <input id="target" value="T1" aria-label="цель" />
+          <button id="createAnchor">Якорь</button>
+          <button id="measureTap">Ошибка (прицел)</button>
+          <input id="rulerCm" type="number" step="0.1" inputmode="decimal" placeholder="см" aria-label="ошибка линейкой, см" />
+          <button id="ruler">Линейка</button>
+        </div>
+        <div class="row">
+          <input id="markId" value="R1" aria-label="метка" />
+          <button id="tapSample">Повтор +1</button>
+          <button id="tapSave">Сохр. серию</button>
+          <button id="loopStart">Петля: старт</button>
+          <button id="loopEnd">Петля: финиш</button>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

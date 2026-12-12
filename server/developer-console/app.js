@@ -56,3 +56,18 @@ $('quota-history').addEventListener('click',async()=>{
  $('quota-history-rows').replaceChildren();if(r)renderRows('quota-history-rows',r.items,x=>new Date(x.occurredAt).toLocaleString()+' · '+x.kind+': '+x.oldLimit+' → '+x.newLimit+' (used '+x.usedAtChange+')');
 });
 $('lock').addEventListener('click',()=>$('quota-history-rows').replaceChildren());
+
+$('refresh-admission-history').addEventListener('click',async()=>{
+ if(busy)return;
+ const projectId=$('history-project').value,hours=Number($('history-range').value);
+ const r=await send('/api/overview',{action:'admission-history',projectId,hours});
+ const root=$('admission-history-rows');root.replaceChildren();if(!r||!token)return;
+ const p=document.createElement('p');p.textContent=projectId+' · installed '+r.installedAt+' · snapshot '+r.asOf;root.append(p);
+ if(!r.items.length){const note=document.createElement('p');note.textContent='No observed hours in range.';root.append(note);return}
+ const table=document.createElement('table');table.className='history-table';
+ const head=table.createTHead().insertRow();for(const name of ['UTC hour','Read','Write','Upload']){const cell=document.createElement('th');cell.scope='col';cell.textContent=name;head.append(cell)}
+ const tbody=table.createTBody();
+ for(const x of r.items){const row=tbody.insertRow();for(const v of [new Date(Number(x.hour)*3600000).toISOString().slice(0,13)+':00Z',x.read,x.write,x.upload])row.insertCell().textContent=v}
+ root.append(table);
+});
+$('lock').addEventListener('click',()=>$('admission-history-rows').replaceChildren());

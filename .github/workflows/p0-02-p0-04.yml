@@ -82,7 +82,7 @@ jobs:
           npm run e2e
       # core → WASM first: the visual-tracking worker bundles the C++ local BA (bindings/web/gen).
       - name: Emscripten ${{ env.EMSDK_VERSION }} (cached)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/emsdk
           key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}

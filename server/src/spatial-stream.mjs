@@ -9,11 +9,12 @@ function errorResponse(res,status,code){
  res.writeHead(status,{'content-type':'application/json; charset=utf-8','content-length':body.length,'cache-control':'no-store','x-content-type-options':'nosniff','connection':'close',...(code==='RATE_LIMITED'?{'retry-after':'60'}:{})});
  res.end(body);
 }
-export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=undefined,maxStreams=8,maxPerToken=2,pollMs=2000,lifetimeMs=25000,peerOf=req=>req.socket.remoteAddress}){
- if(!Number.isInteger(maxStreams)||maxStreams<1||maxStreams>64||!Number.isInteger(maxPerToken)||maxPerToken<1||maxPerToken>maxStreams||!Number.isInteger(pollMs)||pollMs<1||pollMs>10000||!Number.isInteger(lifetimeMs)||lifetimeMs<pollMs||lifetimeMs>60000)throw Error('INVALID_STREAM_CONFIG');
- let active=0;const byToken=new Map();
+export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=undefined,maxStreams=8,maxPerToken=2,maxPerActor=undefined,pollMs=2000,lifetimeMs=25000,peerOf=req=>req.socket.remoteAddress}){
+ if(maxPerActor===undefined)maxPerActor=Math.min(maxStreams,Math.max(maxPerToken,4));
+ if(!Number.isInteger(maxStreams)||maxStreams<1||maxStreams>64||!Number.isInteger(maxPerToken)||maxPerToken<1||maxPerToken>maxStreams||!Number.isInteger(maxPerActor)||maxPerActor<maxPerToken||maxPerActor>maxStreams||!Number.isInteger(pollMs)||pollMs<1||pollMs>10000||!Number.isInteger(lifetimeMs)||lifetimeMs<pollMs||lifetimeMs>60000)throw Error('INVALID_STREAM_CONFIG');
+ let active=0;const byToken=new Map(),byActor=new Map();
  async function handle(req,res,match){
-  let key,acquired=false,timer,closeMetric;
+  let key,actor,acquired=false,timer,closeMetric;
   const controller=new AbortController(),signal=controller.signal;
   const cancel=()=>controller.abort();
   res.once('close',cancel);
@@ -34,13 +35,19 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=un
    if((byToken.get(key)??0)>=maxPerToken)fail(429,'RATE_LIMITED');
    // Authorize the first page before taking a slot, so unknown or revoked tokens and
    // actors without read access never occupy stream capacity, even briefly.
-   if(requestGuard)await requestGuard.actor(key,'read');
+   if(requestGuard){
+    await requestGuard.actor(key,'read');
+    // One actor may hold up to five sessions; limit streams per actor, not only per token.
+    if(requestGuard.principal)actor=await requestGuard.principal(key);
+    if(actor!==undefined&&(byActor.get(actor)??0)>=maxPerActor)fail(429,'RATE_LIMITED');
+   }
    const [,spaceId,mapId,query]=match;let params=new URLSearchParams(query??'');
    let first=await spatialFeed({db,digest:key,spaceId,mapId,params});
    if(signal.aborted)return;
    if(active>=maxStreams)fail(503,'BUSY');
    if((byToken.get(key)??0)>=maxPerToken)fail(429,'RATE_LIMITED');
-   active++;byToken.set(key,(byToken.get(key)??0)+1);acquired=true;closeMetric=metrics?.streamOpened();
+   if(actor!==undefined&&(byActor.get(actor)??0)>=maxPerActor)fail(429,'RATE_LIMITED');
+   active++;byToken.set(key,(byToken.get(key)??0)+1);if(actor!==undefined)byActor.set(actor,(byActor.get(actor)??0)+1);acquired=true;closeMetric=metrics?.streamOpened();
    timer=setTimeout(()=>{cancel();if(res.headersSent)res.end();else res.destroy()},lifetimeMs);
    while(!signal.aborted){
     let page=first;first=undefined;
@@ -70,7 +77,10 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=un
   }finally{
    clearTimeout(timer);closeMetric?.();res.removeListener('close',cancel);
    if(!res.destroyed&&!res.writableEnded)res.end();
-   if(acquired){active--;const n=byToken.get(key)-1;if(n)byToken.set(key,n);else byToken.delete(key)}
+   if(acquired){
+    active--;const n=byToken.get(key)-1;if(n)byToken.set(key,n);else byToken.delete(key);
+    if(actor!==undefined){const m=byActor.get(actor)-1;if(m)byActor.set(actor,m);else byActor.delete(actor)}
+   }
   }
  }
  return Object.freeze({

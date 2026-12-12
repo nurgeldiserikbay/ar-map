@@ -26,6 +26,15 @@ export function createRequestGuard({db,peerLimiter=createPeerLimiter()}){
    catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');fail(503,'UNAVAILABLE')}
    if(r.rows.length!==1||typeof r.rows[0].admitted!=='boolean')fail(503,'INTEGRITY');
    if(!r.rows[0].admitted)fail(429,'RATE_LIMITED');
+  },
+  // Opaque key of (project, actor) of an active session (migration 021), for
+  // per-actor limits held in process memory. Never logged or returned.
+  async principal(tokenDigest){
+   let r;try{r=await db.query('SELECT ar_map.stream_principal($1) AS principal',[tokenDigest])}
+   catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');fail(503,'UNAVAILABLE')}
+   const p=r.rows.length===1?r.rows[0].principal:undefined;
+   if(typeof p!=='string'||!/^[0-9a-f]{64}$/.test(p))fail(503,'INTEGRITY');
+   return p;
   }
  });
 }

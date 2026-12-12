@@ -27,7 +27,7 @@ async function start(){
  const requestGuard=createRequestGuard({db,peerLimiter:createPeerLimiter({limit:Number(process.env.MAP_PEER_LIMIT??600)})});
  const int=(name,fallback,min,max)=>{const v=process.env[name]===undefined?fallback:Number(process.env[name]);if(!Number.isInteger(v)||v<min||v>max)throw Error('INVALID_'+name);return v};
  const trustedProxies=parseTrustedProxies(process.env.MAP_TRUSTED_PROXIES),corsOrigins=parseCorsOrigins(process.env.MAP_CORS_ORIGINS);
- const streamOptions={maxStreams:int('MAP_MAX_STREAMS',8,1,64),maxPerToken:int('MAP_MAX_STREAMS_PER_TOKEN',2,1,64)};
+ const streamOptions={maxStreams:int('MAP_MAX_STREAMS',8,1,64),maxPerToken:int('MAP_MAX_STREAMS_PER_TOKEN',2,1,64),...(process.env.MAP_MAX_STREAMS_PER_ACTOR===undefined?{}:{maxPerActor:int('MAP_MAX_STREAMS_PER_ACTOR',4,1,64)})};
  server=createMapServer({db,blobCache,requestGuard,metrics,readiness,trustedProxies,corsOrigins,streamOptions,maxUploads:int('MAP_MAX_UPLOADS',4,1,16)});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
  console.log('AR_MAP_LISTENING');

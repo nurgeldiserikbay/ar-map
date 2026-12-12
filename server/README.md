@@ -26,3 +26,5 @@ Server merge: POST /merges, reviewer GET /merges/{candidateId}; see docs/contrac
 Optional loopback Prometheus metrics: MAP_METRICS_PORT=9091 for API, IDENTITY_METRICS_PORT=9092 for identity. See docs/contracts/observability-v1.md. Do not expose metrics publicly.
 
 CI-only backend load baseline: npm run test:load, explicit AR_MAP_LOAD_TEST=1 and disposable local fixture. See docs/testing/backend-load-v1.md. No production capacity claim.
+
+Operator-only replica erasure helpers: see docs/contracts/replica-erasure-v1.md. They require drained writers and verified provider support; do not automatically finalize DB deletion.

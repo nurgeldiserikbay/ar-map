@@ -9,7 +9,7 @@ function errorResponse(res,status,code){
  res.writeHead(status,{'content-type':'application/json; charset=utf-8','content-length':body.length,'cache-control':'no-store','x-content-type-options':'nosniff','connection':'close',...(code==='RATE_LIMITED'?{'retry-after':'60'}:{})});
  res.end(body);
 }
-export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=undefined,maxStreams=8,maxPerToken=2,pollMs=2000,lifetimeMs=25000}){
+export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=undefined,maxStreams=8,maxPerToken=2,pollMs=2000,lifetimeMs=25000,peerOf=req=>req.socket.remoteAddress}){
  if(!Number.isInteger(maxStreams)||maxStreams<1||maxStreams>64||!Number.isInteger(maxPerToken)||maxPerToken<1||maxPerToken>maxStreams||!Number.isInteger(pollMs)||pollMs<1||pollMs>10000||!Number.isInteger(lifetimeMs)||lifetimeMs<pollMs||lifetimeMs>60000)throw Error('INVALID_STREAM_CONFIG');
  let active=0;const byToken=new Map();
  async function handle(req,res,match){
@@ -24,7 +24,7 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=un
    return true;
   }
   try{
-   requestGuard?.peer(req.socket.remoteAddress);
+   requestGuard?.peer(peerOf(req));
    if(req.method!=='GET')fail(405,'METHOD');
    if(req.headers['transfer-encoding']!==undefined||(req.headers['content-length']!==undefined&&req.headers['content-length']!=='0'))fail(400,'REQUEST');
    const auth=req.headers.authorization;
@@ -32,13 +32,23 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=un
    key=createHash('sha256').update(auth.slice(7)).digest('hex');
    if(active>=maxStreams)fail(503,'BUSY');
    if((byToken.get(key)??0)>=maxPerToken)fail(429,'RATE_LIMITED');
+   // Authorize the first page before taking a slot, so unknown or revoked tokens and
+   // actors without read access never occupy stream capacity, even briefly.
+   if(requestGuard)await requestGuard.actor(key,'read');
+   const [,spaceId,mapId,query]=match;let params=new URLSearchParams(query??'');
+   let first=await spatialFeed({db,digest:key,spaceId,mapId,params});
+   if(signal.aborted)return;
+   if(active>=maxStreams)fail(503,'BUSY');
+   if((byToken.get(key)??0)>=maxPerToken)fail(429,'RATE_LIMITED');
    active++;byToken.set(key,(byToken.get(key)??0)+1);acquired=true;closeMetric=metrics?.streamOpened();
    timer=setTimeout(()=>{cancel();if(res.headersSent)res.end();else res.destroy()},lifetimeMs);
-   const [,spaceId,mapId,query]=match;let params=new URLSearchParams(query??'');
    while(!signal.aborted){
-    if(requestGuard)await requestGuard.actor(key,'read');
-    if(signal.aborted)break;
-    const page=await spatialFeed({db,digest:key,spaceId,mapId,params});
+    let page=first;first=undefined;
+    if(!page){
+     if(requestGuard)await requestGuard.actor(key,'read');
+     if(signal.aborted)break;
+     page=await spatialFeed({db,digest:key,spaceId,mapId,params});
+    }
     if(signal.aborted)break;
     if(!res.headersSent){
      res.writeHead(200,{'content-type':'text/event-stream; charset=utf-8','cache-control':'no-store, no-transform','x-content-type-options':'nosniff','x-accel-buffering':'no','connection':'close'});

@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {IngestionError,parseStrictJson} from './ingestion.mjs';
-import {createPeerLimiter} from './request-limits.mjs';
+import {createPeerLimiter,clientAddress} from './request-limits.mjs';
 const fail=(s,c)=>{throw new IngestionError(s,c)};
 const respond=(res,status,body)=>{
  const data=Buffer.from(JSON.stringify(body));
@@ -19,7 +19,7 @@ async function readAssertion(req){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==1||typeof value.assertion!=='string'||value.assertion.length>8192)fail(400,'REQUEST');
  return value.assertion;
 }
-export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({limit:60}),maxConcurrent=8,metrics=undefined,readiness=undefined}){
+export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({limit:60}),maxConcurrent=8,metrics=undefined,readiness=undefined,trustedProxies=new Set()}){
  if(typeof exchange!=='function'||!Number.isInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>64)throw Error('INVALID_IDENTITY_CONFIG');
  let active=0;
  const server=createServer(async(req,res)=>{
@@ -29,7 +29,7 @@ export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({li
   const release=()=>{if(handled&&closed&&!released){released=true;active--}};
   const done=()=>{closed=true;release()};res.once('finish',done);res.once('close',done);
   try{
-   if(!peerLimiter.admit(req.socket.remoteAddress))fail(429,'RATE_LIMITED');
+   if(!peerLimiter.admit(clientAddress(req,trustedProxies)))fail(429,'RATE_LIMITED');
    if(req.url==='/readyz'&&req.method==='GET'){const ok=readiness?await readiness.check():false;respond(res,ok?200:503,{status:ok?'ready':'unready'});return}
    if(req.url==='/healthz'&&req.method==='GET'){respond(res,200,{status:'ok'});return}
    if(req.url!=='/v1/session/exchange')fail(404,'NOT_FOUND');

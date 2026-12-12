@@ -83,7 +83,7 @@ namespace ArMap.Sdk
                             {
                                 if (st == 401 || st == 403) throw Fail(SdkErrorCode.Unauthorized);
                                 if (st == 404) throw Fail(SdkErrorCode.NotFound);
-                                if (st == 409) throw Fail(SdkErrorCode.Conflict);
+                                if (st == 409) throw new SdkException(SdkErrorCode.Conflict, "anchor transport: " + SdkErrorCode.Conflict, false, null, await ConflictReasonOf(res, linked.Token).ConfigureAwait(false));
                                 // A rate limit carries retry-after and is transient; an exhausted quota (no header) is not.
                                 if (st == 429) throw Fail(SdkErrorCode.RateLimited, res.Headers.RetryAfter != null);
                                 if (st >= 500 || (st >= 300 && st < 400)) throw Fail(SdkErrorCode.Network, true); // redirects are never followed
@@ -105,6 +105,22 @@ namespace ArMap.Sdk
                 catch (SdkException) { throw; }
                 catch (Exception) { throw Fail(SdkErrorCode.Network, true); }
             }
+        }
+
+        /// <summary>409 body reason (sdk-server-v1); null when absent, unknown, oversized or malformed.</summary>
+        private static async Task<ConflictReason?> ConflictReasonOf(HttpResponseMessage res, CancellationToken ct)
+        {
+            try
+            {
+                var bytes = await ReadBounded(res, 256, ct).ConfigureAwait(false);
+                var o = StrictJson.Parse(new UTF8Encoding(false, true).GetString(bytes)) as Dictionary<string, object>;
+                if (o == null || !o.TryGetValue("reason", out var r)) return null;
+                if (r as string == "STALE_VERSION") return ConflictReason.StaleVersion;
+                if (r as string == "IDEMPOTENCY_CONFLICT") return ConflictReason.IdempotencyConflict;
+                return null;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception) { return null; }
         }
 
         private static async Task<byte[]> ReadBounded(HttpResponseMessage res, int maxBytes, CancellationToken ct)

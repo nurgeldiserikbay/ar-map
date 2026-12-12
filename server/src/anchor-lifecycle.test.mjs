@@ -24,4 +24,12 @@ test('stale anchor mutation returns conflict',async t=>{
  await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
  const r=await fetch('http://127.0.0.1:'+server.address().port+'/v1/spaces/s/maps/m/anchors/a1',{method:'DELETE',headers:{authorization:'Bearer '+'x'.repeat(43),'content-type':'application/json'},body:JSON.stringify({mapRevision:'r2',generation:2,anchorVersion:'1'})});
  assert.equal(r.status,409);
+ assert.deepEqual(await r.json(),{code:'CONFLICT',reason:'STALE_VERSION'});
+});
+test('idempotency conflict on anchor create carries its own reason',async t=>{
+ const server=createMapServer({db:{query:async()=>{throw Object.assign(new Error('idem'),{code:'23505'})}}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>server.close(r)));
+ const r=await fetch('http://127.0.0.1:'+server.address().port+'/v1/spaces/s/maps/m/anchors',{method:'POST',headers:{authorization:'Bearer '+'x'.repeat(43),'content-type':'application/json','idempotency-key':'k1'},body:JSON.stringify({schema:2,convention:'RH_Y_UP',frameId:'f',mapRevision:'r1',generation:1,t:[0,0,0],q:[0,0,0,1]})});
+ assert.equal(r.status,409);
+ assert.deepEqual(await r.json(),{code:'CONFLICT',reason:'IDEMPOTENCY_CONFLICT'});
 });

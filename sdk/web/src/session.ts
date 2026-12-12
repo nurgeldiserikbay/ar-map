@@ -575,7 +575,7 @@ export class MarkerSpatialSession implements SpatialSession {
           if (!live()) return;
           const err = e instanceof ArMapSdkError ? e : new ArMapSdkError('INTERNAL', 'sync failed');
           if (err.code === 'CANCELLED') return;
-          const error = { code: err.code, retryable: err.retryable };
+          const error = err.reason ? { code: err.code, retryable: err.retryable, reason: err.reason } : { code: err.code, retryable: err.retryable };
           if (!err.retryable) {
             emit({ kind: 'error', error, final: true });
             end();
@@ -632,7 +632,11 @@ export class MarkerSpatialSession implements SpatialSession {
       if (ac.signal.aborted) throw new ArMapSdkError('CANCELLED', this.stopped ? 'session stopped' : 'aborted');
       if (e instanceof ArMapSdkError) throw e;
       const code = (e as { code?: unknown })?.code;
-      if (typeof code === 'string' && CODES.has(code)) throw new ArMapSdkError(code as SDKErrorCode, `anchor transport: ${code}`, (e as { retryable?: boolean }).retryable === true);
+      if (typeof code === 'string' && CODES.has(code)) {
+        const reason = (e as { reason?: unknown }).reason;
+        throw new ArMapSdkError(code as SDKErrorCode, `anchor transport: ${code}`, (e as { retryable?: boolean }).retryable === true,
+          code === 'CONFLICT' && (reason === 'STALE_VERSION' || reason === 'IDEMPOTENCY_CONFLICT') ? reason : undefined);
+      }
       // Sync client codes outside SDKErrorCode: BUSY cannot happen (refreshes are serialized here);
       // CAPACITY means the map exceeds the client's bounds and needs an operator, not a retry.
       if (code === 'BUSY') throw new ArMapSdkError('CONFLICT', 'sync transport busy', true);

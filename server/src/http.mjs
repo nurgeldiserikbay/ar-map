@@ -1,6 +1,5 @@
 import {createServer} from 'node:http';
 import {createHash} from 'node:crypto';
-import {loadPublishedBlob} from './published-blob.mjs';
 import {submitMap,IngestionError} from './ingestion.mjs';
 import {submitAnchor,getAnchor} from './anchors.mjs';
 import {createSpatialStreamHandler} from './spatial-stream.mjs';
@@ -10,7 +9,11 @@ import {revokeOwnSession} from './sessions.mjs';
 import {administerSpace} from './spaces.mjs';
 import {submitMerge,getMergeEvidence} from './map-merge.mjs';
 import {manageMap} from './management.mjs';
+import {loadPublishedBlob} from './published-blob.mjs';
 import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
+import {clientAddress} from './request-limits.mjs';
+import {createCors} from './cors.mjs';
+import {loadPublishedMetadata} from './published-blob.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
 const digest=x=>createHash('sha256').update(x).digest('hex');
 const tokenOf=x=>typeof x==='string'&&/^Bearer [A-Za-z0-9_-]{43,128}$/.test(x)?x.slice(7):null;
@@ -27,7 +30,7 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000,trustedProxies=new Set(),corsOrigins=new Set()}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
  if(!Number.isInteger(maxUploads)||maxUploads<1||maxUploads>maxConcurrent)throw new TypeError('invalid upload limit');
  // Map drafts are up to MAX_MAP_BYTES each and are held as bytes, decoded text and
@@ -38,12 +41,14 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
   if(uploads>=maxUploads)fail(503,'BUSY');
   uploads++;try{return await work()}finally{uploads--}
  }
- const streams=createSpatialStreamHandler({db,requestGuard,...streamOptions,metrics});
+ const peerOf=req=>clientAddress(req,trustedProxies),cors=createCors(corsOrigins);
+ const streams=createSpatialStreamHandler({db,requestGuard,...streamOptions,metrics,peerOf});
  let active=0;
  const server=createServer(async(req,res)=>{
   metrics?.request(req,res);
   res.setHeader('cache-control','no-store');
   res.setHeader('x-content-type-options','nosniff');
+  if(cors.apply(req,res))return;
   if(streams.tryHandle(req,res))return;
   if(active>=maxConcurrent){res.setHeader('connection','close');json(res,503,{code:'BUSY'});return}
   active++;
@@ -52,7 +57,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
   const finished=()=>{responseDone=true;release()};
   res.once('finish',finished);res.once('close',finished);
   try{
-   requestGuard?.peer(req.socket.remoteAddress);
+   requestGuard?.peer(peerOf(req));
    if(req.url==='/readyz'&&req.method==='GET'){const ok=readiness?await readiness.check():false;json(res,ok?200:503,{status:ok?'ready':'unready'});return}
    if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{status:'ok'});return}
    if(req.url==='/v1/session'&&req.method==='DELETE'){
@@ -119,11 +124,21 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     json(res,200,await manageMap({db,digest:digest(token),spaceId,mapId,action,bytes}));return;
    }
    if(action==='head'&&req.method==='GET'){
+    // Conditional read: a client holding the current revision gets 304 from a metadata
+    // query instead of up to MAX_MAP_BYTES from the database.
+    const inm=req.headers['if-none-match'];
+    if(typeof inm==='string'&&/^"[0-9a-f]{64}"$/.test(inm)){
+     const m=await loadPublishedMetadata({db,tokenDigest:digest(token),spaceId,mapId});
+     if(inm==='"'+m.digest+'"'){res.writeHead(304,{'etag':inm,'x-map-revision':m.revision_id,'x-map-generation':m.generation,'x-map-sha256':m.digest,'cache-control':'no-store'});res.end();return}
+    }
     const r=await loadPublishedBlob({db,cache:blobCache,tokenDigest:digest(token),spaceId,mapId}),b=r.body,generation=r.generation;
-    res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':b.length,'x-map-revision':r.revision_id,'x-map-generation':generation,'x-map-sha256':r.digest,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b);return;
+    res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':b.length,'x-map-revision':r.revision_id,'x-map-generation':generation,'x-map-sha256':r.digest,'etag':'"'+r.digest+'"','cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b);return;
    }
    fail(405,'METHOD');
-  }catch(e){if(!res.destroyed&&!res.headersSent){res.setHeader('connection','close');if(e instanceof IngestionError&&e.code==='RATE_LIMITED')res.setHeader('retry-after','60');json(res,e instanceof IngestionError?e.status:500,{code:e instanceof IngestionError?e.code:'INTERNAL'})}}
+  }catch(e){
+   // Unexpected failures: log a class/SQLSTATE only, never messages, parameters or tokens.
+   if(!(e instanceof IngestionError))console.error('AR_MAP_INTERNAL',typeof e?.code==='string'&&/^[A-Z0-9_]{1,40}$/.test(e.code)?e.code:e?.constructor?.name==='TypeError'?'TypeError':'Error');
+   if(!res.destroyed&&!res.headersSent){res.setHeader('connection','close');if(e instanceof IngestionError&&e.code==='RATE_LIMITED')res.setHeader('retry-after','60');json(res,e instanceof IngestionError?e.status:500,e instanceof IngestionError?(e.reason?{code:e.code,reason:e.reason}:{code:e.code}):{code:'INTERNAL'})}}
   finally{handlerDone=true;if(res.destroyed||res.writableFinished)responseDone=true;release()}
  });
  server.headersTimeout=5000;server.requestTimeout=15000;server.keepAliveTimeout=2000;

@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {IngestionError,parseStrictJson} from './ingestion.mjs';
+import {IngestionError,parseStrictJson,conflict} from './ingestion.mjs';
 const fail=(s,c)=>{throw new IngestionError(s,c)};
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
@@ -19,6 +19,6 @@ export async function administerSpace({db,digest,action,spaceId,targetId,bytes})
  }else if(action==='revoke'){
   sql='SELECT ar_map.revoke_space($1,$2)';args=[digest,spaceId];result={};
  }else fail(404,'NOT_FOUND');
- try{await db.query(sql,args)}catch(e){if(e.code==='P0429')fail(429,'QUOTA_EXCEEDED');if(e.code==='42501')fail(403,'ACCESS_DENIED');if(['23505','40001'].includes(e.code))fail(409,'CONFLICT');if(['22023','23514','23502'].includes(e.code))fail(400,'REQUEST');fail(503,'UNAVAILABLE')}
+ try{await db.query(sql,args)}catch(e){if(e.code==='P0429')fail(429,'QUOTA_EXCEEDED');if(e.code==='42501')fail(403,'ACCESS_DENIED');if(['23505','40001'].includes(e.code))throw conflict(e.code);if(['22023','23514','23502'].includes(e.code))fail(400,'REQUEST');fail(503,'UNAVAILABLE')}
  return result;
 }

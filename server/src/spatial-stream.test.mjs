@@ -35,3 +35,26 @@ test('stream capacity independent of normal HTTP capacity',async t=>{
  assert.equal(rejected.status,503);assert.equal((await fetch(url.replace(/\/v1\/.*$/,'/healthz'))).status,200);
  await reader.cancel();
 });
+test('per-actor stream limit spans tokens of one actor (P1-6)',async t=>{
+ const principals={['b'.repeat(43)]:'1'.repeat(64),['c'.repeat(43)]:'1'.repeat(64),['d'.repeat(43)]:'2'.repeat(64)};
+ const {createHash}=await import('node:crypto');
+ const byDigest=new Map(Object.entries(principals).map(([k,v])=>[createHash('sha256').update(k).digest('hex'),v]));
+ const requestGuard={peer(){},async actor(){},async principal(d){return byDigest.get(d)}};
+ const server=createMapServer({db:{query:async()=>({rows:[{feed:base}]})},requestGuard,streamOptions:{maxStreams:4,maxPerToken:1,maxPerActor:1,pollMs:10,lifetimeMs:2000}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{server.closeAllConnections();server.close(r)}));
+ const url='http://127.0.0.1:'+server.address().port+'/v1/spaces/s/maps/m/stream?generation=1&cursor=0';
+ const open=tok=>fetch(url,{headers:{authorization:'Bearer '+tok}});
+ const first=await open('b'.repeat(43));assert.equal(first.status,200);const reader=first.body.getReader();await reader.read();
+ const sameActor=await open('c'.repeat(43));assert.equal(sameActor.status,429);assert.equal(sameActor.headers.get('retry-after'),'60');
+ const other=await open('d'.repeat(43));assert.equal(other.status,200);const r2=other.body.getReader();await r2.read();
+ await reader.cancel();await r2.cancel();
+ // The slot is released when the stream ends.
+ await new Promise(r=>setTimeout(r,50));
+ const again=await open('c'.repeat(43));assert.equal(again.status,200);await again.body.cancel();
+});
+test('stream config: per-actor limit defaults within capacity and is validated',async()=>{
+ const {createSpatialStreamHandler}=await import('./spatial-stream.mjs');
+ assert.doesNotThrow(()=>createSpatialStreamHandler({db:{},maxStreams:2,maxPerToken:2}));
+ assert.throws(()=>createSpatialStreamHandler({db:{},maxStreams:8,maxPerToken:2,maxPerActor:1}),/INVALID_STREAM_CONFIG/);
+ assert.throws(()=>createSpatialStreamHandler({db:{},maxStreams:4,maxPerToken:2,maxPerActor:5}),/INVALID_STREAM_CONFIG/);
+});

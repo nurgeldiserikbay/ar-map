@@ -4,9 +4,23 @@ const gen=x=>Number.isSafeInteger(x)&&x>=0;
 const vec=(a,n,m)=>Array.isArray(a)&&a.length===n&&Array.from(a).every(x=>Number.isFinite(x)&&Math.abs(x)<=m);
 const rigid=(t,q)=>vec(t,3,1000)&&vec(q,4,1)&&Math.abs(Math.hypot(...q)-1)<=1e-6;
 export class SdkTransportError extends Error{
- constructor(code,retryable=false){super(code);this.code=code;this.retryable=retryable}
+ constructor(code,retryable=false,reason){super(code);this.code=code;this.retryable=retryable;if(reason!==undefined)this.reason=reason}
 }
-const fail=(code,retryable=false)=>{throw new SdkTransportError(code,retryable)};
+const fail=(code,retryable=false,reason)=>{throw new SdkTransportError(code,retryable,reason)};
+// sdk-server-v1: 409 body may carry reason. STALE_VERSION = re-read then retry with
+// fresh state; IDEMPOTENCY_CONFLICT = key reused for a different request (new key).
+// Unknown or missing reason stays undefined: treat like STALE_VERSION.
+export const CONFLICT_REASONS=Object.freeze(['STALE_VERSION','IDEMPOTENCY_CONFLICT']);
+async function conflictReason(r){
+ try{
+  if(!r.body)return undefined;
+  const reader=r.body.getReader();let size=0;const chunks=[];
+  try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>256){await reader.cancel();return undefined}chunks.push(value)}}finally{reader.releaseLock()}
+  const bytes=new Uint8Array(size);let at=0;for(const c of chunks){bytes.set(c,at);at+=c.byteLength}
+  const d=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
+  return d&&typeof d==='object'&&CONFLICT_REASONS.includes(d.reason)?d.reason:undefined;
+ }catch{return undefined}
+}
 // Per-anchor edit version (anchor-lifecycle-v1): positive decimal string, int64.
 const version=x=>typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x)&&BigInt(x)<=9223372036854775807n;
 export const LOCAL_CONVENTION='ar-map/local-rh-y-up/v1';
@@ -27,7 +41,7 @@ export function createAnchorClient({baseUrl,context,getToken,fetchImpl=globalThi
    if(typeof token!=='string'||token.length<43||token.length>128||/[^A-Za-z0-9_-]/.test(token))fail('UNAUTHORIZED');
    const r=await fetchImpl(url,{...options,headers:{...options.headers,authorization:'Bearer '+token},redirect:'error',credentials:'omit',cache:'no-store',signal:combined});
    if(combined.aborted)fail(signal?.aborted?'CANCELLED':'NETWORK',!signal?.aborted);
-   if(!r.ok){await r.body?.cancel();if(r.status===401||r.status===403)fail('UNAUTHORIZED');if(r.status===404)fail('NOT_FOUND');if(r.status===409)fail('CONFLICT');if(r.status===429)fail('RATE_LIMITED',r.headers?.get?.('retry-after')!==null);if(r.status>=500)fail('NETWORK',true);fail('INVALID_ARGUMENT')}
+   if(!r.ok){if(r.status===409)fail('CONFLICT',false,await conflictReason(r));await r.body?.cancel();if(r.status===401||r.status===403)fail('UNAUTHORIZED');if(r.status===404)fail('NOT_FOUND');if(r.status===429)fail('RATE_LIMITED',r.headers?.get?.('retry-after')!==null);if(r.status>=500)fail('NETWORK',true);fail('INVALID_ARGUMENT')}
    if(!r.body)fail('INTERNAL');
    const reader=r.body.getReader();let size=0;const chunks=[];
    try{for(;;){const {done,value}=await reader.read();if(done)break;size+=value.byteLength;if(size>16384){await reader.cancel();fail('INTERNAL')}chunks.push(value)}}finally{reader.releaseLock()}

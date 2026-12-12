@@ -22,6 +22,13 @@ test('wrong scope and absent bearer rejected before db',async()=>{
  await assert.rejects(submitMap({...r,spaceId:'other'}),{code:'SCOPE'});
  await assert.rejects(submitMap({...r,authorization:''}),{code:'AUTH_REQUIRED'});
 });
+test('409 reason maps SQLSTATE without leaking text',async()=>{
+ const r=request();
+ for(const [code,reason] of [['40001','STALE_VERSION'],['23505','IDEMPOTENCY_CONFLICT']]){
+  r.db.query=async()=>{throw Object.assign(new Error('secret'),{code})};
+  await assert.rejects(submitMap(r),e=>e.status===409&&e.code==='CONFLICT'&&e.reason===reason&&e.message==='CONFLICT');
+ }
+});
 test('database errors do not leak secrets',async()=>{
  const r=request();for(const [code,expected] of [['42501','ACCESS_DENIED'],['40001','CONFLICT'],['XX000','UNAVAILABLE']]){
  r.db.query=async()=>{throw Object.assign(new Error('secret'),{code})};

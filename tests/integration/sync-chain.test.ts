@@ -84,7 +84,7 @@ describe.skipIf(!hasDb && !requireDb)('anchor edits + sync: SDK ↔ server (Post
     const moved = await owner.updateAnchor(ids[0]!, { anchorVersion: '1', t: [1, 0, 1], q: [0, 0, 0, 1] });
     expect(moved).toMatchObject({ id: ids[0], anchorVersion: '2' });
     expect(moved.pose.t).toEqual([1, 0, 1]);
-    await expect(owner.updateAnchor(ids[0]!, { anchorVersion: '1', t: [9, 0, 9], q: [0, 0, 0, 1] })).rejects.toMatchObject({ code: 'CONFLICT' });
+    await expect(owner.updateAnchor(ids[0]!, { anchorVersion: '1', t: [9, 0, 9], q: [0, 0, 0, 1] })).rejects.toMatchObject({ code: 'CONFLICT', reason: 'STALE_VERSION' });
     const del = await owner.deleteAnchor(ids[1]!, '1');
     expect(del).toEqual({ anchorId: ids[1], anchorVersion: '2' });
     // Same prior version on the same head: an idempotent replay of the delete.

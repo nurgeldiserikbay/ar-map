@@ -40,7 +40,8 @@ namespace ArMap.Sdk.Tests
 
             var moved = await owner.UpdateAnchorAsync(a.Id, new AnchorUpdate { AnchorVersion = a.AnchorVersion, Pose = new RigidPose(new V3(1, 0, 1), Q4.Identity) });
             Assert.That(moved.AnchorVersion, Is.EqualTo("2"));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => owner.UpdateAnchorAsync(a.Id, new AnchorUpdate { AnchorVersion = "1", Pose = Poses.Identity })).Code, Is.EqualTo(SdkErrorCode.Conflict));
+            var stale = Assert.ThrowsAsync<SdkException>(() => owner.UpdateAnchorAsync(a.Id, new AnchorUpdate { AnchorVersion = "1", Pose = Poses.Identity }));
+            Assert.That((stale.Code, stale.Reason), Is.EqualTo((SdkErrorCode.Conflict, (ConflictReason?)ConflictReason.StaleVersion)));
             await owner.DeleteAnchorAsync(b.Id, b.AnchorVersion);
             Assert.That(Assert.ThrowsAsync<SdkException>(() => reader.UpdateAnchorAsync(a.Id, new AnchorUpdate { AnchorVersion = "2", Pose = Poses.Identity })).Code, Is.EqualTo(SdkErrorCode.Unauthorized));
 

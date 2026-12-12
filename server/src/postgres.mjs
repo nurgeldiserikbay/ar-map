@@ -37,3 +37,11 @@ export async function verifyExchangeRole(pool){
  FROM pg_roles WHERE rolname=current_user`);
  const a=r.rows[0];if(r.rows.length!==1||!a.direct_login||!a.allowed||a.other_role||a.elevated||a.direct_table)throw Error('UNSAFE_DATABASE_ROLE');
 }
+
+// Production guard (audit P2-1): direct session issuance via ar_map_identity bypasses
+// signed assertions. When enabled, refuse to start while any login role can use it.
+export async function verifyNoDirectIssuance(pool){
+ const r=await pool.query(`SELECT count(*)::int AS n FROM pg_roles r
+ WHERE r.rolcanlogin AND EXISTS(SELECT 1 FROM pg_roles i WHERE i.rolname='ar_map_identity' AND pg_has_role(r.oid,i.oid,'USAGE'))`);
+ if(r.rows.length!==1||r.rows[0].n!==0)throw Error('DIRECT_ISSUANCE_ENABLED');
+}

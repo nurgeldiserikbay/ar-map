@@ -90,6 +90,23 @@ namespace ArMap.Sdk.Tests
             Assert.That(c.Done, Is.True);
         }
 
+        [Test]
+        public void ConflictReasonParsedOnlyWhenKnown()
+        {
+            ConflictReason? ReasonOf(string body)
+            {
+                var tr = new HttpAnchorTransport("https://example.invalid", Ctx, ct => Task.FromResult(Token), new Script(S("/anchors/a", body, 409)));
+                var e = Assert.ThrowsAsync<SdkException>(() => tr.UpdateAsync("a", "1", Poses.Identity, default));
+                Assert.That((e.Code, e.Retryable), Is.EqualTo((SdkErrorCode.Conflict, false)), body);
+                return e.Reason;
+            }
+            Assert.That(ReasonOf("{\"code\":\"CONFLICT\",\"reason\":\"STALE_VERSION\"}"), Is.EqualTo(ConflictReason.StaleVersion));
+            Assert.That(ReasonOf("{\"code\":\"CONFLICT\",\"reason\":\"IDEMPOTENCY_CONFLICT\"}"), Is.EqualTo(ConflictReason.IdempotencyConflict));
+            foreach (var body in new[] { "{\"code\":\"CONFLICT\"}", "{\"code\":\"CONFLICT\",\"reason\":\"SOMETHING_NEW\"}", "not json", "{\"reason\":\"" + new string('x', 400) + "\"}" })
+                Assert.That(ReasonOf(body), Is.Null, body);
+            Assert.That(new SdkException(SdkErrorCode.Internal, "x", false, null, ConflictReason.StaleVersion).Reason, Is.Null);
+        }
+
         // ---- HttpSpatialSyncClient (port of contracts/spatial-sync-client.test.mjs) ----
 
         [Test]

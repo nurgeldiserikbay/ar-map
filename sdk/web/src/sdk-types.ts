@@ -35,17 +35,27 @@ export type SDKErrorCode =
   | 'NOT_FOUND'
   | 'CANCELLED'
   | 'INTERNAL';
-export type SDKError = { code: SDKErrorCode; retryable: boolean; requestId?: string };
+/**
+ * Why the server answered 409 (sdk-server-v1). STALE_VERSION: the anchor or map head
+ * moved since it was read; re-read (resolve or sync) and retry with fresh state.
+ * IDEMPOTENCY_CONFLICT: the Idempotency-Key was already used for a different request;
+ * retry with a new key. Absent when the server sent none or an unknown value.
+ */
+export type ConflictReason = 'STALE_VERSION' | 'IDEMPOTENCY_CONFLICT';
+export type SDKError = { code: SDKErrorCode; retryable: boolean; requestId?: string; reason?: ConflictReason };
 
 /** Thrown by the adapter: an Error that carries the contract's SDKError fields. */
 export class ArMapSdkError extends Error implements SDKError {
+  declare readonly reason?: ConflictReason;
   constructor(
     readonly code: SDKErrorCode,
     message: string,
     readonly retryable = false,
+    reason?: ConflictReason,
   ) {
     super(message);
     this.name = 'ArMapSdkError';
+    if (reason !== undefined) this.reason = reason;
   }
 }
 

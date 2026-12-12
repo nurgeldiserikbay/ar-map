@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {parseStrictJson,IngestionError} from './ingestion.mjs';
+import {parseStrictJson,IngestionError,conflict} from './ingestion.mjs';
 import {validateMapDraft,MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 import {buildMergeCandidate} from '../../contracts/map-merge-v1.mjs';
 const fail=(s,c)=>{throw new IngestionError(s,c)};
@@ -8,7 +8,7 @@ const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.te
 const gen=x=>Number.isSafeInteger(x)&&x>=1;
 const exact=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 async function query(db,sql,args){
- try{return await db.query(sql,args)}catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');if(e.code==='P0002')fail(404,'NOT_FOUND');if(['40001','23505'].includes(e.code))fail(409,'CONFLICT');if(e.code==='P0429')fail(429,'QUOTA_EXCEEDED');if(e.code==='22023')fail(400,'REQUEST');fail(503,'UNAVAILABLE')}
+ try{return await db.query(sql,args)}catch(e){if(e.code==='42501')fail(403,'ACCESS_DENIED');if(e.code==='P0002')fail(404,'NOT_FOUND');if(['40001','23505'].includes(e.code))throw conflict(e.code);if(e.code==='P0429')fail(429,'QUOTA_EXCEEDED');if(e.code==='22023')fail(400,'REQUEST');fail(503,'UNAVAILABLE')}
 }
 function readInput(row,space,map,rev,generation){
  if(!row||row.map_id!==map||row.revision_id!==rev||String(row.generation)!==String(generation)||!Buffer.isBuffer(row.body)||row.body.length>MAX_MAP_BYTES||sha(row.body)!==row.digest)fail(503,'INTEGRITY');

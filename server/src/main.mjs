@@ -1,7 +1,8 @@
 import {createReadiness} from './readiness.mjs';
-import {createDbPool,verifyDbRole} from './postgres.mjs';
+import {createDbPool,verifyDbRole,verifyNoDirectIssuance} from './postgres.mjs';
 import {createFileBlobCache} from './blob-cache.mjs';
-import {createPeerLimiter,createRequestGuard} from './request-limits.mjs';
+import {createPeerLimiter,createRequestGuard,parseTrustedProxies} from './request-limits.mjs';
+import {parseCorsOrigins} from './cors.mjs';
 import {createMapServer} from './http.mjs';
 import {createMetrics,startMetricsListener} from './metrics.mjs';
 let pool,server,blobCache,metricsListener,readiness;
@@ -12,6 +13,8 @@ async function start(){
  if(!['127.0.0.1','::1','localhost'].includes(host)&&process.env.TRUST_TLS_PROXY!=='1')throw Error('TLS_PROXY_REQUIRED');
  pool=createDbPool(process.env.DATABASE_URL);
  await verifyDbRole(pool,'ar_map_api');
+ if(process.env.MAP_FORBID_DIRECT_ISSUANCE==='1')await verifyNoDirectIssuance(pool);
+ else if(process.env.MAP_FORBID_DIRECT_ISSUANCE!==undefined)throw Error('INVALID_MAP_FORBID_DIRECT_ISSUANCE');
  readiness=createReadiness({db:pool});if(!await readiness.check())throw Error('SCHEMA_NOT_READY');
  const bucket=process.env.MAP_S3_BUCKET,dir=process.env.MAP_BLOB_CACHE_DIR;
  if(bucket&&dir)throw Error('MULTIPLE_BLOB_CACHES');
@@ -24,7 +27,10 @@ async function start(){
  const db=metrics?metrics.wrapDb(pool):pool;
  if(metrics)metricsListener=await startMetricsListener({metrics,pool,port:Number(process.env.MAP_METRICS_PORT)});
  const requestGuard=createRequestGuard({db,peerLimiter:createPeerLimiter({limit:Number(process.env.MAP_PEER_LIMIT??600)})});
- server=createMapServer({db,blobCache,requestGuard,metrics,readiness});
+ const int=(name,fallback,min,max)=>{const v=process.env[name]===undefined?fallback:Number(process.env[name]);if(!Number.isInteger(v)||v<min||v>max)throw Error('INVALID_'+name);return v};
+ const trustedProxies=parseTrustedProxies(process.env.MAP_TRUSTED_PROXIES),corsOrigins=parseCorsOrigins(process.env.MAP_CORS_ORIGINS);
+ const streamOptions={maxStreams:int('MAP_MAX_STREAMS',8,1,64),maxPerToken:int('MAP_MAX_STREAMS_PER_TOKEN',2,1,64),...(process.env.MAP_MAX_STREAMS_PER_ACTOR===undefined?{}:{maxPerActor:int('MAP_MAX_STREAMS_PER_ACTOR',4,1,64)})};
+ server=createMapServer({db,blobCache,requestGuard,metrics,readiness,trustedProxies,corsOrigins,streamOptions,maxUploads:int('MAP_MAX_UPLOADS',4,1,16)});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
  console.log('AR_MAP_LISTENING');
 }

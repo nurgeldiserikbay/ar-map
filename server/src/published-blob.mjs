@@ -14,6 +14,11 @@ function metadata(row,spaceId,mapId,bytes){
  if(!id(row.revision_id)||!/^(0|[1-9][0-9]{0,18})$/.test(generation)||typeof row.digest!=='string'||!/^[0-9a-f]{64}$/.test(row.digest)||!Number.isInteger(bytes)||bytes<1||bytes>MAX_MAP_BYTES)fail(503,'INTEGRITY');
  return {spaceId,mapId,revision_id:row.revision_id,generation,digest:row.digest,bytes};
 }
+// Authorization identical to the body read; returns only revision/generation/digest.
+export async function loadPublishedMetadata({db,tokenDigest,spaceId,mapId}){
+ const row=await read(db,'SELECT * FROM ar_map.published_blob_metadata($1,$2,$3)',[tokenDigest,spaceId,mapId]);
+ return metadata(row,spaceId,mapId,row.bytes);
+}
 export async function loadPublishedBlob({db,cache,tokenDigest,spaceId,mapId}){
  const args=[tokenDigest,spaceId,mapId];
  if(cache){

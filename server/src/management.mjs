@@ -1,5 +1,5 @@
 import {randomUUID} from 'node:crypto';
-import {IngestionError,parseStrictJson} from './ingestion.mjs';
+import {IngestionError,parseStrictJson,conflict} from './ingestion.mjs';
 const fail=(s,c)=>{throw new IngestionError(s,c)};
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 const shape=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
@@ -33,7 +33,7 @@ export async function manageMap({db,digest,spaceId,mapId,action,bytes}){
  }catch(e){
   if(e instanceof IngestionError)throw e;
   if(e.code==='42501')fail(403,'ACCESS_DENIED');
-  if(['40001','23505','22023'].includes(e.code))fail(409,'CONFLICT');
+  if(['40001','23505','22023'].includes(e.code))throw conflict(e.code);
   fail(503,'UNAVAILABLE');
  }
 }

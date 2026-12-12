@@ -41,6 +41,18 @@
     },
     {
       "scenario": "walk-1m",
+      "trackHz": 15,
+      "mode": "predict+gyro",
+      "frames": 841,
+      "posCmMean": 1.6394233155209463,
+      "posCmP95": 2.7823480432743333,
+      "rotDegMean": 0.7512884456653137,
+      "rotDegP95": 1.6218729334497688,
+      "jitterMm": 3.4329622214168203,
+      "jitterDeg": 0.209143391455195
+    },
+    {
+      "scenario": "walk-1m",
       "trackHz": 24,
       "mode": "hold",
       "frames": 841,
@@ -74,6 +86,18 @@
       "rotDegP95": 1.1284886625185202,
       "jitterMm": 2.969371418553767,
       "jitterDeg": 0.17385530840913452
+    },
+    {
+      "scenario": "walk-1m",
+      "trackHz": 24,
+      "mode": "predict+gyro",
+      "frames": 841,
+      "posCmMean": 1.6196836116458135,
+      "posCmP95": 2.9377386902427394,
+      "rotDegMean": 0.409867322210741,
+      "rotDegP95": 1.0446840753946252,
+      "jitterMm": 2.969371418553767,
+      "jitterDeg": 0.1778684286416823
     },
     {
       "scenario": "fast-turn",
@@ -113,6 +137,18 @@
     },
     {
       "scenario": "fast-turn",
+      "trackHz": 15,
+      "mode": "predict+gyro",
+      "frames": 801,
+      "posCmMean": 1.9227256308502663,
+      "posCmP95": 3.6709840687628823,
+      "rotDegMean": 1.1699115111158183,
+      "rotDegP95": 3.889821733152029,
+      "jitterMm": 2.6306190900488717,
+      "jitterDeg": 0.6557441038992892
+    },
+    {
+      "scenario": "fast-turn",
       "trackHz": 24,
       "mode": "hold",
       "frames": 802,
@@ -146,6 +182,18 @@
       "rotDegP95": 6.8116153699906,
       "jitterMm": 4.939836006289145,
       "jitterDeg": 0.8367776967629986
+    },
+    {
+      "scenario": "fast-turn",
+      "trackHz": 24,
+      "mode": "predict+gyro",
+      "frames": 802,
+      "posCmMean": 1.6920196448787457,
+      "posCmP95": 3.503264113543704,
+      "rotDegMean": 0.7516699042296638,
+      "rotDegP95": 3.42408504473734,
+      "jitterMm": 4.939836006289145,
+      "jitterDeg": 0.8641973353807567
     },
     {
       "scenario": "walk-3m",
@@ -185,6 +233,18 @@
     },
     {
       "scenario": "walk-3m",
+      "trackHz": 15,
+      "mode": "predict+gyro",
+      "frames": 841,
+      "posCmMean": 2.1655963039660273,
+      "posCmP95": 3.325348337361194,
+      "rotDegMean": 0.5802055057890569,
+      "rotDegP95": 1.5737805279449766,
+      "jitterMm": 4.156542248663095,
+      "jitterDeg": 0.1798933832890922
+    },
+    {
+      "scenario": "walk-3m",
       "trackHz": 24,
       "mode": "hold",
       "frames": 841,
@@ -218,6 +278,18 @@
       "rotDegP95": 1.0833376537482167,
       "jitterMm": 3.544372264330304,
       "jitterDeg": 0.1482910884224707
+    },
+    {
+      "scenario": "walk-3m",
+      "trackHz": 24,
+      "mode": "predict+gyro",
+      "frames": 841,
+      "posCmMean": 1.067738584841084,
+      "posCmP95": 1.6447859015063115,
+      "rotDegMean": 0.38721595361879985,
+      "rotDegP95": 1.0394868442007292,
+      "jitterMm": 3.544372264330304,
+      "jitterDeg": 0.15441788423187913
     }
   ]
 }

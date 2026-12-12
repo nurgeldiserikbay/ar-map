@@ -11,7 +11,10 @@
  * sdk/web/src/render-pose.ts are compared on the same tracker output:
  *   hold         latest sample as is (what a game does without the filter),
  *   interpolate  between the last two samples, one period late,
- *   predict      velocity prediction + correction blending (the SDK default).
+ *   predict      velocity prediction + correction blending (the SDK default),
+ *   predict+gyro predict with rotation from the gyroscope (synthetic 60 Hz IMU
+ *                of sim/imu.ts: noise, bias left in, 30 ms clock offset taken
+ *                as known, each reading usable 5 ms after its instant).
  * Metrics per strategy: registration error (position cm, rotation °, mean and
  * p95) and jitter = RMS of the per-frame second difference of the drawn pose
  * minus that of the truth (mm and ° per frame²: steps and shakes, not lag).
@@ -22,6 +25,10 @@ import { join } from 'node:path';
 import { scenario } from '../sim/scenarios.ts';
 import { runScenario } from '../sim/runner.ts';
 import { mapFromCameraGL } from '../src/geometry.ts';
+import { simulateImu } from '../sim/imu.ts';
+import { DEFAULT_SIM_IMU } from '../sim/imu.ts';
+import { cameraFromDevice } from '../src/imu.ts';
+import { cameraGyro } from '../src/runtime.ts';
 import { RenderPoseFilter, quatLog, type RenderPoseMode } from '../../../sdk/web/src/render-pose.ts';
 import { qMul, type Quat, type RigidPose, type Vec3 } from '../../../sdk/web/src/math.ts';
 
@@ -35,7 +42,8 @@ const SCEN = names.length ? names : ['walk-1m', 'fast-turn', 'walk-3m'];
 const FPS = args.includes('--fps') ? [Number(opt('--fps', '15'))] : [15, 24];
 const LATENCY = Number(opt('--latency', '40'));
 const RENDER_HZ = 60;
-const MODES: RenderPoseMode[] = ['hold', 'interpolate', 'predict'];
+type BenchMode = RenderPoseMode | 'predict+gyro';
+const MODES: BenchMode[] = ['hold', 'interpolate', 'predict', 'predict+gyro'];
 // Filter tuning (predict): --alpha 0.5 --horizon 60 --corr 90
 const TUNE = {
   ...(args.includes('--alpha') ? { velocityAlpha: Number(opt('--alpha', '0.5')) } : {}),
@@ -57,7 +65,7 @@ const rms = (xs: number[]) => Math.sqrt(mean(xs.map((x) => x * x)));
 interface Row {
   scenario: string;
   trackHz: number;
-  mode: RenderPoseMode;
+  mode: BenchMode;
   frames: number;
   posCmMean: number;
   posCmP95: number;
@@ -72,15 +80,19 @@ function evaluate(name: string, fps: number): Row[] {
   return evaluateRun(name, fps, runScenario(s, { fps, maxSeconds: Math.min(s.traj.duration, 14) }), TUNE, MODES);
 }
 
-function evaluateRun(name: string, fps: number, run: ReturnType<typeof runScenario>, tune: object, modes: RenderPoseMode[]): Row[] {
+function evaluateRun(name: string, fps: number, run: ReturnType<typeof runScenario>, tune: object, modes: BenchMode[]): Row[] {
   const s = scenario(name);
   const samples = run.frames.map((f) => ({ tMs: f.tMs, pose: f.out.pose && (f.out.state === 'tracking' || f.out.state === 'limited') ? (f.out.pose as RigidPose) : null }));
   const t0 = samples.find((x) => x.pose)?.tMs ?? 0;
   const tEnd = samples.at(-1)!.tMs;
   const rows: Row[] = [];
+  const Rcd = cameraFromDevice(0);
+  const gyro = simulateImu(s.traj).map((x) => cameraGyro(x, Rcd, DEFAULT_SIM_IMU.offsetMs, null));
   for (const mode of modes) {
-    const filter = new RenderPoseFilter({ mode, ...tune });
+    const useGyro = mode === 'predict+gyro';
+    const filter = new RenderPoseFilter({ mode: useGyro ? 'predict' : mode, ...tune });
     let k = 0;
+    let gk = 0;
     const pos: number[] = [];
     const rot: number[] = [];
     const drawn: { p: RigidPose; g: RigidPose }[] = [];
@@ -88,6 +100,10 @@ function evaluateRun(name: string, fps: number, run: ReturnType<typeof runScenar
       while (k < samples.length && samples[k]!.tMs + LATENCY <= r) {
         filter.push(samples[k]!.tMs, samples[k]!.pose, samples[k]!.tMs + LATENCY);
         k++;
+      }
+      while (useGyro && gk < gyro.length && gyro[gk]!.tMs + 5 <= r) {
+        filter.pushGyro(gyro[gk]!.tMs, gyro[gk]!.omega);
+        gk++;
       }
       const p = filter.at(r);
       const g = mapFromCameraGL(s.traj.at(r / 1000)) as RigidPose;
@@ -135,8 +151,8 @@ if (args.includes('--grid')) {
     const s = scenario(n);
     const run = runScenario(s, { fps: f, maxSeconds: Math.min(s.traj.duration, 14) });
     for (const a of [0.2, 0.35, 0.5]) for (const h of [30, 60]) for (const c of [60, 120]) {
-      const r = evaluateRun(n, f, run, { velocityAlpha: a, maxHorizonMs: h, correctionMs: c }, ['predict'])[0]!;
-      console.log(`${n} ${f}Hz a=${a} h=${h} c=${c}  pos ${r.posCmMean.toFixed(2)}/${r.posCmP95.toFixed(2)}  rot ${r.rotDegMean.toFixed(2)}/${r.rotDegP95.toFixed(2)}  jit ${r.jitterMm.toFixed(2)} mm ${r.jitterDeg.toFixed(3)}°`);
+      for (const r of evaluateRun(n, f, run, { velocityAlpha: a, maxHorizonMs: h, correctionMs: c }, ['predict', 'predict+gyro']))
+      console.log(`${n} ${f}Hz ${r.mode} a=${a} h=${h} c=${c}  pos ${r.posCmMean.toFixed(2)}/${r.posCmP95.toFixed(2)}  rot ${r.rotDegMean.toFixed(2)}/${r.rotDegP95.toFixed(2)}  jit ${r.jitterMm.toFixed(2)} mm ${r.jitterDeg.toFixed(3)}°`);
     }
   }
   process.exit(0);

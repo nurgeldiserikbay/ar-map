@@ -99,3 +99,31 @@ describe('RenderPoseFilter', () => {
     expect(f.at(120)!.t[0]).toBeCloseTo(truth(100).t[0], 12);
   });
 });
+
+describe('RenderPoseFilter with a gyroscope', () => {
+  const RATE = (90 * Math.PI) / 180; // rad/s
+  /** Turning at 90°/s about y until 400 ms, then standing still. */
+  const yawAt = (tMs: number) => RATE * (Math.min(tMs, 400) / 1000);
+  const omegaAt = (tMs: number): [number, number, number] => [0, tMs < 400 ? RATE : 0, 0];
+
+  it('a sudden stop: the gyroscope stops the predicted turn, the sample velocity overshoots', () => {
+    const plain = new RenderPoseFilter({ velocityAlpha: 1 });
+    const gyro = new RenderPoseFilter({ velocityAlpha: 1 });
+    for (let t = 0; t <= 600; t += 5) gyro.pushGyro(t, omegaAt(t));
+    for (let t = 0; t <= 396; t += 66) {
+      plain.push(t, { t: [0, 0, 0], q: yaw(yawAt(t)) });
+      gyro.push(t, { t: [0, 0, 0], q: yaw(yawAt(t)) });
+    }
+    const r = 396 + 50;
+    const deg = (x: number) => (x * 180) / Math.PI;
+    expect(Math.abs(deg(yawOf(gyro.at(r)!.q) - yawAt(r)))).toBeLessThan(0.1);
+    expect(Math.abs(deg(yawOf(plain.at(r)!.q) - yawAt(r)))).toBeGreaterThan(3);
+  });
+
+  it('stale gyroscope readings are not used', () => {
+    const f = new RenderPoseFilter({ velocityAlpha: 1 });
+    f.pushGyro(0, [0, 5, 0]); // only one old, wrong reading
+    for (let t = 0; t <= 396; t += 66) f.push(t, truth(t));
+    expect(yawOf(f.at(430)!.q)).toBeCloseTo(yawOf(truth(430).q), 9);
+  });
+});

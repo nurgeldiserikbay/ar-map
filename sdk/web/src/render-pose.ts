@@ -13,6 +13,10 @@
  *    a short glide, not a jump; corrections larger than `snapM` / `snapDeg`
  *    (relocalisation, map change) are applied at once;
  *  - resets on `null` (tracking lost): nothing is extrapolated through a loss.
+ * With a gyroscope (`pushGyro`: angular velocity in the pose's own frame,
+ * already on the tracking clock and without bias, as the VO runtime's onGyro
+ * gives it) the rotation is predicted by integrating the measured rates
+ * instead of the velocity filtered from the samples: no lag on fast turns.
  * Mode 'hold' (latest sample) and 'interpolate' (between the last two samples,
  * one sample period late: smooth, but adds latency) exist for comparison.
  * Times are in ms on one monotonic clock (performance.now()). Poses are
@@ -35,6 +39,8 @@ export interface RenderPoseOptions {
   snapDeg?: number;
   /** Samples further apart than this restart the velocity estimate, ms. Default 250. */
   gapMs?: number;
+  /** Gyroscope used for rotation only while its newest reading is at most this old at render time, ms. Default 100. */
+  gyroMaxAgeMs?: number;
 }
 
 interface Sample {
@@ -91,11 +97,14 @@ export class RenderPoseFilter {
   private offAtMs = 0;
   /** Last pose handed out and when: the start of the next correction. */
   private shown: { tMs: number; pose: RigidPose } | null = null;
+  /** Gyroscope readings (time ms, rad/ms in the pose's frame), time-ordered, last ~1 s. */
+  private gyro: { tMs: number; w: Vec3 }[] = [];
 
   constructor(o: RenderPoseOptions = {}) {
-    this.o = { mode: 'predict', maxHorizonMs: 60, velocityAlpha: 0.5, correctionMs: 60, snapM: 0.25, snapDeg: 15, gapMs: 250, ...o };
+    this.o = { mode: 'predict', maxHorizonMs: 60, velocityAlpha: 0.5, correctionMs: 60, snapM: 0.25, snapDeg: 15, gapMs: 250, gyroMaxAgeMs: 100, ...o };
   }
 
+  /** Forget the poses (the gyroscope history is kept). */
   reset(): void {
     this.last = this.prev = this.shown = null;
     this.v = [0, 0, 0];
@@ -145,6 +154,32 @@ export class RenderPoseFilter {
     }
   }
 
+  /**
+   * A gyroscope reading at `tMs` (tracking clock): angular velocity, rad/s,
+   * in the frame of the pose (body frame: q(t+dt) = q(t) · exp(ω dt)).
+   */
+  pushGyro(tMs: number, omega: Vec3): void {
+    if (!Number.isFinite(tMs) || !omega.every(Number.isFinite)) return;
+    const g = this.gyro;
+    if (g.length && tMs <= g[g.length - 1]!.tMs) return;
+    g.push({ tMs, w: scale3(omega, 1 / 1000) });
+    while (g.length > 2 && g[0]!.tMs < tMs - 1000) g.shift();
+  }
+
+  /** Rotation vector (body frame) integrated from the gyroscope over [a, b] ms; null without fresh readings. */
+  private gyroDelta(a: number, b: number, renderMs: number): Vec3 | null {
+    const g = this.gyro;
+    if (!g.length || renderMs - g[g.length - 1]!.tMs > this.o.gyroMaxAgeMs || g[0]!.tMs > a) return null;
+    // Zero-order hold: reading i holds from its time to the next one's.
+    let q: Quat = [0, 0, 0, 1];
+    for (let i = 0; i < g.length; i++) {
+      const s0 = Math.max(a, g[i]!.tMs);
+      const s1 = Math.min(b, i + 1 < g.length ? g[i + 1]!.tMs : Infinity);
+      if (s1 > s0) q = qMul(q, quatExp(scale3(g[i]!.w, s1 - s0)));
+    }
+    return quatLog(q);
+  }
+
   /** Pose to draw at render time `renderMs`; null before the first sample or after a loss. */
   at(renderMs: number): RigidPose | null {
     const p = this.poseAt(renderMs);
@@ -173,6 +208,9 @@ export class RenderPoseFilter {
       return { t: add3(p.pose.t, scale3(sub3(l.pose.t, p.pose.t), s)), q: slerp(p.pose.q, l.pose.q, s) };
     }
     const h = Math.min(this.o.maxHorizonMs, Math.max(0, renderMs - l.tMs));
-    return { t: add3(l.pose.t, scale3(this.v, h)), q: normalize(qMul(quatExp(scale3(this.w, h)), l.pose.q)) };
+    const t = add3(l.pose.t, scale3(this.v, h));
+    const dr = h > 0 ? this.gyroDelta(l.tMs, l.tMs + h, renderMs) : null;
+    if (dr) return { t, q: normalize(qMul(l.pose.q, quatExp(dr))) };
+    return { t, q: normalize(qMul(quatExp(scale3(this.w, h)), l.pose.q)) };
   }
 }

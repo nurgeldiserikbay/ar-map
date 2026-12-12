@@ -140,4 +140,4 @@ scene.onBeforeRenderObservable.add(() => {
 });
 ```
 
-Режимы: `predict` (скорость + плавное гашение поправок, по умолчанию), `interpolate` (между двумя последними позами, на один кадр позже), `hold` (как раньше). Поправки больше 25 см или 15° применяются сразу. Параметры подобраны на синтетике: `npm run renderbench` в prototypes/visual-tracking (`--grid` — перебор). Результаты: `prototypes/visual-tracking/bench/results/render-synthetic-*.md`. На телефонах не мерилось.
+С гироскопом добавьте `vo.onGyro((t, w) => filter.pushGyro(t, w))`: поворот прогнозируется по гироскопу, на быстрых разворотах это убирает «занос». Режимы: `predict` (скорость + плавное гашение поправок, по умолчанию), `interpolate` (между двумя последними позами, на один кадр позже), `hold` (как раньше). Поправки больше 25 см или 15° применяются сразу. Параметры подобраны на синтетике: `npm run renderbench` в prototypes/visual-tracking (`--grid` — перебор). Результаты: `prototypes/visual-tracking/bench/results/render-synthetic-*.md`. На телефонах не мерилось.

@@ -44,3 +44,15 @@ $('refresh-usage').addEventListener('click',async()=>{
  $('usage-rows').append(ul);
 });
 $('lock').addEventListener('click',()=>$('usage-rows').replaceChildren());
+
+$('quota-form').addEventListener('submit',async e=>{
+ e.preventDefault();
+ const projectId=$('quota-project').value,kind=$('quota-kind').value,expected=$('quota-expected').value,newLimit=$('quota-new').value;
+ const confirm=prompt('Type '+projectId+'/'+kind+' to confirm the quota change:');if(confirm!==projectId+'/'+kind)return;
+ const r=await send('/api/quota',{projectId,kind,expected,newLimit,confirm});if(r){$('quota-expected').value=r.limit;status(r.changed?'Quota changed. Refresh usage.':'Quota unchanged.')}
+});
+$('quota-history').addEventListener('click',async()=>{
+ if(busy)return;const r=await send('/api/overview',{action:'quota-history',projectId:$('quota-project').value,before:null,limit:20});
+ $('quota-history-rows').replaceChildren();if(r)renderRows('quota-history-rows',r.items,x=>new Date(x.occurredAt).toLocaleString()+' · '+x.kind+': '+x.oldLimit+' → '+x.newLimit+' (used '+x.usedAtChange+')');
+});
+$('lock').addEventListener('click',()=>$('quota-history-rows').replaceChildren());

@@ -144,7 +144,7 @@ namespace ArMap.Sdk.Tests
     {
         private static readonly MapContext Ctx = new MapContext("s", "m", "f", "r2", 2);
         private static readonly string Token = new string('x', 43);
-        private const string Wire = "{\"schema\":2,\"convention\":\"RH_Y_UP\",\"anchorId\":\"a\",\"spaceId\":\"s\",\"mapId\":\"m\",\"frameId\":\"f\",\"createdRevision\":\"r1\",\"mapRevision\":\"r2\",\"generation\":\"2\",\"t\":[1,2,3],\"q\":[0,0,0,1],\"covariance6\":null}";
+        private const string Wire = "{\"schema\":2,\"convention\":\"RH_Y_UP\",\"anchorId\":\"a\",\"spaceId\":\"s\",\"mapId\":\"m\",\"frameId\":\"f\",\"createdRevision\":\"r1\",\"mapRevision\":\"r2\",\"generation\":\"2\",\"anchorVersion\":\"1\",\"t\":[1,2,3],\"q\":[0,0,0,1],\"covariance6\":null}";
 
         private sealed class Handler : HttpMessageHandler
         {
@@ -188,6 +188,9 @@ namespace ArMap.Sdk.Tests
             Assert.That(a.Pose.Child.Revision, Is.EqualTo("r1"));
             Assert.That(a.Covariance6, Is.Null);
             Assert.That(a.Generation, Is.EqualTo(2));
+            Assert.That(a.AnchorVersion, Is.EqualTo("1"));
+            foreach (var v in new[] { "\"0\"", "\"01\"", "1", "\"9223372036854775808\"" })
+                Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(With("anchorVersion", v)))).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Internal), v);
         }
 
         [Test]
@@ -206,11 +209,14 @@ namespace ArMap.Sdk.Tests
             var h = new Handler((r, b) => Json("{}", HttpStatusCode.Conflict));
             Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(h).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Conflict));
             Assert.That(h.Calls, Is.EqualTo(1));
-            foreach (var (code, want, retry) in new[] { (401, SdkErrorCode.Unauthorized, false), (403, SdkErrorCode.Unauthorized, false), (404, SdkErrorCode.NotFound, false), (429, SdkErrorCode.RateLimited, true), (503, SdkErrorCode.Network, true), (302, SdkErrorCode.Network, true), (422, SdkErrorCode.InvalidArgument, false) })
+            foreach (var (code, want, retry) in new[] { (401, SdkErrorCode.Unauthorized, false), (403, SdkErrorCode.Unauthorized, false), (404, SdkErrorCode.NotFound, false), (429, SdkErrorCode.RateLimited, false), (503, SdkErrorCode.Network, true), (302, SdkErrorCode.Network, true), (422, SdkErrorCode.InvalidArgument, false) })
             {
                 var e = Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json("{}", (HttpStatusCode)code))).ResolveAsync("a", default));
                 Assert.That((e.Code, e.Retryable), Is.EqualTo((want, retry)), code.ToString());
             }
+            // Quota exhausted (no retry-after) is final; a rate limit with retry-after is transient.
+            var limited = Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => { var m = Json("{}", (HttpStatusCode)429); m.Headers.TryAddWithoutValidation("retry-after", "60"); return m; })).ResolveAsync("a", default));
+            Assert.That((limited.Code, limited.Retryable), Is.EqualTo((SdkErrorCode.RateLimited, true)));
             using (var cts = new CancellationTokenSource())
             {
                 cts.Cancel();

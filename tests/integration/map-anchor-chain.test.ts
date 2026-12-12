@@ -24,7 +24,7 @@ import { scenario } from '../../prototypes/visual-tracking/sim/scenarios.ts';
 import { anchorPoseFromSession, MarkerSpatialSession, type AnchorRecord, type AnchorTransport, type MapContext, type Vec3 } from '../../sdk/web/src/index.ts';
 import { anchorViaEngine, norm, quantile, sessionPointFromEngineCamera, sub, truthInEngineCamera } from './engine.ts';
 import { driveSession } from './run.ts';
-import { hasDb, http, startBackend, type Actor, type Backend } from './server.ts';
+import { hasDb, http, publish, startBackend, type Actor, type Backend } from './server.ts';
 
 const requireDb = process.env.ARMAP_REQUIRE_DB === '1';
 if (requireDb && !hasDb) throw new Error('ARMAP_REQUIRE_DB=1 but PGHOST is not set');
@@ -34,20 +34,6 @@ const SPOT: Vec3 = [0.45, 0, -0.35];
 
 function transport(b: Backend, who: Actor, ctx: MapContext): AnchorTransport {
   return createAnchorClient({ baseUrl: b.baseUrl, context: ctx, getToken: async () => who.token }) as AnchorTransport;
-}
-
-async function publish(b: Backend, spaceId: string, mapId: string, frameId: string, expected: { revision: string | null; generation: number }, key: string) {
-  // Minimal device fixture in the map frame (anchors do not depend on the landmarks).
-  const draft = { schema: 1, spaceId, mapId, baseRevision: expected.revision, frameId, convention: 'RH_Y_UP', producer: 'device', descriptorAlgorithm: null, landmarks: [{ id: `fixture-${key}`, position: [0, 0, 0], descriptor: null, observations: 1 }] };
-  const sub1 = await http(b, b.mapper, 'POST', `v1/spaces/${spaceId}/maps/${mapId}/drafts`, draft, { 'idempotency-key': key, 'x-map-generation': String(expected.generation) });
-  expect(sub1.status).toBe(202);
-  const candidateId = sub1.json.candidateId as string;
-  expect((await http(b, b.owner, 'POST', `v1/spaces/${spaceId}/maps/${mapId}/review`, { candidateId, accept: true })).status).toBe(200);
-  const pub = await http(b, b.owner, 'POST', `v1/spaces/${spaceId}/maps/${mapId}/publish`, { candidateId, expectedRevision: expected.revision, expectedGeneration: expected.generation });
-  expect(pub.status).toBe(200);
-  const head = await http(b, b.owner, 'GET', `v1/spaces/${spaceId}/maps/${mapId}/head`);
-  expect(head.status).toBe(200);
-  return { revision: head.headers.get('x-map-revision')!, generation: Number(head.headers.get('x-map-generation')) };
 }
 
 describe.skipIf(!hasDb && !requireDb)('map → server → anchors-v2 → SDK → engine (Postgres)', () => {

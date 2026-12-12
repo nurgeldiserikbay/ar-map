@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createAnchorClient,LOCAL_CONVENTION} from './sdk-anchor-client.mjs';
 const context={spaceId:'s',mapId:'m',frameId:'f',mapRevision:'r2',generation:2};
-const wire={schema:2,convention:'RH_Y_UP',anchorId:'a',spaceId:'s',mapId:'m',frameId:'f',createdRevision:'r1',mapRevision:'r2',generation:'2',t:[1,2,3],q:[0,0,0,1],covariance6:null};
+const wire={schema:2,convention:'RH_Y_UP',anchorId:'a',spaceId:'s',mapId:'m',frameId:'f',createdRevision:'r1',mapRevision:'r2',generation:'2',anchorVersion:'1',t:[1,2,3],q:[0,0,0,1],covariance6:null};
 const make=fetchImpl=>createAnchorClient({baseUrl:'https://example.invalid',context,getToken:async()=> 'x'.repeat(43),fetchImpl});
 const reply=(d,status=200)=>new Response(JSON.stringify(d),{status});
 test('create maps explicit frame and immutable context, no redirects',async()=>{
@@ -10,7 +10,7 @@ test('create maps explicit frame and immutable context, no redirects',async()=>{
  assert.deepEqual(await client.create({idempotencyKey:'k',t:wire.t,q:wire.q}),{anchorId:'a',replayed:false});
 });
 test('resolve translates wire convention, frame not map id',async()=>{
- const a=await make(async()=>reply(wire)).resolve('a');assert.equal(a.pose.parent.id,'f');assert.equal(a.pose.parent.convention,LOCAL_CONVENTION);assert.equal(a.pose.child.revision,'r1');assert.equal(a.covariance6,null);
+ const a=await make(async()=>reply(wire)).resolve('a');assert.equal(a.pose.parent.id,'f');assert.equal(a.pose.parent.convention,LOCAL_CONVENTION);assert.equal(a.pose.child.revision,'r1');assert.equal(a.covariance6,null);assert.equal(a.anchorVersion,'1');
 });
 test('stale or foreign scope and unknown convention rejected',async()=>{
  for(const delta of [{generation:'3'},{mapRevision:'r3'},{frameId:'f2'}])await assert.rejects(make(async()=>reply({...wire,...delta})).resolve('a'),{code:'REVISION_MISMATCH'});
@@ -22,3 +22,28 @@ test('status codes, no automatic retry, cancellation',async()=>{
  assert.throws(()=>createAnchorClient({baseUrl:'http://example.invalid',context,getToken:()=>''}),{code:'INVALID_ARGUMENT'});
 });
 test('bounded response',async()=>{await assert.rejects(make(async()=>reply({x:'x'.repeat(17000)})).resolve('a'),{code:'INTERNAL'})});
+test('resolve rejects a missing or malformed anchor version',async()=>{
+ for(const anchorVersion of [undefined,'0','01',1,'9223372036854775808'])await assert.rejects(make(async()=>reply({...wire,anchorVersion})).resolve('a'),{code:'INTERNAL'});
+});
+test('update and remove are compare-and-set on map head and anchor version',async()=>{
+ const seen=[];
+ const client=make(async(url,o)=>{seen.push([o.method,new URL(url).pathname,JSON.parse(o.body)]);assert.equal(o.redirect,'error');assert.equal(o.credentials,'omit');return reply({anchorId:'a',anchorVersion:o.method==='PATCH'?'2':'3',deleted:o.method==='DELETE'})});
+ assert.deepEqual(await client.update({anchorId:'a',anchorVersion:'1',t:[4,5,6],q:[0,0,0,1]}),{anchorId:'a',anchorVersion:'2',deleted:false});
+ assert.deepEqual(await client.remove({anchorId:'a',anchorVersion:'2'}),{anchorId:'a',anchorVersion:'3',deleted:true});
+ assert.deepEqual(seen,[
+  ['PATCH','/v1/spaces/s/maps/m/anchors/a',{mapRevision:'r2',generation:2,anchorVersion:'1',t:[4,5,6],q:[0,0,0,1]}],
+  ['DELETE','/v1/spaces/s/maps/m/anchors/a',{mapRevision:'r2',generation:2,anchorVersion:'2'}],
+ ]);
+});
+test('mutation input validated before any request; receipts checked',async()=>{
+ const none=make(async()=>assert.fail('network'));
+ for(const bad of [{anchorId:'a/b',anchorVersion:'1'},{anchorId:'a',anchorVersion:'0'},{anchorId:'a',anchorVersion:1}])await assert.rejects(none.remove(bad),{code:'INVALID_ARGUMENT'});
+ await assert.rejects(none.update({anchorId:'a',anchorVersion:'1',t:[0,0,0],q:[0,0,0,2]}),{code:'INVALID_ARGUMENT'});
+ for(const receipt of [{anchorId:'b',anchorVersion:'2',deleted:true},{anchorId:'a',anchorVersion:'2',deleted:false},{anchorId:'a',anchorVersion:'x',deleted:true}])
+  await assert.rejects(make(async()=>reply(receipt)).remove({anchorId:'a',anchorVersion:'1'}),{code:'INTERNAL'});
+});
+test('conflict is not retried; quota 429 is final, rate limit 429 retryable',async()=>{
+ let calls=0;await assert.rejects(make(async()=>{calls++;return reply({code:'CONFLICT'},409)}).update({anchorId:'a',anchorVersion:'1',t:[0,0,0],q:[0,0,0,1]}),{code:'CONFLICT'});assert.equal(calls,1);
+ await assert.rejects(make(async()=>reply({code:'QUOTA_EXCEEDED'},429)).resolve('a'),{code:'RATE_LIMITED',retryable:false});
+ await assert.rejects(make(async()=>new Response('{}',{status:429,headers:{'retry-after':'60'}})).resolve('a'),{code:'RATE_LIMITED',retryable:true});
+});

@@ -24,17 +24,19 @@ DO $$ BEGIN
 END $$;
 RESET ROLE;
 -- Old aggregates must be invisible and physically prunable.
-INSERT INTO ar_map.console_admission_hours VALUES('hist-a',7,0,0,999,999,999) ON CONFLICT DO NOTHING;
+INSERT INTO ar_map.console_admission_hours
+SELECT 'hist-a',7,((h-252)%168)::smallint,h-252,999,999,999
+FROM (SELECT floor(extract(epoch FROM clock_timestamp())/3600)::bigint h) t;
 SET LOCAL ROLE ar_map_control;
 DO $$ DECLARE a jsonb;b jsonb;
 BEGIN
  a:=ar_map.console_admission_history('hist-a',168);
  b:=ar_map.console_admission_history('hist-b',168);
- IF (SELECT sum((x->>'read')::bigint) FROM jsonb_array_elements(a->'items') x)<>2 OR
- (SELECT sum((x->>'write')::bigint) FROM jsonb_array_elements(a->'items') x)<>1 OR
- (SELECT sum((x->>'upload')::bigint) FROM jsonb_array_elements(a->'items') x)<>1 OR
- (SELECT sum((x->>'upload')::bigint) FROM jsonb_array_elements(b->'items') x)<>1 OR
- (SELECT sum((x->>'read')::bigint) FROM jsonb_array_elements(b->'items') x)<>0
+ IF (SELECT sum((x->>'read')::bigint) FROM jsonb_array_elements(a->'items') x) IS DISTINCT FROM 2 OR
+ (SELECT sum((x->>'write')::bigint) FROM jsonb_array_elements(a->'items') x) IS DISTINCT FROM 1 OR
+ (SELECT sum((x->>'upload')::bigint) FROM jsonb_array_elements(a->'items') x) IS DISTINCT FROM 1 OR
+ (SELECT sum((x->>'upload')::bigint) FROM jsonb_array_elements(b->'items') x) IS DISTINCT FROM 1 OR
+ (SELECT sum((x->>'read')::bigint) FROM jsonb_array_elements(b->'items') x) IS DISTINCT FROM 0
  THEN RAISE EXCEPTION 'bad admission counts';END IF;
  IF ar_map.console_prune_admission_history(1)<>1 THEN RAISE EXCEPTION 'prune failed';END IF;
  BEGIN PERFORM ar_map.console_admission_history('hist-a',169);RAISE EXCEPTION 'range accepted';EXCEPTION WHEN invalid_parameter_value THEN NULL;END;

@@ -12,6 +12,7 @@ try{
   if(r.rows.length!==1||r.rows[0].ledger?.schema!==1)throw Error('INVALID_LEDGER');
   const bytes=Buffer.from(JSON.stringify(r.rows[0].ledger));
   if(bytes.length>10*1024*1024)throw Error('LEDGER_LIMIT');
+  parseStrictJson(bytes); // Never export a file that exceeds the replay parser budget.
   await writeFile(path,bytes,{flag:'wx',mode:0o600});
   console.log('DENIAL_LEDGER_EXPORTED');
  }else{

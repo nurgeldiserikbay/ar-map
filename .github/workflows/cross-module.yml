@@ -52,10 +52,10 @@ jobs:
       # The Postgres chain must run here, never be skipped.
       ARMAP_REQUIRE_DB: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Apply server migrations (all, in order)
         run: for f in server/db/0*.sql; do echo "$f"; psql -q -v ON_ERROR_STOP=1 -f "$f"; done
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # The simulator runs the real marker detector, which resolves js-aruco2 from marker-core.
@@ -69,7 +69,7 @@ jobs:
           npm run typecheck
           npm test
       # The Unity SDK's C# clients (HttpAnchorTransport, HttpSpatialSyncClient) against the same real server.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
       - name: Unity SDK core — C# clients against the real server

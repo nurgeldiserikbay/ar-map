@@ -24,7 +24,7 @@ RESET ROLE;
 UPDATE ar_map.request_windows SET minute=floor(extract(epoch FROM statement_timestamp())/60)::bigint WHERE project_id IN ('usage-a','usage-b');
 INSERT INTO ar_map.request_windows(project_id,actor_id,kind,minute,used)
 VALUES('usage-a','owner-a','upload',floor(extract(epoch FROM statement_timestamp())/60)::bigint-1,6);
-DO $ DECLARE a record; b record;
+DO $$ DECLARE a record; b record;
 BEGIN
  UPDATE ar_map.request_windows SET minute=floor(extract(epoch FROM statement_timestamp())/60)::bigint WHERE project_id IN ('usage-a','usage-b') AND kind<>'upload';
  UPDATE ar_map.request_windows SET minute=floor(extract(epoch FROM statement_timestamp())/60)::bigint WHERE project_id='usage-b';

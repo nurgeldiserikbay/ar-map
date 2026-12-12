@@ -50,7 +50,7 @@ jobs:
       # The Postgres chain must run here, never be skipped.
       ARMAP_REQUIRE_DB: '1'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Apply server migrations (all, in order)
         run: for f in server/db/0*.sql; do echo "$f"; psql -q -v ON_ERROR_STOP=1 -f "$f"; done
       - uses: actions/setup-node@v4

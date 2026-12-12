@@ -25,7 +25,7 @@ jobs:
       PGPASSWORD: test-only-password
       PGDATABASE: armap
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: psql -v ON_ERROR_STOP=1 -f server/db/001_map_storage.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_map_storage.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/002_ingestion.sql

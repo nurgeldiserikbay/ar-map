@@ -31,3 +31,16 @@ $('more-projects').addEventListener('click',()=>{if(projectNext)projects(project
 $('refresh-audit').addEventListener('click',()=>audit(null));
 $('more-audit').addEventListener('click',()=>{if(auditNext)audit(auditNext)});
 $('lock').addEventListener('click',()=>{for(const id of ['project-rows','audit-rows'])$(id).replaceChildren();projectNext=auditNext=auditScope=null;$('more-projects').disabled=$('more-audit').disabled=true});
+
+$('refresh-usage').addEventListener('click',async()=>{
+ if(busy)return;
+ const projectId=$('usage-project').value,r=await send('/api/overview',{action:'usage',projectId});
+ $('usage-rows').replaceChildren();if(!r)return;
+ const p=document.createElement('p');p.textContent='UTC minute starting '+new Date(Number(r.windowMinute)*60000).toISOString()+' · '+projectId;$('usage-rows').append(p);
+ const ul=document.createElement('ul');
+ for(const [k,v] of Object.entries(r.admitted)){const li=document.createElement('li');li.textContent=k+' admissions: '+v;ul.append(li)}
+ for(const q of r.quotas){const li=document.createElement('li');li.textContent=q.kind+': '+q.used+' / '+q.limit;ul.append(li)}
+ if(!r.quotas.length){const li=document.createElement('li');li.textContent='No allocated project quota rows.';ul.append(li)}
+ $('usage-rows').append(ul);
+});
+$('lock').addEventListener('click',()=>$('usage-rows').replaceChildren());

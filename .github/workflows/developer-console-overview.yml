@@ -1,10 +1,10 @@
 name: Developer console overview
 on:
   pull_request:
-    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
+    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/src/developer-usage.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
   push:
     branches: [main]
-    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
+    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/src/developer-usage.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
 permissions:
   contents: read
 jobs:
@@ -35,7 +35,11 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-overview-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-overview-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/test-overview-v1.sql
+      - run: |
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-usage-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-usage-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/test-usage-v1.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: node --test server/src/developer-overview.test.mjs
+      - run: node --test server/src/developer-overview.test.mjs server/src/developer-usage.test.mjs

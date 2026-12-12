@@ -2,10 +2,10 @@
   "$schema": "http://cyclonedx.org/schema/bom-1.5.schema.json",
   "bomFormat": "CycloneDX",
   "specVersion": "1.5",
-  "serialNumber": "urn:uuid:aac6ecd8-7162-4735-bdf6-4ce6f77b470d",
+  "serialNumber": "urn:uuid:317318a5-1fa5-4559-beb9-2918a87c6b1e",
   "version": 1,
   "metadata": {
-    "timestamp": "2026-12-12T10:18:41.175Z",
+    "timestamp": "2026-12-12T17:13:03.604Z",
     "lifecycles": [
       {
         "phase": "pre-build"
@@ -865,12 +865,12 @@
       ]
     },
     {
-      "bom-ref": "pg@8.16.3",
+      "bom-ref": "pg@8.23.1",
       "type": "library",
       "name": "pg",
-      "version": "8.16.3",
+      "version": "8.23.1",
       "scope": "required",
-      "purl": "pkg:npm/pg@8.16.3",
+      "purl": "pkg:npm/pg@8.23.1",
       "properties": [
         {
           "name": "cdx:npm:package:path",
@@ -880,13 +880,13 @@
       "externalReferences": [
         {
           "type": "distribution",
-          "url": "https://registry.npmjs.org/pg/-/pg-8.16.3.tgz"
+          "url": "https://registry.npmjs.org/pg/-/pg-8.23.1.tgz"
         }
       ],
       "hashes": [
         {
           "alg": "SHA-512",
-          "content": "7a7c5cd61d2303f6aae6848332fab25b7abcf6b6ba5c8203660097f6f90cae7cf90c54f0fcdcb72e2da5150fa9b772fa302826ff9a36a3c1d6f618898e2fb1bf"
+          "content": "68bf7a00700db568cf2c338baa7871fa7829f7e50aec44c453c549ac3086bec4928bf9862dc598b12e877ab83b96668125ee2ec2b7eab1aee04c415a4a2cc3a1"
         }
       ],
       "licenses": [
@@ -1364,7 +1364,7 @@
     {
       "ref": "ar-map-server@0.1.0",
       "dependsOn": [
-        "pg@8.16.3",
+        "pg@8.23.1",
         "@aws-sdk/client-s3@3.1187.0"
       ]
     },
@@ -1619,7 +1619,7 @@
       "dependsOn": []
     },
     {
-      "ref": "pg@8.16.3",
+      "ref": "pg@8.23.1",
       "dependsOn": [
         "pg-connection-string@2.14.1",
         "pg-pool@3.14.0",
@@ -1644,7 +1644,7 @@
     {
       "ref": "pg-pool@3.14.0",
       "dependsOn": [
-        "pg@8.16.3"
+        "pg@8.23.1"
       ]
     },
     {

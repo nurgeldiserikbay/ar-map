@@ -69,7 +69,7 @@ jobs:
           npm run typecheck
           npm test
       # The Unity SDK's C# clients (HttpAnchorTransport, HttpSpatialSyncClient) against the same real server.
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/setup-dotnet@v6
         with:
           dotnet-version: '8.0.x'
       - name: Unity SDK core — C# clients against the real server

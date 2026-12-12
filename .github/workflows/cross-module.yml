@@ -3,6 +3,7 @@ on:
   pull_request:
     paths:
       - 'sdk/web/**'
+      - 'sdk/unity/**'
       - 'prototypes/visual-tracking/src/**'
       - 'prototypes/visual-tracking/sim/**'
       - 'prototypes/visual-tracking/bench/**'
@@ -15,6 +16,7 @@ on:
     branches: [main]
     paths:
       - 'sdk/web/**'
+      - 'sdk/unity/**'
       - 'prototypes/visual-tracking/src/**'
       - 'prototypes/visual-tracking/sim/**'
       - 'prototypes/visual-tracking/bench/**'
@@ -66,3 +68,16 @@ jobs:
           npm ci
           npm run typecheck
           npm test
+      # The Unity SDK's C# clients (HttpAnchorTransport, HttpSpatialSyncClient) against the same real server.
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Unity SDK core — C# clients against the real server
+        env:
+          ARMAP_REQUIRE_LIVE: '1'
+        run: |
+          (cd tests/integration && node --experimental-strip-types --no-warnings live-fixture.ts "$RUNNER_TEMP/live.json" > "$RUNNER_TEMP/live.log" 2>&1 & echo $! > "$RUNNER_TEMP/live.pid")
+          for i in $(seq 1 60); do [ -s "$RUNNER_TEMP/live.json" ] && break; sleep 1; done
+          [ -s "$RUNNER_TEMP/live.json" ] || { cat "$RUNNER_TEMP/live.log"; exit 1; }
+          ARMAP_LIVE_SERVER="$(cat "$RUNNER_TEMP/live.json")" dotnet test sdk/unity/CoreTests --nologo --filter LiveServerTests
+          kill "$(cat "$RUNNER_TEMP/live.pid")" || true

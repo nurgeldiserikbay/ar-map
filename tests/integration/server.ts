@@ -82,3 +82,22 @@ export async function http(b: Backend, who: Actor, method: string, path: string,
   }
   return { status: res.status, headers: res.headers, json: json as Record<string, unknown> };
 }
+
+/** Publishes a minimal 'device' fixture revision (submitted by the mapper, reviewed by the owner). */
+function status(what: string, got: number, want: number) {
+  if (got !== want) throw new Error(`${what}: HTTP ${got}, expected ${want}`);
+}
+
+export async function publish(b: Backend, spaceId: string, mapId: string, frameId: string, expected: { revision: string | null; generation: number }, key: string) {
+  // Minimal device fixture in the map frame (anchors do not depend on the landmarks).
+  const draft = { schema: 1, spaceId, mapId, baseRevision: expected.revision, frameId, convention: 'RH_Y_UP', producer: 'device', descriptorAlgorithm: null, landmarks: [{ id: `fixture-${key}`, position: [0, 0, 0], descriptor: null, observations: 1 }] };
+  const sub1 = await http(b, b.mapper, 'POST', `v1/spaces/${spaceId}/maps/${mapId}/drafts`, draft, { 'idempotency-key': key, 'x-map-generation': String(expected.generation) });
+  status('draft', sub1.status, 202);
+  const candidateId = sub1.json.candidateId as string;
+  status('review', (await http(b, b.owner, 'POST', `v1/spaces/${spaceId}/maps/${mapId}/review`, { candidateId, accept: true })).status, 200);
+  const pub = await http(b, b.owner, 'POST', `v1/spaces/${spaceId}/maps/${mapId}/publish`, { candidateId, expectedRevision: expected.revision, expectedGeneration: expected.generation });
+  status('publish', pub.status, 200);
+  const head = await http(b, b.owner, 'GET', `v1/spaces/${spaceId}/maps/${mapId}/head`);
+  status('head', head.status, 200);
+  return { revision: head.headers.get('x-map-revision')!, generation: Number(head.headers.get('x-map-generation')) };
+}

@@ -138,7 +138,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
   }catch(e){
    // Unexpected failures: log a class/SQLSTATE only, never messages, parameters or tokens.
    if(!(e instanceof IngestionError))console.error('AR_MAP_INTERNAL',typeof e?.code==='string'&&/^[A-Z0-9_]{1,40}$/.test(e.code)?e.code:e?.constructor?.name==='TypeError'?'TypeError':'Error');
-   if(!res.destroyed&&!res.headersSent){res.setHeader('connection','close');if(e instanceof IngestionError&&e.code==='RATE_LIMITED')res.setHeader('retry-after','60');json(res,e instanceof IngestionError?e.status:500,{code:e instanceof IngestionError?e.code:'INTERNAL'})}}
+   if(!res.destroyed&&!res.headersSent){res.setHeader('connection','close');if(e instanceof IngestionError&&e.code==='RATE_LIMITED')res.setHeader('retry-after','60');json(res,e instanceof IngestionError?e.status:500,e instanceof IngestionError?(e.reason?{code:e.code,reason:e.reason}:{code:e.code}):{code:'INTERNAL'})}}
   finally{handlerDone=true;if(res.destroyed||res.writableFinished)responseDone=true;release()}
  });
  server.headersTimeout=5000;server.requestTimeout=15000;server.keepAliveTimeout=2000;

@@ -124,6 +124,16 @@ describe('anchor edits', () => {
     expect(tr.log).toEqual([]);
     const conflicting = new MarkerSpatialSession({ context: ctx, anchors: { ...anchorsFake(), remove: async () => Promise.reject(failure('CONFLICT')) }, worldTracking: true });
     await expect(conflicting.deleteAnchor('a', '1')).rejects.toMatchObject({ code: 'CONFLICT', retryable: false });
+    await expect(conflicting.deleteAnchor('a', '1')).rejects.not.toHaveProperty('reason');
+  });
+
+  it('409 reason from the transport reaches the caller; unknown reasons are dropped', async () => {
+    const withReason = (reason: unknown) =>
+      new MarkerSpatialSession({ context: ctx, anchors: { ...anchorsFake(), update: async () => Promise.reject(Object.assign(failure('CONFLICT'), { reason })) }, worldTracking: true });
+    const edit = { anchorVersion: '1', t: [0, 0, 0] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number] };
+    await expect(withReason('STALE_VERSION').updateAnchor('a', edit)).rejects.toMatchObject({ code: 'CONFLICT', reason: 'STALE_VERSION' });
+    await expect(withReason('IDEMPOTENCY_CONFLICT').updateAnchor('a', edit)).rejects.toMatchObject({ code: 'CONFLICT', reason: 'IDEMPOTENCY_CONFLICT' });
+    await expect(withReason('SOMETHING_NEW').updateAnchor('a', edit)).rejects.not.toHaveProperty('reason');
   });
 
   it('a transport without update/remove, or a foreign receipt, is not trusted', async () => {

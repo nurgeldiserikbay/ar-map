@@ -47,3 +47,11 @@ test('conflict is not retried; quota 429 is final, rate limit 429 retryable',asy
  await assert.rejects(make(async()=>reply({code:'QUOTA_EXCEEDED'},429)).resolve('a'),{code:'RATE_LIMITED',retryable:false});
  await assert.rejects(make(async()=>new Response('{}',{status:429,headers:{'retry-after':'60'}})).resolve('a'),{code:'RATE_LIMITED',retryable:true});
 });
+test('409 reason is passed through only when known',async()=>{
+ const upd={anchorId:'a',anchorVersion:'1',t:[0,0,0],q:[0,0,0,1]};
+ await assert.rejects(make(async()=>reply({code:'CONFLICT',reason:'STALE_VERSION'},409)).update(upd),e=>e.code==='CONFLICT'&&e.reason==='STALE_VERSION'&&e.retryable===false);
+ await assert.rejects(make(async()=>reply({code:'CONFLICT',reason:'IDEMPOTENCY_CONFLICT'},409)).create({idempotencyKey:'k',t:[0,0,0],q:[0,0,0,1]}),e=>e.reason==='IDEMPOTENCY_CONFLICT');
+ for(const body of [{code:'CONFLICT'},{code:'CONFLICT',reason:'SOMETHING_NEW'},{code:'CONFLICT',reason:'x'.repeat(400)}])
+  await assert.rejects(make(async()=>reply(body,409)).update(upd),e=>e.code==='CONFLICT'&&!('reason' in e));
+ await assert.rejects(make(async()=>new Response('not json',{status:409})).update(upd),e=>e.code==='CONFLICT'&&e.reason===undefined);
+});

@@ -47,12 +47,19 @@ namespace ArMap.Sdk
 
     public enum SdkErrorCode { Unsupported, PermissionDenied, TrackingLost, RevisionMismatch, Conflict, Unauthorized, RateLimited, Network, InvalidArgument, NotFound, Cancelled, Internal }
 
+    /// <summary>Why the server answered 409 (sdk-server-v1). StaleVersion: the anchor or map head moved since it
+    /// was read; re-read and retry with fresh state. IdempotencyConflict: the Idempotency-Key was already used for a
+    /// different request; retry with a new key.</summary>
+    public enum ConflictReason { StaleVersion, IdempotencyConflict }
+
     public sealed class SdkException : Exception
     {
         public SdkErrorCode Code { get; }
         public bool Retryable { get; }
         public string RequestId { get; }
-        public SdkException(SdkErrorCode code, string message, bool retryable = false, string requestId = null) : base(message) { Code = code; Retryable = retryable; RequestId = requestId; }
+        /// <summary>Set only for Conflict when the server named a known reason; otherwise null.</summary>
+        public ConflictReason? Reason { get; }
+        public SdkException(SdkErrorCode code, string message, bool retryable = false, string requestId = null, ConflictReason? reason = null) : base(message) { Code = code; Retryable = retryable; RequestId = requestId; Reason = code == SdkErrorCode.Conflict ? reason : null; }
     }
 
     public enum Capability { Camera, Orientation, Metric6Dof, PersistentRelocalization, PlaneHitTest, Depth, LightEstimate, MarkerDetection, BackgroundTracking, GeoPosition, SharedAnchors }

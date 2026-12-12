@@ -60,6 +60,7 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_space_erasure.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/017_map_merge.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_map_merge.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/018_runtime_readiness.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

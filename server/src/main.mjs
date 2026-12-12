@@ -1,9 +1,10 @@
+import {createReadiness} from './readiness.mjs';
 import {createDbPool,verifyDbRole} from './postgres.mjs';
 import {createFileBlobCache} from './blob-cache.mjs';
 import {createPeerLimiter,createRequestGuard} from './request-limits.mjs';
 import {createMapServer} from './http.mjs';
 import {createMetrics,startMetricsListener} from './metrics.mjs';
-let pool,server,blobCache,metricsListener;
+let pool,server,blobCache,metricsListener,readiness;
 async function start(){
  const port=Number(process.env.PORT??8080),host=process.env.HOST??'127.0.0.1';
  if(!Number.isInteger(port)||port<1||port>65535)throw Error('INVALID_PORT');
@@ -11,6 +12,7 @@ async function start(){
  if(!['127.0.0.1','::1','localhost'].includes(host)&&process.env.TRUST_TLS_PROXY!=='1')throw Error('TLS_PROXY_REQUIRED');
  pool=createDbPool(process.env.DATABASE_URL);
  await verifyDbRole(pool,'ar_map_api');
+ readiness=createReadiness({db:pool});if(!await readiness.check())throw Error('SCHEMA_NOT_READY');
  const bucket=process.env.MAP_S3_BUCKET,dir=process.env.MAP_BLOB_CACHE_DIR;
  if(bucket&&dir)throw Error('MULTIPLE_BLOB_CACHES');
  if(!bucket&&(process.env.MAP_S3_REGION||process.env.MAP_S3_ENDPOINT||process.env.MAP_S3_TIMEOUT_MS))throw Error('INCOMPLETE_S3_CONFIG');
@@ -22,13 +24,13 @@ async function start(){
  const db=metrics?metrics.wrapDb(pool):pool;
  if(metrics)metricsListener=await startMetricsListener({metrics,pool,port:Number(process.env.MAP_METRICS_PORT)});
  const requestGuard=createRequestGuard({db,peerLimiter:createPeerLimiter({limit:Number(process.env.MAP_PEER_LIMIT??600)})});
- server=createMapServer({db,blobCache,requestGuard,metrics});
+ server=createMapServer({db,blobCache,requestGuard,metrics,readiness});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
  console.log('AR_MAP_LISTENING');
 }
 let stopping=false;
 async function stop(){
- if(stopping)return;stopping=true;
+ if(stopping)return;stopping=true;readiness?.stop();
  const deadline=setTimeout(()=>process.exit(1),12000);deadline.unref();
  try{if(server?.listening)await new Promise(r=>server.close(r));blobCache?.close?.();await metricsListener?.close();if(pool)await pool.end();clearTimeout(deadline)}
  catch{process.exitCode=1}

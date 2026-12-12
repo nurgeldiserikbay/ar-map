@@ -1,0 +1,45 @@
+name: Deployment staging smoke
+on:
+  push:
+    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+  pull_request:
+    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: armap
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: armap
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U armap -d armap"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: armap
+      PGPASSWORD: test-only-password
+      PGDATABASE: armap
+      DATABASE_URL: postgresql://ar_map_api_test:ci-api-only-password@127.0.0.1:5432/armap
+      IDENTITY_DATABASE_URL: postgresql://ar_map_exchange_test:ci-exchange-only-password@127.0.0.1:5432/armap
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Fresh tracked migration and idempotent repeat
+        run: |
+          bash server/deploy/migrate.sh
+          bash server/deploy/migrate.sh
+          test "$(psql -Atc 'SELECT count(*) FROM ar_map_deploy.migrations')" = 18
+      - name: Disposable restricted roles
+        run: psql -X -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql
+      - name: Staging image
+        run: docker build -f server/Dockerfile -t armap:staging .
+      - name: Run both nonroot services against PostgreSQL
+        run: bash server/deploy/smoke.sh

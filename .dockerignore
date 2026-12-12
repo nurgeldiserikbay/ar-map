@@ -1,0 +1,10 @@
+**
+!server/
+!server/package.json
+!server/src/
+!server/src/**
+!server/Dockerfile
+!contracts/
+!contracts/**
+**/*.test.mjs
+**/node_modules

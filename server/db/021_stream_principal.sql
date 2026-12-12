@@ -1,10 +1,10 @@
+BEGIN;
 -- Audit follow-up (docs/security/server-release-audit.md):
 -- P1-6: an opaque principal key per session so the stream handler can limit
 --       concurrent SSE streams per actor, not only per token (an actor may hold
 --       up to five sessions).
 -- P2-2: consumed_assertions is purged of rows that can no longer be replayed.
 -- Runs as ar_map_owner after 020.
-BEGIN;
 SET LOCAL ROLE ar_map_owner;
 SET LOCAL search_path=ar_map,pg_catalog,pg_temp;
 

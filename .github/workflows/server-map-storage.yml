@@ -61,6 +61,8 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/017_map_merge.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_map_merge.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/018_runtime_readiness.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/019_recovery_quarantine.sql
+      - run: psql -v ON_ERROR_STOP=1 -f server/db/test_recovery_quarantine.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

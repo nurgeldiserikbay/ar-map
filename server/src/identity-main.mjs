@@ -2,7 +2,7 @@ import {createReadiness} from './readiness.mjs';
 import {createDbPool,verifyExchangeRole} from './postgres.mjs';
 import {createAssertionVerifier,createIdentityExchange} from './identity-exchange.mjs';
 import {createIdentityServer} from './identity-http.mjs';
-import {createPeerLimiter} from './request-limits.mjs';
+import {createPeerLimiter,parseTrustedProxies} from './request-limits.mjs';
 import {parseStrictJson} from './ingestion.mjs';
 import {createMetrics,startMetricsListener} from './metrics.mjs';
 let pool,server,metricsListener,readiness,stopping=false;
@@ -25,7 +25,7 @@ try{
  const metrics=process.env.IDENTITY_METRICS_PORT===undefined?undefined:createMetrics({service:'identity'});
  if(metrics)metricsListener=await startMetricsListener({metrics,pool,port:Number(process.env.IDENTITY_METRICS_PORT)});
  const exchange=createIdentityExchange({db:metrics?metrics.wrapDb(pool):pool,verifyAssertion});
- server=createIdentityServer({exchange,metrics,readiness,peerLimiter:createPeerLimiter({limit:Number(process.env.IDENTITY_PEER_LIMIT??60)})});
+ server=createIdentityServer({exchange,metrics,readiness,trustedProxies:parseTrustedProxies(process.env.IDENTITY_TRUSTED_PROXIES),peerLimiter:createPeerLimiter({limit:Number(process.env.IDENTITY_PEER_LIMIT??60)})});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
  console.log('AR_MAP_IDENTITY_LISTENING');
 }catch{console.error('AR_MAP_IDENTITY_START_FAILED');process.exitCode=1;await stop()}

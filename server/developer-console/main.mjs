@@ -1,3 +1,4 @@
+import {readOverview} from './overview.mjs';
 import {randomBytes} from 'node:crypto';
 import {createDbPool} from '../src/postgres.mjs';
 import {verifyControlLogin,executeControl} from '../src/project-onboarding.mjs';
@@ -13,7 +14,7 @@ try{
  pool=createDbPool(process.env.CONTROL_DATABASE_URL,{max:2});
  await verifyControlLogin(pool);
  const token=randomBytes(32).toString('base64url');
- server=await createDeveloperConsole({token,execute:r=>executeControl(pool,r)});
+ server=await createDeveloperConsole({token,execute:r=>executeControl(pool,r),overview:r=>readOverview(pool,r)});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,'127.0.0.1',resolve)});
  console.log('Local developer console: http://127.0.0.1:'+port);
  console.log('Temporary operator token (do not share): '+token);

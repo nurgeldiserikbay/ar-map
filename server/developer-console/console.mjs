@@ -5,7 +5,7 @@ import {parseStrictJson} from '../src/ingestion.mjs';
 import {controlOperation} from '../src/project-onboarding.mjs';
 const types={'/':'text/html; charset=utf-8','/app.js':'text/javascript; charset=utf-8','/style.css':'text/css; charset=utf-8'};
 const assets={'/':'index.html','/app.js':'app.js','/style.css':'style.css'};
-const safeErrors=new Set(['INVALID_CONTROL_REQUEST','UNSAFE_CONTROL_LOGIN','CONTROL_CONFLICT','CONTROL_DENIED','CONTROL_RETRYABLE','CONTROL_FAILED','INVALID_ISSUER']);
+const safeErrors=new Set(['INVALID_CONTROL_REQUEST','UNSAFE_CONTROL_LOGIN','CONTROL_CONFLICT','CONTROL_DENIED','CONTROL_RETRYABLE','CONTROL_FAILED','INVALID_ISSUER','OVERVIEW_UNAVAILABLE']);
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 function issuerEntry(x){
  if(!x||typeof x!=='object'||Array.isArray(x)||Object.keys(x).length!==4||![x.projectId,x.issuer,x.kid].every(id)||typeof x.publicKeyPem!=='string'||x.publicKeyPem.length>2048||!x.publicKeyPem.startsWith('-----BEGIN PUBLIC KEY-----'))throw Error('INVALID_ISSUER');
@@ -21,7 +21,7 @@ async function readJson(req){
  finally{clearTimeout(timer)}
 }
 // Local maintenance UI, no remote access. Capability token held in memory only.
-export async function createDeveloperConsole({execute,token,maxConcurrent=4}){
+export async function createDeveloperConsole({execute,overview,token,maxConcurrent=4}){
  if(typeof execute!=='function'||typeof token!=='string'||!/^([A-Za-z0-9_-]{43})$/.test(token)||!Number.isInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>8)throw Error('INVALID_CONSOLE_CONFIG');
  const content=new Map();
  for(const [path,file] of Object.entries(assets))content.set(path,await readFile(new URL(file,import.meta.url)));
@@ -35,20 +35,21 @@ export async function createDeveloperConsole({execute,token,maxConcurrent=4}){
   if(req.method==='GET'&&content.has(req.url)){
    const bytes=content.get(req.url);res.writeHead(200,{'content-type':types[req.url],'content-length':bytes.length});res.end(bytes);return;
   }
-  if(req.method!=='POST'||!['/api/control','/api/issuer'].includes(req.url)){reply(res,404,{code:'NOT_FOUND'});return}
+  if(req.method!=='POST'||!['/api/control','/api/issuer','/api/overview'].includes(req.url)){reply(res,404,{code:'NOT_FOUND'});return}
   const auth=typeof req.headers.authorization==='string'?Buffer.from(req.headers.authorization):Buffer.alloc(0);
   if(req.headers.origin!=='http://'+host||auth.length!==expected.length||!timingSafeEqual(auth,expected)){reply(res,403,{code:'ACCESS_DENIED'});return}
   if(active>=maxConcurrent){reply(res,503,{code:'BUSY'});return}
   active++;
   try{
    const body=await readJson(req);
+   if(req.url==='/api/overview'){if(typeof overview!=='function')throw Error('OVERVIEW_UNAVAILABLE');reply(res,200,await overview(body));return}
    if(req.url==='/api/issuer'){reply(res,200,{entry:issuerEntry(body)});return}
    controlOperation(body);
    const result=await execute(body);
    if(result?.status!=='applied'||result.action!==body.action)throw Error('CONTROL_FAILED');
    reply(res,200,{status:'applied',action:body.action});
   }catch(e){
-   if(!res.destroyed&&!res.headersSent){const code=safeErrors.has(e?.message)?e.message:'INVALID_CONTROL_REQUEST';reply(res,code==='CONTROL_CONFLICT'?409:code==='CONTROL_DENIED'||code==='UNSAFE_CONTROL_LOGIN'?403:code==='CONTROL_FAILED'||code==='CONTROL_RETRYABLE'?503:400,{code})}
+   if(!res.destroyed&&!res.headersSent){const code=safeErrors.has(e?.message)?e.message:'INVALID_CONTROL_REQUEST';reply(res,code==='CONTROL_CONFLICT'?409:code==='CONTROL_DENIED'||code==='UNSAFE_CONTROL_LOGIN'?403:code==='CONTROL_FAILED'||code==='CONTROL_RETRYABLE'||code==='OVERVIEW_UNAVAILABLE'?503:400,{code})}
   }finally{active--}
  });
  server.maxConnections=16;server.maxRequestsPerSocket=1;server.maxHeadersCount=24;server.headersTimeout=3000;server.requestTimeout=5000;server.setTimeout(8000,s=>s.destroy());

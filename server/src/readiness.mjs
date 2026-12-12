@@ -1,4 +1,4 @@
-export const SCHEMA_VERSION=19;
+export const SCHEMA_VERSION=20;
 // One shared in-flight probe, short success TTL, no unbounded probe backlog.
 // DB pool already has connection, statement and client query deadlines.
 export function createReadiness({db,now=()=>performance.now(),timeoutMs=2000,ttlMs=1000}){

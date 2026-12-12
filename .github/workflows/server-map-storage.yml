@@ -69,7 +69,7 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_stream_principal.sql
       - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26'
       - run: npm ci --prefix server --ignore-scripts --no-audit --no-fund
       - run: node --test server/src/*.test.mjs contracts/*.test.mjs
       - run: psql -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql

@@ -1,0 +1,19 @@
+name: Staging operations scripts
+on:
+  pull_request:
+    paths: ['infra/operations/**', '.github/workflows/staging-operations.yml']
+  push:
+    branches: [main]
+    paths: ['infra/operations/**', '.github/workflows/staging-operations.yml']
+permissions:
+  contents: read
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash -n infra/operations/common.sh infra/operations/backup-job.sh infra/operations/release.sh
+      - run: |
+          if AR_MAP_ENV=production bash infra/operations/backup-job.sh; then exit 1; fi
+          if AR_MAP_ENV=production bash infra/operations/release.sh; then exit 1; fi

@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily AR Map staging backup
+
+[Timer]
+OnCalendar=*-*-* 02:00:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+Unit=armap-staging-backup.service
+
+[Install]
+WantedBy=timers.target

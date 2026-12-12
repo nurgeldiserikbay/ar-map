@@ -1,0 +1,19 @@
+[Unit]
+Description=AR Map staging encrypted logical backup and independent denial snapshot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=armap-backup
+Group=armap-backup
+WorkingDirectory=/opt/armap
+EnvironmentFile=/etc/armap/staging-backup.env
+ExecStart=/bin/bash /opt/armap/infra/operations/backup-job.sh
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/armap-ops /mnt/armap-backups /mnt/armap-denials
+TimeoutStartSec=30min

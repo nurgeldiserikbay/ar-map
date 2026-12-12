@@ -19,6 +19,8 @@
 | `subscribePose` / `subscribeState` → отписка | функция отписки | `IDisposable` |
 | `localize(input, signal)` | `Promise`, `AbortSignal` | `Task`, `CancellationToken` |
 | `createAnchor`, `resolveAnchor` | anchors-v2 через транспорт `contracts/sdk-anchor-client.mjs`, если заданы `context` и `anchors`; иначе `UNSUPPORTED` | то же через `IAnchorTransport`; `HttpAnchorTransport` — порт эталонного клиента на C# с теми же правилами |
+| изменение и удаление якоря (anchor-lifecycle-v1) | `updateAnchor(id, {anchorVersion,t,q})`, `deleteAnchor(id, anchorVersion)`; транспорт с `update`/`remove` | `UpdateAnchorAsync`, `DeleteAnchorAsync`; транспорт `IAnchorEditTransport` (`HttpAnchorTransport`) |
+| синхронизация якорей (spatial-sync-client-v1) | `sync` из `createSpatialSyncClient`; `syncAnchors()`, `anchorSnapshot()`, `startAnchorSync(handler)`, `requestAnchorSync()` | `ISpatialSyncTransport` (`HttpSpatialSyncClient` — порт эталонного клиента); `SyncAnchorsAsync`, `AnchorSnapshot`, `StartAnchorSync`, события через `Pump()` |
 | `nearbyAnchors`, `checkScene` | `UNSUPPORTED` (на сервере нет) | `Unsupported` |
 | `stop()` | `Promise<void>`, повторный вызов безопасен | `StopAsync()` |
 | вход провайдера (sdk-server-v1 §3) | `push(FrameSample)`, `tick(ms)` | `Push(FrameSample)`, `Tick(ms)`, `Pump()` в `Update` |
@@ -31,6 +33,8 @@
 - Доставляется только последнее состояние и последняя поза. После `stop` обработчики не вызываются, ожидающий `localize` отменяется.
 - **VO как STANDARD.** Визуальная одометрия P0-07 подаётся как трекинг мира: рамка сессии = рамка VO = рамка карты. Камеру игра ставит по `voCameraPose` через тот же `poseToEngine` (графическая камера −Z вперёд становится камерой движка +Z вперёд). Подробно: `docs/testing/cross-module.md`.
 - **Якоря (web).** С `context: MapContext` и `anchors` (транспорт из `createAnchorClient`) `createAnchor` шлёт `T_map_from_anchor` и сразу читает якорь обратно. `resolveAnchor` отклоняет запись другой ревизии или рамки (`REVISION_MISMATCH`). `stop()` обрывает запросы в полёте. Позу из рамки сессии переводит `anchorPoseFromSession`. FrameRef карты — `frameId`, а не `mapId`.
+- **Изменение и удаление якорей.** Это compare-and-set: передаётся `anchorVersion`, который игра видела последним (он есть в `AnchorRecord`), и текущая ревизия карты из контекста. Если якорь или карта уже изменились, приходит `CONFLICT`. Повторов нет: игра перечитывает якорь и решает сама. Повтор удаления с той же версией на той же ревизии проходит. После правки сессия сразу будит цикл синхронизации.
+- **Синхронизация.** `syncAnchors()` делает один проход эталонного клиента: базовый курсор ленты изменений, полный список якорей, затем догоняющие изменения. Одновременные вызовы делят один проход. Пока проход идёт или после ошибки, список якорей пустой: устаревшие позы не показываются. Фоновый цикл `startAnchorSync` опрашивает раз в 3 с ±20 %. После временных ошибок пауза растёт вдвое до 60 с, после лимита запросов — 60 с. Окончательные ошибки останавливают цикл: `REVISION_MISMATCH` (новая генерация карты), `UNAUTHORIZED`, нехватка ёмкости клиента. После них игра создаёт новую сессию с новым контекстом. В Unity у цикла нет своих таймеров и потоков: его ведёт `Pump()`, и события приходят там же, в главном потоке. `stop()` закрывает транспорт синхронизации. Снимки нельзя сохранять на диск.
 
 Оси: обе игры (Babylon.js по умолчанию и Unity) левые, с +Y вверх и +Z вперёд, поэтому перевод один: `S = diag(1,1,-1)`, `t' = S t`, `q' = (-qx, -qy, qz, qw)`. Сцена Babylon с `useRightHandedSystem = true` использует `handedness: 'rh'`.
 
@@ -67,21 +71,44 @@ Unity:
 ```csharp
 var ctx = new MapContext(spaceId, mapId, frameId, mapRevision, generation);   // из GET head
 var anchors = new HttpAnchorTransport(baseUrl, ctx, ct => tokenProvider.GetAsync(ct));
-var session = new MarkerSpatialSession(ctx, anchors, worldTracking: true);
+var sync = new HttpSpatialSyncClient(baseUrl, ctx, ct => tokenProvider.GetAsync(ct));
+var session = new MarkerSpatialSession(ctx, anchors, sync, worldTracking: true);
 var mapFromAnchor = MarkerSpatialSession.AnchorPoseFromSession(lastEstimate, sessionFromObject);
 var a = await session.CreateAnchorAsync(new AnchorCreate { Pose = mapFromAnchor, IdempotencyKey = key });
+var moved = await session.UpdateAnchorAsync(a.Id, new AnchorUpdate { AnchorVersion = a.AnchorVersion, Pose = newMapFromAnchor });
+session.StartAnchorSync(e => {
+    if (e.Snapshot != null) ShowAnchors(e.Snapshot.Anchors);       // полный список якорей карты
+    else if (e.Final) RecreateSessionForNewContext(e.Error);         // REVISION_MISMATCH / UNAUTHORIZED
+});
+// Update(): session.Push(...); session.Pump();   // Pump и запускает опрос, и доставляет события
+```
+
+Web:
+```ts
+const session = new MarkerSpatialSession({
+  context, worldTracking: true,
+  anchors: createAnchorClient({ baseUrl, context, getToken }),
+  sync: createSpatialSyncClient({ baseUrl, context, getToken }),
+});
+session.startAnchorSync((e) => {
+  if (e.kind === 'snapshot') showAnchors(e.snapshot.anchors);
+  else if (e.final) recreateSessionForNewContext(e.error);
+});
+await session.deleteAnchor(id, record.anchorVersion!);
 ```
 
 ## Ограничения
 - Не запускалось в играх и на телефонах.
 - Слой Unity (`UnityConvert`) в CI не компилируется, потому что нужна лицензия Unity. Локально он собран против заглушек UnityEngine.
 - В Unity нет согласия нескольких меток: `RoomFix.FromSingleMarker` всегда `unverified`.
-- `HttpAnchorTransport` проверен на заготовленных ответах (те же случаи, что у эталонного клиента). С настоящим сервером его гоняет только web-цепочка `tests/integration`. CORS и настоящий провайдер токенов не реализованы.
+- C#-клиенты (`HttpAnchorTransport`, `HttpSpatialSyncClient`) проверены на заготовленных ответах (те же случаи, что у эталонных клиентов). Кроме того, в CI `cross-module` они гоняются против настоящего сервера на Postgres (`LiveServerTests`, фикстура `tests/integration/live-fixture.ts`). Настоящий провайдер токенов не реализован. Для браузера сервер должен разрешить origin игры (`MAP_CORS_ORIGINS`, PR #61).
+- Клиента SSE (`spatial-stream-v1`) в SDK нет. Синхронизация опрашивает сервер. Уведомление из потока можно передать в `requestAnchorSync()`.
+- Синхронизация держит до 10 000 якорей на карту (ограничение эталонного клиента). При превышении приходит окончательная ошибка, обрезанных данных нет.
 - Подключение к PetFriend всё ещё упирается в ADR-043 в petfriend-docs («своя платформа позиционирования не строится»).
 
 ## Проверка
 ```bash
-cd sdk/web && npm ci && npm run typecheck && npm test        # 34 теста
-cd sdk/unity/CoreTests && dotnet test                         # 30 тестов
+cd sdk/web && npm ci && npm run typecheck && npm test        # 45 тестов
+cd sdk/unity/CoreTests && dotnet test                         # 43 теста + 1 против живого сервера (ARMAP_LIVE_SERVER)
 ```
 Сквозные цепочки с сервером и Postgres: `tests/integration`, см. `docs/testing/cross-module.md`.

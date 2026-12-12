@@ -19,4 +19,6 @@ npm run dev                      # http://localhost:5175
 
 Записи `.vtrec` содержат кадры камеры: только с согласия, только локально, в git не добавлять.
 
+Встраивание в игру без своего интерфейса: `src/runtime.ts` (`startVoTracking`), собирается в пакет `sdk/web` (`npm run build:bundle`).
+
 Построение карт из трекинга и выгрузка в map-draft-v1: [docs/map-building.md](../../docs/map-building.md).

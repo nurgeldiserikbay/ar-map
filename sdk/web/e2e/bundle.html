@@ -1,0 +1,37 @@
+<!doctype html>
+<html>
+  <head><link rel="icon" href="data:," /></head>
+  <body>
+    <video id="v" playsinline muted></video>
+    <script type="module">
+      import { startVoTracking, MarkerSpatialSession, voFrameSample, voCameraPose, poseToEngine, markerSvg, AR_MAP_WEB_BUNDLE } from '../dist/ar-map-web.js';
+      const q = new URLSearchParams(location.search);
+      const result = (window.result = { frames: 0, states: {}, sources: {}, poses: 0, enginePoses: 0, sessionStates: [], errors: [], markerSvg: markerSvg(0).length, version: AR_MAP_WEB_BUNDLE });
+      const session = new MarkerSpatialSession({ mapId: 'e2e', mapRevision: '1', worldTracking: true });
+      session.subscribeState((s) => result.sessionStates.push(s));
+      session.subscribePose(() => result.poses++);
+      const t = await startVoTracking({
+        video: document.getElementById('v'),
+        marker: { id: +q.get('id'), sizeM: +q.get('size') },
+        width: 640,
+        hfovDeg: +q.get('hfov'),
+        imu: false,
+        // Default adaptive settings, as a game gets them; ?fixed=N: no adaptation, detector every N frames.
+        ...(q.get('fixed') ? { adaptive: null, detectEvery: +q.get('fixed') } : {}),
+      });
+      window.tracking = t;
+      t.onError((m) => result.errors.push(m));
+      t.onFrame((f) => {
+        result.frames++;
+        result.states[f.out.state] = (result.states[f.out.state] ?? 0) + 1;
+        if (f.out.source) result.sources[f.out.source] = (result.sources[f.out.source] ?? 0) + 1;
+        result.core = f.core;
+        session.push(voFrameSample(f.out));
+        const cam = voCameraPose(f.out);
+        if (cam && poseToEngine(cam)) result.enginePoses++;
+      });
+      result.info = t.info;
+      result.started = true;
+    </script>
+  </body>
+</html>

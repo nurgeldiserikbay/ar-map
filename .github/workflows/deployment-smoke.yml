@@ -37,6 +37,17 @@ jobs:
           bash server/deploy/migrate.sh
           bash server/deploy/migrate.sh
           test "$(psql -Atc 'SELECT count(*) FROM ar_map_deploy.migrations')" = 18
+      - name: Migration history tamper and downgrade rejected
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          cp -r server/db server/deploy "$tmp/"
+          sed -i '2i -- checksum changed for negative test' "$tmp/db/001_map_storage.sql"
+          if bash "$tmp/deploy/migrate.sh"; then echo 'Checksum drift accepted'; exit 1; fi
+          cp server/db/001_map_storage.sql "$tmp/db/"
+          rm "$tmp/db/018_runtime_readiness.sql"
+          if bash "$tmp/deploy/migrate.sh"; then echo 'Downgrade accepted'; exit 1; fi
+          test "$(psql -Atc 'SELECT count(*) FROM ar_map_deploy.migrations')" = 18
       - name: Disposable restricted roles
         run: psql -X -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql
       - name: Staging image

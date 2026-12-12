@@ -1,0 +1,19 @@
+name: Backend load generator
+on:
+  pull_request:
+    paths: ['server/load/**', '.github/workflows/backend-load-generator.yml']
+  push:
+    branches: [main]
+    paths: ['server/load/**', '.github/workflows/backend-load-generator.yml']
+permissions:
+  contents: read
+jobs:
+  generator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --test server/load/load.test.mjs

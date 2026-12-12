@@ -25,7 +25,7 @@ jobs:
       PGPASSWORD: test-only-password
       PGDATABASE: armap
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: psql -v ON_ERROR_STOP=1 -f server/db/001_map_storage.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_map_storage.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/002_ingestion.sql
@@ -67,7 +67,7 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_isolation_retention.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/021_stream_principal.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_stream_principal.sql
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - run: npm ci --prefix server --ignore-scripts --no-audit --no-fund

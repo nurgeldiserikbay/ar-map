@@ -37,8 +37,8 @@ jobs:
       # Emscripten for the WASM build of core/ (bindings/web). Pinned: bump deliberately.
       EMSDK_VERSION: 7.0.5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       - name: Bench — install, typecheck, test
@@ -82,7 +82,7 @@ jobs:
           npm run e2e
       # core → WASM first: the visual-tracking worker bundles the C++ local BA (bindings/web/gen).
       - name: Emscripten ${{ env.EMSDK_VERSION }} (cached)
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/emsdk
           key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
@@ -142,7 +142,7 @@ jobs:
           npm run e2e
       - name: Static test build (all prototypes)
         run: prototypes/web/build.sh "$RUNNER_TEMP/ar-map-web"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ar-map-web-${{ github.sha }}
           path: ${{ runner.temp }}/ar-map-web
@@ -159,7 +159,7 @@ jobs:
     timeout-minutes: 10
     concurrency: deploy-pages
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: ar-map-web-${{ github.sha }}
           path: web

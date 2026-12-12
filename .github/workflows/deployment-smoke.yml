@@ -28,8 +28,8 @@ jobs:
       DATABASE_URL: postgresql://ar_map_api_test:ci-api-only-password@127.0.0.1:5432/armap
       IDENTITY_DATABASE_URL: postgresql://ar_map_exchange_test:ci-exchange-only-password@127.0.0.1:5432/armap
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - name: Fresh tracked migration and idempotent repeat

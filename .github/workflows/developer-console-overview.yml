@@ -1,10 +1,10 @@
 name: Developer console overview
 on:
   pull_request:
-    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/src/developer-usage.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
+    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/src/developer-usage.test.mjs', 'server/src/developer-quota-control.test.mjs', 'server/src/developer-admission-history.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
   push:
     branches: [main]
-    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/src/developer-usage.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
+    paths: ['server/developer-console/**', 'server/src/developer-overview.test.mjs', 'server/src/developer-usage.test.mjs', 'server/src/developer-quota-control.test.mjs', 'server/src/developer-admission-history.test.mjs', 'server/db/**', '.github/workflows/developer-console-overview.yml']
 permissions:
   contents: read
 jobs:
@@ -29,7 +29,7 @@ jobs:
       PGPASSWORD: test-only-password
       PGDATABASE: armap
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: bash server/deploy/migrate.sh
       - run: |
           psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-overview-v1.sql
@@ -39,7 +39,15 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-usage-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-usage-v1.sql
           psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/test-usage-v1.sql
-      - uses: actions/setup-node@v4
+      - run: |
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-quota-control-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-quota-control-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/test-quota-control-v1.sql
+      - run: |
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-admission-history-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/install-admission-history-v1.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/developer-console/db/test-admission-history-v1.sql
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
-      - run: node --test server/src/developer-overview.test.mjs server/src/developer-usage.test.mjs
+      - run: node --test server/src/developer-overview.test.mjs server/src/developer-usage.test.mjs server/src/developer-quota-control.test.mjs server/src/developer-admission-history.test.mjs

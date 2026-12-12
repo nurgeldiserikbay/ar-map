@@ -80,6 +80,7 @@ const session = {
   stats: {} as Record<string, unknown>,
   /** Local BA implementation in the worker (C++/WASM or TS) and calls so far. */
   localBa: null as null | { impl: 'ts' | 'wasm'; runs: number },
+  vision: null as null | 'ts' | 'wasm',
 };
 const MAX_LOG_FRAMES = 30_000;
 
@@ -168,8 +169,9 @@ async function start(): Promise<void> {
     focalTimeoutMs: 8000,
     detectEvery: parseInt($<HTMLSelectElement>('detectEvery').value, 10),
     recordGray: recFrames,
-    // Local BA: C++/WASM by default; ?ba=ts for the TypeScript reference.
+    // Local BA and KLT/PnP/detector: C++/WASM by default; ?ba=ts / ?vision=ts for the TypeScript reference.
     ba: new URLSearchParams(location.search).get('ba') === 'ts' ? 'ts' : 'wasm',
+    vision: new URLSearchParams(location.search).get('vision') === 'ts' ? 'ts' : 'wasm',
   };
   post(cfg);
   session.startedAt = new Date().toISOString();
@@ -242,6 +244,7 @@ function onReply(r: FromWorker): void {
   }
   last = { out: r.out, K: r.K, intrinsics: r.intrinsics };
   session.localBa = { impl: r.ba.impl, runs: r.ba.runs };
+  session.vision = r.vision.impl;
   if (!session.intrinsics && r.intrinsics !== 'calibrating') {
     session.intrinsics = { K: r.K, source: r.intrinsics, hfovDeg: hfovDeg(r.K) };
     log(`интринсики: ${r.intrinsics}, угол обзора ${hfovDeg(r.K).toFixed(1)}°`);

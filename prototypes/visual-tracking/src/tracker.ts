@@ -22,7 +22,7 @@
  */
 import { type Intrinsics, type Px, bearing, inImage, project } from './camera.ts';
 import { DESC_WORDS, canDescribe, describe, matchDescriptors } from './descriptor.ts';
-import { detectCorners, occupancy, shiTomasi, gridSize } from './features.ts';
+import { occupancy, gridSize } from './features.ts';
 import {
   cameraCenter,
   logSO3,
@@ -51,9 +51,9 @@ import {
   type Vec3,
 } from './geometry.ts';
 import { Pyramid, blur121, type Gray } from './image.ts';
-import { AffineTemplate, trackPoints } from './klt.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
-import { ransacPnP, refinePose, type Corr, type RefineResult } from './pnp.ts';
+import { ransacPnP, type Corr, type RefineResult } from './pnp.ts';
+import { tsVision, type PatchTemplate, type VisionKernels } from './vision.ts';
 import { rayParallaxDeg, triangulate } from './triangulate.ts';
 import { localBundleAdjust, type BaRotationPrior } from './ba.ts';
 import type { BaSolve } from './ba-wasm.ts';
@@ -402,8 +402,8 @@ interface Track {
   lm: Landmark | null;
   birth: { x: number; y: number; T: Rt } | null;
   outlierRun: number;
-  /** Original patch for drift-free refinement. */
-  tpl: AffineTemplate;
+  /** Original patch for drift-free refinement (src/klt.ts AffineTemplate, or its WASM record). */
+  tpl: PatchTemplate;
 }
 
 interface Keyframe {
@@ -544,6 +544,26 @@ export class VisualTracker {
   /** Swap the local BA implementation (same contract as src/ba.ts localBundleAdjust). */
   setBaSolver(solve: BaSolve | null): void {
     this.baSolve = solve ?? localBundleAdjust;
+  }
+
+  /** Per-frame image kernels: TypeScript (src/vision.ts) by default, the C++/WASM core via setVision (src/vision-wasm.ts). */
+  private vision: VisionKernels = tsVision;
+
+  /**
+   * Swap the KLT / template / detector / PnP implementation (same results).
+   * Takes effect from a clean state: existing tracks hold templates of the old
+   * implementation, so they are dropped (the map and the pose are kept).
+   */
+  setVision(v: VisionKernels | null): void {
+    const next = v ?? tsVision;
+    if (next === this.vision) return;
+    this.vision = next;
+    this.tracks = [];
+    this.hasPrev = false;
+  }
+
+  get visionImpl(): 'ts' | 'wasm' {
+    return this.vision.impl;
   }
 
   constructor(cfg: Partial<TrackerConfig> = {}) {
@@ -765,6 +785,7 @@ export class VisualTracker {
 
     this.curPyr.build(f.gray);
     const level0 = this.curPyr.levels[0]!;
+    this.vision.beginFrame(this.curPyr.levels, this.tracks.map((t) => t.tpl));
 
     // 1. Marker.
     let tm = performance.now();
@@ -824,20 +845,25 @@ export class VisualTracker {
         const q = project(K, pred, t.lm.X);
         return q && inImage(K, q, 2) ? q : null;
       });
-      const res = trackPoints(this.prevPyr.levels, this.curPyr.levels, this.tracks, guesses, { radius: c.kltRadius });
+      const res = this.vision.trackPoints(this.prevPyr.levels, this.curPyr.levels, this.tracks, guesses, { radius: c.kltRadius });
+      // Drift-free refinement of every surviving track against its original patch, in one batch.
+      const alive = this.tracks.filter((_, i) => res[i]!.ok && inImage(K, res[i]!, 3));
+      const pos = this.tracks.map((_, i) => res[i]!).filter((r) => r.ok && inImage(K, r, 3));
+      const al = this.vision.alignTemplates(level0, alive.map((t, k) => ({ tpl: t.tpl, x: pos[k]!.x, y: pos[k]!.y })));
+      // The patch changed too much (scale, occlusion edge): restart the template there.
+      const restart = alive.map((_, k) => k).filter((k) => !al[k]);
+      const fresh = this.vision.newTemplates(level0, restart.map((k) => pos[k]!));
+      const freshAt = new Map(restart.map((k, j) => [k, fresh[j]!]));
       const kept: Track[] = [];
-      this.tracks.forEach((t, i) => {
-        const r = res[i]!;
-        if (!r.ok || !inImage(K, r, 3)) return;
-        const al = t.tpl.align(level0, r.x, r.y);
-        if (al) {
-          t.x = al.x;
-          t.y = al.y;
+      alive.forEach((t, k) => {
+        const a = al[k];
+        if (a) {
+          t.x = a.x;
+          t.y = a.y;
         } else {
-          // The patch changed too much (scale, occlusion edge): restart the template here.
-          t.x = r.x;
-          t.y = r.y;
-          t.tpl = new AffineTemplate(level0, r.x, r.y);
+          t.x = pos[k]!.x;
+          t.y = pos[k]!.y;
+          t.tpl = freshAt.get(k)!;
           if (!t.tpl.ok) return;
         }
         kept.push(t);
@@ -852,10 +878,10 @@ export class VisualTracker {
     const corrs: Corr[] = mapped.map((t) => ({ X: t.lm!.X, p: { x: t.x, y: t.y } }));
     let vo: RefineResult | null = null;
     if (corrs.length >= c.limitedInliers && (pred || this.lastT)) {
-      vo = refinePose(K, corrs, pred ?? this.lastT!, { inlierPx: c.reprojPx, huberPx: c.reprojPx });
+      vo = this.vision.refinePose(K, corrs, pred ?? this.lastT!, { inlierPx: c.reprojPx, huberPx: c.reprojPx });
       if (vo.nInliers < c.minInliers && corrs.length >= c.minInliers) {
         const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.limitedInliers, rng: this.rng });
-        if (rs && rs.nInliers > vo.nInliers) vo = refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx, huberPx: c.reprojPx });
+        if (rs && rs.nInliers > vo.nInliers) vo = this.vision.refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx, huberPx: c.reprojPx });
       }
     }
     const voGood = !!vo && vo.nInliers >= c.minInliers && vo.relStd1px * c.assumedSigmaPx <= c.maxRelStd;
@@ -890,7 +916,7 @@ export class VisualTracker {
           // or before it was lost); with none left, the marker pose is the correction target.
           const steady = (i: number) => !reacquire || mapped[i]!.lm!.anchored || mapped[i]!.lm!.createdMs <= this.lastMarkerMs;
           const inl = corrs.filter((_, i) => vo!.inliers[i] && steady(i));
-          const fused = inl.length >= c.limitedInliers || !reacquire ? refinePose(K, [...inl, ...markerCorrs(mk.corrs.map((x) => x.p), c.markerSizeM, c.markerWeight)], mk.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : mk.refine;
+          const fused = inl.length >= c.limitedInliers || !reacquire ? this.vision.refinePose(K, [...inl, ...markerCorrs(mk.corrs.map((x) => x.p), c.markerSizeM, c.markerWeight)], mk.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : mk.refine;
           T = fused.T;
           refine = fused;
           source = within ? 'marker+map' : 'marker';
@@ -1197,11 +1223,12 @@ export class VisualTracker {
     const occ = occupancy(g.w, g.h, cell, this.tracks);
     const { cols, rows } = gridSize(g.w, g.h, cell);
     if (occ.reduce((a, b) => a + b, 0) >= cols * rows) return;
-    const corners = detectCorners(g, { cell, occupied: occ, border: 10, max: c.maxTracks - this.tracks.length });
-    for (const p of corners) {
-      const tpl = new AffineTemplate(g, p.x, p.y);
+    const corners = this.vision.detectCorners(g, { cell, occupied: occ, border: 10, max: c.maxTracks - this.tracks.length });
+    const tpls = this.vision.newTemplates(g, corners);
+    corners.forEach((p, i) => {
+      const tpl = tpls[i]!;
       if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm: null, birth: { x: p.x, y: p.y, T: rtCopy(T) }, outlierRun: 0, tpl });
-    }
+    });
   }
 
   private blurred: Gray | null = null;
@@ -1558,7 +1585,7 @@ export class VisualTracker {
     }
     if (cand.length < c.loopMinInliers * 2) return null;
     const cell = Math.max(10, Math.round(g.w / 20));
-    const corners = detectCorners(g, { cell, border: 18, max: 300 }, shiTomasi(g, 2)).filter((p) => canDescribe(g, p.x, p.y));
+    const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
     if (corners.length < c.loopMinInliers) return null;
     const bl = this.blurredImage(g, tMs);
     const q = new Uint32Array(corners.length * DESC_WORDS);
@@ -1571,7 +1598,7 @@ export class VisualTracker {
     const corrs: Corr[] = matches.map((m) => ({ X: cand[m.t]!.X, p: corners[m.q]! }));
     const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.loopMinInliers, rng: this.rng, maxIterations: 300 });
     if (!rs) return null;
-    const r = refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
+    const r = this.vision.refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
     if (r.nInliers < c.loopMinInliers || r.relStd1px * c.assumedSigmaPx > c.maxRelStd) return null;
     // 1. Support: spread over the image and over keyframes.
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
@@ -1635,7 +1662,7 @@ export class VisualTracker {
   private relocalizeGuided(g: Gray, K: Intrinsics, tMs: number, predT: Rt): RefineResult | null {
     const c = this.cfg;
     const cell = Math.max(10, Math.round(g.w / 20));
-    const corners = detectCorners(g, { cell, border: 18, max: 300 }, shiTomasi(g, 2)).filter((p) => canDescribe(g, p.x, p.y));
+    const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
     if (corners.length < c.minInliers) return null;
     const bl = this.blurredImage(g, tMs);
     const desc = new Uint32Array(corners.length * DESC_WORDS);
@@ -1683,20 +1710,21 @@ export class VisualTracker {
     if (used.size < c.minInliers) return null;
     const pairs = [...used.entries()];
     const corrs: Corr[] = pairs.map(([i, m]) => ({ X: m.lm.X, p: corners[i]! }));
-    let r: RefineResult | null = refinePose(K, corrs, predT, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
+    let r: RefineResult | null = this.vision.refinePose(K, corrs, predT, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
     if (r.nInliers < c.minInliers) {
       const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.minInliers, rng: this.rng, maxIterations: 200 });
-      r = rs ? refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : null;
+      r = rs ? this.vision.refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : null;
     }
     if (!r || r.nInliers < c.minInliers) return null;
     // A re-acquired pose far from the prediction is not trusted (wrong matches agreeing by chance).
     const d = rtDistance(r.T, predT);
     if (d.dt > 0.3 || d.dr > (20 * Math.PI) / 180) return null;
     this.tracks = [];
-    pairs.forEach(([i, m], k) => {
-      if (!r!.inliers[k]) return;
+    const inl = pairs.filter((_, k) => r!.inliers[k]);
+    const tpls = this.vision.newTemplates(g, inl.map(([i]) => corners[i]!));
+    inl.forEach(([i, m], k) => {
       const p = corners[i]!;
-      const tpl = new AffineTemplate(g, p.x, p.y);
+      const tpl = tpls[k]!;
       if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm: m.lm, birth: null, outlierRun: 0, tpl });
     });
     return r;
@@ -1711,8 +1739,7 @@ export class VisualTracker {
       this.trainCache = { desc, ids: ls.map((l) => l.id) };
     }
     const cell = Math.max(10, Math.round(g.w / 20));
-    const scores = shiTomasi(g, 2);
-    const corners = detectCorners(g, { cell, border: 18, max: 300 }, scores).filter((p) => canDescribe(g, p.x, p.y));
+    const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
     if (corners.length < c.minInliers) return null;
     const bl = this.blurredImage(g, tMs);
     const q = new Uint32Array(corners.length * DESC_WORDS);
@@ -1725,10 +1752,11 @@ export class VisualTracker {
     if (!r) return null;
     // Rebuild tracks: inlier matches become mapped tracks.
     this.tracks = [];
-    matches.forEach((m, i) => {
-      if (!r.inliers[i]) return;
+    const inl = matches.filter((_, i) => r.inliers[i]);
+    const tpls = this.vision.newTemplates(g, inl.map((m) => corners[m.q]!));
+    inl.forEach((m, k) => {
       const p = corners[m.q]!;
-      const tpl = new AffineTemplate(g, p.x, p.y);
+      const tpl = tpls[k]!;
       if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm: this.landmarks.get(this.trainCache!.ids[m.t]!)!, birth: null, outlierRun: 0, tpl });
     });
     return r;

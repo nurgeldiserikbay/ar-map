@@ -8,6 +8,7 @@ import { scaleIntrinsics, scalePx, type Intrinsics } from '../src/camera.ts';
 import { downsample, makeGray, type Gray } from '../src/image.ts';
 import { refineMarkerCorners } from '../src/marker.ts';
 import type { BaSolve } from '../src/ba-wasm.ts';
+import type { VisionKernels } from '../src/vision.ts';
 import { VisualTracker, type FrameOutput, type MarkerInput, type PriorLandmark, type TrackerConfig } from '../src/tracker.ts';
 import type { Rt } from '../src/geometry.ts';
 import { grayToRgba, renderBlurred, renderGray } from './scene.ts';
@@ -34,6 +35,8 @@ export interface RunOptions {
   onFrame?: (f: FrameRecord) => void;
   /** Local BA implementation (default src/ba.ts; src/ba-wasm.ts for the C++/WASM core). */
   ba?: BaSolve;
+  /** Per-frame vision kernels (default src/vision.ts TS; src/vision-wasm.ts for the C++/WASM core). */
+  vision?: VisionKernels;
   /** Called after every tracker.process() (map building). */
   onTracker?: (t: VisualTracker, f: FrameRecord) => void;
 }
@@ -81,6 +84,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
   const tracker = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, seed: o.seed ?? 1, ...o.tracker });
   if (o.prior) tracker.loadPriorMap(o.prior);
   if (o.ba) tracker.setBaSolver(o.ba);
+  if (o.vision) tracker.setVision(o.vision);
   const det = new MarkerDetector();
   const r = rng(o.seed ?? 1);
   const frames: FrameRecord[] = [];

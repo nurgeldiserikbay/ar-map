@@ -125,9 +125,12 @@ jobs:
       - name: visual-tracking — local BA parity, TS vs C++/WASM on every BA window (quick bench)
         working-directory: prototypes/visual-tracking
         run: npm run bench -- --quick --imu --ba check --out "$RUNNER_TEMP/vt-bench-ba" twin-walls fast-turn
-      - name: visual-tracking — quick synthetic bench with the C++/WASM local BA
+      - name: visual-tracking — vision kernels parity, TS vs C++/WASM on every KLT/template/detector/PnP call (quick bench)
         working-directory: prototypes/visual-tracking
-        run: npm run bench -- --quick --imu --ba wasm --out "$RUNNER_TEMP/vt-bench-ba-wasm" room-loop moved-marker
+        run: npm run bench -- --quick --imu --ba wasm --vision check --out "$RUNNER_TEMP/vt-bench-vision" walk-1m fast-turn twin-walls moved-marker
+      - name: visual-tracking — quick synthetic bench with the whole C++/WASM path (BA + KLT/PnP/detector, the phone default)
+        working-directory: prototypes/visual-tracking
+        run: npm run bench -- --quick --imu --wasm --out "$RUNNER_TEMP/vt-bench-ba-wasm" room-loop moved-marker
       - name: visual-tracking — map building quick bench (map-draft-v1, relocalisation)
         working-directory: prototypes/visual-tracking
         run: npm run mapbench -- --quick --out "$RUNNER_TEMP/vt-map" walk-1m

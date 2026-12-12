@@ -14,6 +14,7 @@ import { meanSidePx } from './marker.ts';
 import { VisualTracker, type FrameOutput, type MarkerInput, type TrackerConfig } from './tracker.ts';
 import type { ImuSample } from './imu.ts';
 import type { BaSolve } from './ba-wasm.ts';
+import type { VisionKernels } from './vision.ts';
 import { AdaptiveController, PERF_LEVELS, trackerKnobs } from './adaptive.ts';
 
 export interface StartMsg {
@@ -30,6 +31,8 @@ export interface StartMsg {
   adaptive?: { targetFps: number; startLevel: number } | null;
   /** Local BA implementation: 'wasm' (C++ core, when the worker loaded it; default) or 'ts' (src/ba.ts, A/B runs). */
   ba?: 'ts' | 'wasm';
+  /** KLT, templates, detector, PnP refine: 'wasm' (C++ core, when loaded; default) or 'ts' (src/vision.ts, A/B runs). */
+  vision?: 'ts' | 'wasm';
 }
 
 export interface FrameMsg {
@@ -76,6 +79,8 @@ export interface FrameReply {
   perf: { level: number; avgMs: number | null; budgetMs: number; changes: number } | null;
   /** Local BA: implementation in use, calls so far, time of a call made on this frame (ms, null if none). */
   ba: { impl: 'ts' | 'wasm'; runs: number; ms: number | null };
+  /** Per-frame vision kernels in use (stage times are in out.timings). */
+  vision: { impl: 'ts' | 'wasm' };
   buffer: ArrayBuffer;
   /** Grey copy for the optional recording (only when requested by the page). */
   gray?: Uint8Array;
@@ -111,6 +116,7 @@ export class WorkerCore {
   private detectEvery = 1;
   wantGray = false;
   private wasmBa: BaSolve | null = null;
+  private wasmVision: { make: () => VisionKernels; maxPixels: number } | null = null;
 
   constructor(private readonly now: () => number) {}
 
@@ -118,6 +124,16 @@ export class WorkerCore {
   setWasmBa(solve: BaSolve | null): void {
     this.wasmBa = solve;
     this.tracker?.setBaSolver(this.baImpl() === 'wasm' ? solve : null);
+  }
+
+  /** The C++/WASM vision kernels (src/vision-wasm.ts): a factory per tracker over one workspace, and its largest frame. */
+  setWasmVision(v: { make: () => VisionKernels; maxPixels: number } | null): void {
+    this.wasmVision = v;
+    this.tracker?.setVision(this.visionImpl() === 'wasm' ? v!.make() : null);
+  }
+
+  private visionImpl(): 'ts' | 'wasm' {
+    return this.wasmVision && this.start?.vision !== 'ts' ? 'wasm' : 'ts';
   }
 
   private baImpl(): 'ts' | 'wasm' {
@@ -158,6 +174,7 @@ export class WorkerCore {
     this.detectEvery = lvl ? lvl.detectEvery : this.start.detectEvery;
     this.tracker = new VisualTracker({ ...this.start.cfg, ...(lvl ? trackerKnobs(lvl) : {}) });
     if (this.baImpl() === 'wasm') this.tracker.setBaSolver(this.wasmBa);
+    if (this.visionImpl() === 'wasm') this.tracker.setVision(this.wasmVision!.make());
     this.focal = new FocalEstimator();
     this.K = null;
     this.Ksource = 'calibrating';
@@ -189,6 +206,8 @@ export class WorkerCore {
     if (!this.tracker || !this.start) throw new Error('worker not started');
     for (const x of m.imu ?? []) this.tracker.addImu(x);
     const baRuns0 = this.tracker.baStats.runs;
+    // Frames larger than the WASM workspace: TS kernels for the rest of the session (tracks restart once).
+    if (this.tracker.visionImpl === 'wasm' && m.width * m.height > (this.wasmVision?.maxPixels ?? 0)) this.tracker.setVision(null);
     const rgba = new Uint8ClampedArray(m.buffer);
     this.gray = rgbaToGray(rgba, m.width, m.height, this.gray ?? undefined);
     const tracking = this.tracker.trackingState === 'tracking';
@@ -231,6 +250,7 @@ export class WorkerCore {
       workerMs,
       perf: this.adaptive ? { level: this.adaptive.level, avgMs: this.adaptive.averageMs, budgetMs: this.adaptive.budgetMs, changes: this.adaptive.changes } : null,
       ba: { impl: this.baImpl(), runs: this.tracker.baStats.runs, ms: this.tracker.baStats.runs > baRuns0 ? this.tracker.baStats.msList[this.tracker.baStats.msList.length - 1]! : null },
+      vision: { impl: this.tracker.visionImpl },
       buffer: m.buffer,
     };
     const transfer = [m.buffer];

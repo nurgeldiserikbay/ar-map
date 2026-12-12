@@ -3,7 +3,9 @@
 // types instead of reading the generated JavaScript.
 export interface ArMapCoreModule {
   HEAPF64: Float64Array;
+  HEAPF32: Float32Array;
   HEAPU8: Uint8Array;
+  HEAP32: Int32Array;
   _malloc(bytes: number): number;
   _free(ptr: number): void;
   _ar_abi_version(): number;
@@ -26,6 +28,16 @@ export interface ArMapCoreModule {
     nPriors: number, priorIdx: number, priorRel: number,
     sigmaPx: number, huberPx: number, iterations: number, stats: number,
   ): number;
+  _ar_klt_track(
+    prev: number, prevDims: number, prevLevels: number,
+    next: number, nextDims: number, nextLevels: number,
+    n: number, pts: number, guesses: number, opts: number, out: number, ok: number,
+  ): number;
+  _ar_tpl_record_size(r: number): number;
+  _ar_tpl_init(g: number, w: number, h: number, r: number, n: number, xy: number, slab: number, slot: number): number;
+  _ar_tpl_align(g: number, w: number, h: number, r: number, n: number, xy: number, slab: number, slot: number, opts: number, out: number, ok: number): number;
+  _ar_corners_detect(g: number, w: number, h: number, opts: number, occupied: number, cap: number, out: number, nOut: number): number;
+  _ar_pnp_refine(K: number, n: number, X: number, p: number, wt: number, init: number, opts: number, T: number, inliers: number, H: number, stats: number): number;
 }
 export interface ModuleOptions {
   wasmBinary?: ArrayBuffer | Uint8Array;

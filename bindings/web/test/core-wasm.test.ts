@@ -80,7 +80,8 @@ describe('WASM core: C ABI v1', () => {
     const p: Pose = { t: [1, 2, 3], q: [0, k, 0, k] };
     for (let i = 0; i < 100_000; i++) core.compose(p, p);
     expect(core.memoryBytes()).toBe(before);
-    expect(before).toBeLessThanOrEqual(16 << 20);
+    // Fixed 32 MiB (bindings/web/CMakeLists.txt): BA window + vision workspace.
+    expect(before).toBeLessThanOrEqual(32 << 20);
   });
 
   it('times the hot paths (informational)', () => {

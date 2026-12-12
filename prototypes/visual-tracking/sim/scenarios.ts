@@ -37,6 +37,8 @@ export interface Scenario {
     reacquires?: boolean;
     /** Must report a marker conflict at some point. */
     conflict?: boolean;
+    /** Must close a loop without the marker (an accepted loop that reduces the true error). */
+    closesLoop?: boolean;
     /** Must recover after losing tracking. */
     recovers?: boolean;
     /** Regression guard on the max position error, metres (default 0.25). Not an accuracy target. */
@@ -260,7 +262,7 @@ export function scenarios(): Scenario[] {
       group: 'extended',
       scene: baseScene(),
       traj: new Trajectory(roomLoop()),
-      expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 0.6 },
+      expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, closesLoop: true, maxAteM: 0.6 },
     },
     {
       name: 'large-area',

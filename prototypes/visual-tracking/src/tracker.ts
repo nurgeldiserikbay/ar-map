@@ -16,9 +16,9 @@
  *  6. Lost → relocalise by the marker, or by BRIEF matching against landmarks
  *     + RANSAC-P3P.
  *
- * Not SLAM: no loop closure, no bundle adjustment, no persistent map. The
- * drift correction on marker re-acquisition is a linear distribution of the
- * observed error over landmarks created since the marker was lost.
+ * Not full SLAM: no persistent map between sessions. Local BA, a pose graph
+ * over keyframes and markerless loop closure (`tryLoop`) correct drift inside
+ * one session (docs/p0-07-visual-tracking.md).
  */
 import { type Intrinsics, type Px, bearing, inImage, project } from './camera.ts';
 import { DESC_WORDS, canDescribe, describe, matchDescriptors } from './descriptor.ts';
@@ -128,12 +128,18 @@ export interface TrackerConfig {
   vio: Partial<VioConfig>;
   /** Loop closure against older parts of the map (no marker needed). */
   loopClosure: boolean;
-  /** Try loop detection every N frames while tracking without the marker. */
+  /** Try loop detection every N frames while posed from the map without the marker (tracking or limited). */
   loopEvery: number;
   /** Landmarks must be at least this old (ms) to be a loop candidate; candidates within this radius (m) of the camera. */
   loopMinAgeMs: number;
   loopRadiusM: number;
   loopMinInliers: number;
+  /** Cap of the guided search radius around each predicted landmark pixel (tracking resolution). */
+  loopSearchPx: number;
+  /** No new loop attempt for this long after a closed loop (the same place would only re-fit noise). */
+  loopCooldownMs: number;
+  /** The loop pose may be this much less certain than a `tracking` pose (maxRelStd × factor). */
+  loopRelStdFactor: number;
   /** Plausibility gate on the correction: base + per metre of path since the matched keyframe (m, deg). */
   loopGateM: number;
   loopGatePerM: number;
@@ -218,8 +224,11 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   loopClosure: true,
   loopEvery: 4,
   loopMinAgeMs: 8000,
-  loopRadiusM: 4,
+  loopRadiusM: 8,
   loopMinInliers: 25,
+  loopSearchPx: 40,
+  loopCooldownMs: 5000,
+  loopRelStdFactor: 2.5,
   loopGateM: 0.1,
   loopGatePerM: 0.08,
   loopGateDeg: 4,
@@ -532,6 +541,12 @@ export class VisualTracker {
   private loopTick = 0;
   private loopCands: { tMs: number; dC: Vec3; dR: Vec3; baseMs: number }[] = [];
   private lastLoopMs = -Infinity;
+  /** Why loop attempts stopped (diagnostics for the bench). */
+  readonly loopStats: Record<string, number> = {};
+  private loopWhy(k: string): null {
+    this.loopStats[k] = (this.loopStats[k] ?? 0) + 1;
+    return null;
+  }
   /** Gyroscope-integrated camera rotation since the reference, with its 1σ (rad). */
   private gyroChain: { R: Mat3; tMs: number; sigma: number; refMs: number } | null = null;
   private gyroTick = 0;
@@ -1050,7 +1065,7 @@ export class VisualTracker {
 
     // 7. Loop closure: an older part of the map seen again (no marker needed).
     let loop: LoopEvent | null = null;
-    if (T && c.loopClosure && !mk && source === 'map' && state === 'tracking' && ++this.loopTick % c.loopEvery === 0) {
+    if (T && c.loopClosure && !mk && source === 'map' && (state === 'tracking' || state === 'limited') && f.tMs - this.lastLoopMs >= c.loopCooldownMs && ++this.loopTick % c.loopEvery === 0) {
       tm = performance.now();
       const r = this.tryLoop(level0, K, f.tMs, T, events);
       timings.relocMs += performance.now() - tm;
@@ -1557,7 +1572,8 @@ export class VisualTracker {
 
   /**
    * Loop closure. Landmarks made long ago near the camera but not tracked
-   * now are matched by descriptor against the current frame; RANSAC-P3P gives
+   * now are projected with the current pose and matched by descriptor only
+   * against corners within the drift the gate allows; RANSAC-P3P gives
    * the pose in the older part of the map. Protection against false loops
    * (repeated textures, similar rooms):
    *  1. enough inliers, spread over the image, from ≥ 2 keyframes;
@@ -1569,6 +1585,7 @@ export class VisualTracker {
    */
   private tryLoop(g: Gray, K: Intrinsics, tMs: number, T: Rt, events: TrackerEvent[]): { event: LoopEvent; T: Rt | null } | null {
     const c = this.cfg;
+    this.loopWhy('attempt');
     const C = cameraCenter(T);
     const fwd: Vec3 = [T.R[6]!, T.R[7]!, T.R[8]!];
     const inUse = new Set(this.tracks.filter((t) => t.lm).map((t) => t.lm!.id));
@@ -1583,37 +1600,39 @@ export class VisualTracker {
       if (!inImage(K, project(K, T, l.X) ?? { x: -1e9, y: -1e9 }, -K.width * 0.25)) continue;
       cand.push(l);
     }
-    if (cand.length < c.loopMinInliers * 2) return null;
+    if (cand.length < c.loopMinInliers * 2) return this.loopWhy('few-candidates');
     const cell = Math.max(10, Math.round(g.w / 20));
     const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
-    if (corners.length < c.loopMinInliers) return null;
-    const bl = this.blurredImage(g, tMs);
-    const q = new Uint32Array(corners.length * DESC_WORDS);
-    const tmp = new Uint32Array(DESC_WORDS);
-    corners.forEach((p, i) => q.set(describe(bl, p.x, p.y, tmp), i * DESC_WORDS));
-    const train = new Uint32Array(cand.length * DESC_WORDS);
-    cand.forEach((l, i) => train.set(l.desc, i * DESC_WORDS));
-    const matches = matchDescriptors(q, train, 64, 0.8);
-    if (matches.length < c.loopMinInliers) return null;
-    const corrs: Corr[] = matches.map((m) => ({ X: cand[m.t]!.X, p: corners[m.q]! }));
+    if (corners.length < c.loopMinInliers) return this.loopWhy('few-corners');
+    // Guided search: the drift the gate allows for the path since the candidates were made, in pixels.
+    const kfOdo = Math.min(...cand.map((l) => kfById.get(l.kf)!.odo));
+    const pathMax = Math.max(0, this.odometer - kfOdo);
+    const gateRad = ((c.loopGateDeg + c.loopGateDegPerM * pathMax) * Math.PI) / 180;
+    const depth = cand.reduce((s, l) => s + vnorm(vsub(l.X, C)), 0) / cand.length;
+    const radiusPx = Math.min(c.loopSearchPx, Math.max(8, K.fx * (gateRad + (c.loopGateM + c.loopGatePerM * pathMax) / Math.max(0.5, depth))));
+    const used = this.guidedMatch(g, tMs, K, T, corners, cand, radiusPx, 0.85);
+    if (used.size < c.loopMinInliers) return this.loopWhy('few-matches');
+    const pairs = [...used.entries()];
+    const corrs: Corr[] = pairs.map(([i, m]) => ({ X: m.lm.X, p: corners[i]! }));
+    // RANSAC from scratch (not from the prediction) so the result is not biased toward the drifted pose.
     const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.loopMinInliers, rng: this.rng, maxIterations: 300 });
-    if (!rs) return null;
+    if (!rs) return this.loopWhy('ransac');
     const r = this.vision.refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
-    if (r.nInliers < c.loopMinInliers || r.relStd1px * c.assumedSigmaPx > c.maxRelStd) return null;
+    if (r.nInliers < c.loopMinInliers || r.relStd1px * c.assumedSigmaPx > c.maxRelStd * c.loopRelStdFactor) return this.loopWhy('refine');
     // 1. Support: spread over the image and over keyframes.
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     const kfs = new Map<number, number>();
-    matches.forEach((m, i) => {
+    pairs.forEach(([q, m], i) => {
       if (!r.inliers[i]) return;
-      const p = corners[m.q]!;
+      const p = corners[q]!;
       x0 = Math.min(x0, p.x);
       x1 = Math.max(x1, p.x);
       y0 = Math.min(y0, p.y);
       y1 = Math.max(y1, p.y);
-      const k = cand[m.t]!.kf;
+      const k = m.lm.kf;
       kfs.set(k, (kfs.get(k) ?? 0) + 1);
     });
-    if (kfs.size < 2 || (x1 - x0) * (y1 - y0) < 0.1 * g.w * g.h) return null;
+    if (kfs.size < 2 || (x1 - x0) * (y1 - y0) < 0.1 * g.w * g.h) return this.loopWhy('support');
     // Base node: the matched keyframe with most support.
     const baseId = [...kfs.entries()].sort((a, b) => b[1] - a[1])[0]![0];
     const base = kfById.get(baseId)!;
@@ -1624,11 +1643,12 @@ export class VisualTracker {
     if (d.dt > c.loopGateM + c.loopGatePerM * path || ev.correctionDeg > c.loopGateDeg + c.loopGateDegPerM * path) {
       this.loopCands = [];
       events.push('loop-rejected');
+      this.loopWhy('gate');
       return { event: { ...ev, reason: 'gate' }, T: null };
     }
     if (d.dt < c.loopMinCorrectionM) {
       this.loopCands = [];
-      return null;
+      return this.loopWhy('small-correction');
     }
     // 3. Consistency of consecutive detections (corrections in the map frame).
     const dC = vsub(cameraCenter(r.T), C);
@@ -1639,10 +1659,11 @@ export class VisualTracker {
       // A disagreeing detection resets the streak.
       events.push('loop-rejected');
       this.loopCands = [{ tMs, dC, dR, baseMs: base.tMs }];
+      this.loopWhy('inconsistent');
       return { event: { ...ev, reason: 'inconsistent' }, T: null };
     }
     this.loopCands.push({ tMs, dC, dR, baseMs: base.tMs });
-    if (this.loopCands.length < c.loopConfirm) return null;
+    if (this.loopCands.length < c.loopConfirm) return this.loopWhy('confirming');
     this.loopCands = [];
     this.applyCorrection({ tMs: base.tMs, T: base.T, odo: base.odo }, T, r.T, false);
     this.ref = { tMs, T: rtCopy(r.T), odo: this.odometer };
@@ -1664,12 +1685,42 @@ export class VisualTracker {
     const cell = Math.max(10, Math.round(g.w / 20));
     const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
     if (corners.length < c.minInliers) return null;
+    const used = this.guidedMatch(g, tMs, K, predT, corners, this.landmarks.values(), c.guidedRadiusPx, 0.9);
+    if (used.size < c.minInliers) return null;
+    const pairs = [...used.entries()];
+    const corrs: Corr[] = pairs.map(([i, m]) => ({ X: m.lm.X, p: corners[i]! }));
+    let r: RefineResult | null = this.vision.refinePose(K, corrs, predT, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
+    if (r.nInliers < c.minInliers) {
+      const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.minInliers, rng: this.rng, maxIterations: 200 });
+      r = rs ? this.vision.refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : null;
+    }
+    if (!r || r.nInliers < c.minInliers) return null;
+    // A re-acquired pose far from the prediction is not trusted (wrong matches agreeing by chance).
+    const d = rtDistance(r.T, predT);
+    if (d.dt > 0.3 || d.dr > (20 * Math.PI) / 180) return null;
+    this.tracks = [];
+    const inl = pairs.filter((_, k) => r!.inliers[k]);
+    const tpls = this.vision.newTemplates(g, inl.map(([i]) => corners[i]!));
+    inl.forEach(([i, m], k) => {
+      const p = corners[i]!;
+      const tpl = tpls[k]!;
+      if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm: m.lm, birth: null, outlierRun: 0, tpl });
+    });
+    return r;
+  }
+
+  /**
+   * Descriptor matching guided by a predicted pose: each landmark that projects
+   * into the image is compared only with corners within `radiusPx` of its
+   * predicted pixel (best must beat the second best by `ratio`); a corner keeps
+   * its best landmark. Returns corner index → landmark.
+   */
+  private guidedMatch(g: Gray, tMs: number, K: Intrinsics, predT: Rt, corners: readonly Px[], landmarks: Iterable<Landmark>, radiusPx: number, ratio: number): Map<number, { lm: Landmark; d: number }> {
     const bl = this.blurredImage(g, tMs);
     const desc = new Uint32Array(corners.length * DESC_WORDS);
     const tmp = new Uint32Array(DESC_WORDS);
     corners.forEach((p, i) => desc.set(describe(bl, p.x, p.y, tmp), i * DESC_WORDS));
-    // Bucket corners for the radius search.
-    const R = c.guidedRadiusPx;
+    const R = radiusPx;
     const bw = Math.ceil(g.w / R);
     const buckets = new Map<number, number[]>();
     corners.forEach((p, i) => {
@@ -1677,7 +1728,7 @@ export class VisualTracker {
       (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(i);
     });
     const used = new Map<number, { lm: Landmark; d: number }>();
-    for (const lm of this.landmarks.values()) {
+    for (const lm of landmarks) {
       const q = project(K, predT, lm.X);
       if (!q || !inImage(K, q, 4)) continue;
       let best = -1;
@@ -1703,31 +1754,11 @@ export class VisualTracker {
               best = i;
             } else if (d < second) second = d;
           }
-      if (best < 0 || bd > 64 || bd > 0.9 * second) continue;
+      if (best < 0 || bd > 64 || bd > ratio * second) continue;
       const prev = used.get(best);
       if (!prev || bd < prev.d) used.set(best, { lm, d: bd });
     }
-    if (used.size < c.minInliers) return null;
-    const pairs = [...used.entries()];
-    const corrs: Corr[] = pairs.map(([i, m]) => ({ X: m.lm.X, p: corners[i]! }));
-    let r: RefineResult | null = this.vision.refinePose(K, corrs, predT, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
-    if (r.nInliers < c.minInliers) {
-      const rs = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.minInliers, rng: this.rng, maxIterations: 200 });
-      r = rs ? this.vision.refinePose(K, corrs, rs.T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx }) : null;
-    }
-    if (!r || r.nInliers < c.minInliers) return null;
-    // A re-acquired pose far from the prediction is not trusted (wrong matches agreeing by chance).
-    const d = rtDistance(r.T, predT);
-    if (d.dt > 0.3 || d.dr > (20 * Math.PI) / 180) return null;
-    this.tracks = [];
-    const inl = pairs.filter((_, k) => r!.inliers[k]);
-    const tpls = this.vision.newTemplates(g, inl.map(([i]) => corners[i]!));
-    inl.forEach(([i, m], k) => {
-      const p = corners[i]!;
-      const tpl = tpls[k]!;
-      if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm: m.lm, birth: null, outlierRun: 0, tpl });
-    });
-    return r;
+    return used;
   }
 
   private relocalize(g: Gray, K: Intrinsics, tMs: number): RefineResult | null {

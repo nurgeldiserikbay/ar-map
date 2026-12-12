@@ -1,5 +1,5 @@
 import {createReadiness} from './readiness.mjs';
-import {createDbPool,verifyDbRole} from './postgres.mjs';
+import {createDbPool,verifyDbRole,verifyNoDirectIssuance} from './postgres.mjs';
 import {createFileBlobCache} from './blob-cache.mjs';
 import {createPeerLimiter,createRequestGuard,parseTrustedProxies} from './request-limits.mjs';
 import {parseCorsOrigins} from './cors.mjs';
@@ -13,6 +13,8 @@ async function start(){
  if(!['127.0.0.1','::1','localhost'].includes(host)&&process.env.TRUST_TLS_PROXY!=='1')throw Error('TLS_PROXY_REQUIRED');
  pool=createDbPool(process.env.DATABASE_URL);
  await verifyDbRole(pool,'ar_map_api');
+ if(process.env.MAP_FORBID_DIRECT_ISSUANCE==='1')await verifyNoDirectIssuance(pool);
+ else if(process.env.MAP_FORBID_DIRECT_ISSUANCE!==undefined)throw Error('INVALID_MAP_FORBID_DIRECT_ISSUANCE');
  readiness=createReadiness({db:pool});if(!await readiness.check())throw Error('SCHEMA_NOT_READY');
  const bucket=process.env.MAP_S3_BUCKET,dir=process.env.MAP_BLOB_CACHE_DIR;
  if(bucket&&dir)throw Error('MULTIPLE_BLOB_CACHES');

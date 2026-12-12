@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {poolConfig,verifyDbRole} from './postgres.mjs';
+import {poolConfig,verifyDbRole,verifyNoDirectIssuance} from './postgres.mjs';
 test('remote database enforces TLS, loopback development only',()=>{
  const c=poolConfig('postgresql://api:password@db.example.invalid/armap');
  assert.deepEqual(c.ssl,{rejectUnauthorized:true});assert.equal(c.max,8);assert.equal(c.statement_timeout,5000);
@@ -13,4 +13,10 @@ test('role guard rejects privilege escalation and wrong role',async()=>{
  const db=rows=>({query:async()=>({rows})});
  await verifyDbRole(db([safe]),'ar_map_api');
  for(const delta of [{allowed:false},{other_role:true},{owner_role:true},{control_role:true},{exchange_role:true},{elevated:true},{direct_table:true},{direct_login:false}])await assert.rejects(verifyDbRole(db([{...safe,...delta}]),'ar_map_api'),/UNSAFE_DATABASE_ROLE/);
+});
+test('production guard refuses login roles that can issue sessions directly',async()=>{
+ const db=rows=>({query:async()=>({rows})});
+ await verifyNoDirectIssuance(db([{n:0}]));
+ await assert.rejects(verifyNoDirectIssuance(db([{n:1}])),/DIRECT_ISSUANCE_ENABLED/);
+ await assert.rejects(verifyNoDirectIssuance(db([])),/DIRECT_ISSUANCE_ENABLED/);
 });

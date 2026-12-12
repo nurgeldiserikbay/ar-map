@@ -1,0 +1,72 @@
+groups:
+  - name: armap-staging
+    interval: 15s
+    rules:
+      - alert: ARMapMetricsUnavailable
+        expr: up{job=~"armap-api|armap-identity"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "AR Map metrics scrape unavailable"
+      - alert: ARMapHighRESTErrorRatio
+        expr: |
+          (
+            sum by(job,instance) (rate(armap_http_requests_total{route!="stream",outcome="5xx"}[5m]))
+            /
+            clamp_min(sum by(job,instance) (rate(armap_http_requests_total{route!="stream"}[5m])), 0.000001)
+          ) > 0.05
+          and on(job,instance)
+          sum by(job,instance) (increase(armap_http_requests_total{route!="stream"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "REST server error ratio above 5 percent"
+      - alert: ARMapSlowREST
+        expr: |
+          histogram_quantile(0.95, sum by(job,instance,le) (rate(armap_http_duration_seconds_bucket{route!="stream",route!="health",route!="other"}[5m]))) > 1
+          and on(job,instance)
+          sum by(job,instance) (increase(armap_http_duration_seconds_count{route!="stream",route!="health",route!="other"}[5m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "REST request p95 exceeds one second"
+      - alert: ARMapDBPoolWaiting
+        expr: armap_db_pool_connections{state="waiting"} > 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database pool has persistent queued requests"
+      - alert: ARMapSlowDB
+        expr: |
+          histogram_quantile(0.95,sum by(job,instance,le)(rate(armap_db_duration_seconds_bucket[5m]))) > 0.5
+          and on(job,instance)
+          sum by(job,instance)(increase(armap_db_duration_seconds_count[5m])) >= 20
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Database query p95 exceeds 500 milliseconds"
+      - alert: ARMapHighRSS
+        expr: armap_process_resident_bytes > 402653184
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Process RSS exceeds 384 MiB of staging 512 MiB limit"
+      - alert: ARMapEventLoopDelay
+        expr: armap_event_loop_delay_p99_seconds > 0.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Lifetime event-loop delay p99 exceeds 100 milliseconds"
+      - alert: ARMapStreamIntegrityErrors
+        expr: increase(armap_stream_terminal_total{reason="INTEGRITY"}[5m]) > 0
+        labels:
+          severity: critical
+        annotations:
+          summary: "Spatial stream reported integrity error"

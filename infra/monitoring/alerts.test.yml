@@ -1,0 +1,46 @@
+rule_files: [alerts.yml]
+evaluation_interval: 15s
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'up{job="armap-api",instance="127.0.0.1:9108"}'
+        values: '0+0x8'
+      - series: 'armap_db_pool_connections{job="armap-api",instance="127.0.0.1:9108",state="waiting"}'
+        values: '1+0x8'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: ARMapMetricsUnavailable
+        exp_alerts:
+          - exp_labels: {job: armap-api, instance: "127.0.0.1:9108", severity: critical}
+            exp_annotations: {summary: "AR Map metrics scrape unavailable"}
+      - eval_time: 2m
+        alertname: ARMapDBPoolWaiting
+        exp_alerts:
+          - exp_labels: {job: armap-api, instance: "127.0.0.1:9108", state: waiting, severity: warning}
+            exp_annotations: {summary: "Database pool has persistent queued requests"}
+  - interval: 15s
+    input_series:
+      - series: 'up{job="armap-api",instance="127.0.0.1:9108"}'
+        values: '1+0x40'
+      - series: 'armap_http_requests_total{job="armap-api",instance="127.0.0.1:9108",route="head",method="GET",outcome="2xx"}'
+        values: '0+9x40'
+      - series: 'armap_http_requests_total{job="armap-api",instance="127.0.0.1:9108",route="head",method="GET",outcome="5xx"}'
+        values: '0+1x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ARMapHighRESTErrorRatio
+        exp_alerts:
+          - exp_labels: {job: armap-api, instance: "127.0.0.1:9108", severity: warning}
+            exp_annotations: {summary: "REST server error ratio above 5 percent"}
+  - interval: 15s
+    input_series:
+      - series: 'armap_http_requests_total{job="armap-api",instance="127.0.0.1:9108",route="head",method="GET",outcome="2xx"}'
+        values: '0+10x40'
+      - series: 'armap_http_requests_total{job="armap-api",instance="127.0.0.1:9108",route="head",method="GET",outcome="5xx"}'
+        values: '0+0x40'
+      - series: 'armap_http_requests_total{job="armap-api",instance="127.0.0.1:9108",route="stream",method="GET",outcome="5xx"}'
+        values: '0+10x40'
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ARMapHighRESTErrorRatio
+        exp_alerts: []

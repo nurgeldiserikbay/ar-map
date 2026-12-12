@@ -1,0 +1,20 @@
+name: Staging monitoring rules
+on:
+  pull_request:
+    paths: ['infra/monitoring/**', '.github/workflows/staging-monitoring.yml']
+  push:
+    branches: [main]
+    paths: ['infra/monitoring/**', '.github/workflows/staging-monitoring.yml']
+permissions:
+  contents: read
+jobs:
+  rules:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y prometheus
+      - run: |
+          promtool check rules infra/monitoring/alerts.yml
+          promtool test rules infra/monitoring/alerts.test.yml
+          bash -n infra/monitoring/start.sh

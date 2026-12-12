@@ -1,0 +1,50 @@
+# Optional staging-only overlay for infra/staging/compose.yaml.
+# Each collector shares its service network namespace, never publishes a port.
+x-collector: &collector
+  image: "${AR_MAP_PROMETHEUS_IMAGE:?reviewed Prometheus image digest required}"
+  user: "65534:65534"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  mem_limit: 384m
+  cpus: 0.5
+  restart: unless-stopped
+  command:
+    - --config.file=/etc/prometheus/prometheus.yml
+    - --storage.tsdb.path=/prometheus
+    - --storage.tsdb.retention.time=7d
+    - --storage.tsdb.retention.size=512MB
+    - --web.listen-address=127.0.0.1:9090
+services:
+  api:
+    environment:
+      MAP_METRICS_PORT: "9108"
+  identity:
+    environment:
+      IDENTITY_METRICS_PORT: "9109"
+  monitor-api:
+    <<: *collector
+    network_mode: service:api
+    depends_on:
+      api:
+        condition: service_healthy
+        restart: true
+    volumes:
+      - ./../monitoring/api.yml:/etc/prometheus/prometheus.yml:ro
+      - ./../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - api_metrics:/prometheus
+  monitor-identity:
+    <<: *collector
+    network_mode: service:identity
+    depends_on:
+      identity:
+        condition: service_healthy
+        restart: true
+    volumes:
+      - ./../monitoring/identity.yml:/etc/prometheus/prometheus.yml:ro
+      - ./../monitoring/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - identity_metrics:/prometheus
+volumes:
+  api_metrics: {}
+  identity_metrics: {}

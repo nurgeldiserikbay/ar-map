@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Match PostgreSQL 16 server; newer pg_restore emits incompatible SET commands.
+[[ "$(pg_restore --version)" =~ ^pg_restore\ \(PostgreSQL\)\ 16\. ]] || { echo 'PostgreSQL 16 client tools required' >&2; exit 1; }
 # Do not run on the active database. Target is a fresh, isolated DB with
 # required cluster roles pre-provisioned and no runtime network access.
 [[ $# == 1 && "$1" == /* && "${AR_MAP_RESTORE_ISOLATED:-}" == YES ]] || { echo 'Isolated restore target and absolute backup directory required' >&2; exit 1; }

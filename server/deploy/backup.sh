@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# Match PostgreSQL 16 server; newer pg_restore emits incompatible SET commands.
+[[ "$(pg_dump --version)" =~ ^pg_dump\ \(PostgreSQL\)\ 16\. ]] || { echo 'PostgreSQL 16 client tools required' >&2; exit 1; }
 umask 077
 # Destination must be on an encrypted, access-controlled volume; no upload.
 # pg_dump uses libpq credentials (PGSERVICE/PGPASSFILE), never argv secrets.

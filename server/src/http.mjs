@@ -27,7 +27,7 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
  const streams=createSpatialStreamHandler({db,requestGuard,...streamOptions,metrics});
  let active=0;
@@ -44,6 +44,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
   res.once('finish',finished);res.once('close',finished);
   try{
    requestGuard?.peer(req.socket.remoteAddress);
+   if(req.url==='/readyz'&&req.method==='GET'){const ok=readiness?await readiness.check():false;json(res,ok?200:503,{status:ok?'ready':'unready'});return}
    if(req.url==='/healthz'&&req.method==='GET'){json(res,200,{status:'ok'});return}
    if(req.url==='/v1/session'&&req.method==='DELETE'){
     const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');

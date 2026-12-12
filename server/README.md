@@ -1,6 +1,6 @@
 # AR Map server runtime (development)
-Node 22, PostgreSQL 16. Apply numbered SQL migrations 001–017 in order as trusted database administrator. Provision project and actor policies through trusted administration; do not use CI fixtures in production. Separate database login roles granted ar_map_api or ar_map_identity, not owner. API process uses only ar_map_api. Startup verifies expected role, rejects elevated/owner/identity role or direct session table privileges. This is a startup guard, not a complete role audit. Database URL must contain credentials and no query options. Remote PostgreSQL uses certificate-verified TLS; local loopback uses unencrypted development connection. The process listens on loopback by default; nonloopback requires explicit TRUST_TLS_PROXY=1 and actual external TLS termination/firewall. No login/identity endpoint exposed.
-Run from server/: npm install --ignore-scripts, set DATABASE_URL via secret manager, npm start. PORT default 8080. Pool max 8, connection deadline 3s, statement 5s, lock 3s, query 6.5s; HTTP request limits remain. SIGTERM/SIGINT close HTTP and pool with 12s hard deadline. /healthz liveness only, no readiness probe yet.
+Node 22, PostgreSQL 16. Apply numbered SQL migrations 001–018 in order as trusted database administrator. Provision project and actor policies through trusted administration; do not use CI fixtures in production. Separate database login roles granted ar_map_api or ar_map_identity, not owner. API process uses only ar_map_api. Startup verifies expected role, rejects elevated/owner/identity role or direct session table privileges. This is a startup guard, not a complete role audit. Database URL must contain credentials and no query options. Remote PostgreSQL uses certificate-verified TLS; local loopback uses unencrypted development connection. The process listens on loopback by default; nonloopback requires explicit TRUST_TLS_PROXY=1 and actual external TLS termination/firewall. Identity exchange is a separate restricted service.
+Run from server/: npm install --ignore-scripts, set DATABASE_URL via secret manager, npm start. PORT default 8080. Pool max 8, connection deadline 3s, statement 5s, lock 3s, query 6.5s; HTTP request limits remain. SIGTERM/SIGINT close HTTP and pool with 12s hard deadline. /healthz liveness and /readyz database/schema readiness.
 CI applies SQL migrations and uses real distinct restricted logins, creates space/map, submits and publishes map, reads exact bytes, creates anchor through shared SDK transport, concurrent conflicting edit, change feed, deletes anchor and revokes session. This is an isolated development integration test, not a production load or mobile test. Direct dependency pinned; npm lockfile must be generated and reviewed before release (registry inaccessible in author environment). No deployment, real identity provider, distributed edge/IP rate limit, backups, authoritative cloud object storage, CORS or monitoring in this change.
 
 Optional development-only MAP_BLOB_CACHE_DIR enables verified published-map file cache; see docs/contracts/blob-storage-v1.md. Disabled by default; no retention or erasure yet.
@@ -13,7 +13,7 @@ Optional private S3-compatible replica: set MAP_S3_BUCKET and MAP_S3_REGION (for
 
 Trusted project provisioning uses a separate ar_map_control login. See docs/contracts/project-control-v1.md. No public registration endpoint yet.
 
-Internal verified game-server identity exchange: see docs/contracts/identity-exchange-v1.md. Requires trusted Ed25519 issuer configuration and separate ar_map_exchange login; no public listener yet.
+Internal verified game-server identity exchange: see docs/contracts/identity-exchange-v1.md. Requires trusted Ed25519 issuer configuration and separate ar_map_exchange login; separate server-to-server listener.
 
 Revoked-space operator erasure: docs/contracts/space-erasure-v1.md. Maintenance only; drain every storage writer and verify external deletion before DB finalization. Not a public endpoint.
 
@@ -28,3 +28,5 @@ Optional loopback Prometheus metrics: MAP_METRICS_PORT=9091 for API, IDENTITY_ME
 CI-only backend load baseline: npm run test:load, explicit AR_MAP_LOAD_TEST=1 and disposable local fixture. See docs/testing/backend-load-v1.md. No production capacity claim.
 
 Operator-only replica erasure helpers: see docs/contracts/replica-erasure-v1.md. They require drained writers and verified provider support; do not automatically finalize DB deletion.
+
+Staging image, tracked migrations and readiness: docs/contracts/deployment-runtime-v1.md. Deployment CI uses disposable PostgreSQL and nonroot containers; no production provider configured.

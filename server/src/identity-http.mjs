@@ -19,7 +19,7 @@ async function readAssertion(req){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==1||typeof value.assertion!=='string'||value.assertion.length>8192)fail(400,'REQUEST');
  return value.assertion;
 }
-export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({limit:60}),maxConcurrent=8,metrics=undefined}){
+export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({limit:60}),maxConcurrent=8,metrics=undefined,readiness=undefined}){
  if(typeof exchange!=='function'||!Number.isInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>64)throw Error('INVALID_IDENTITY_CONFIG');
  let active=0;
  const server=createServer(async(req,res)=>{
@@ -30,6 +30,7 @@ export function createIdentityServer({exchange,peerLimiter=createPeerLimiter({li
   const done=()=>{closed=true;release()};res.once('finish',done);res.once('close',done);
   try{
    if(!peerLimiter.admit(req.socket.remoteAddress))fail(429,'RATE_LIMITED');
+   if(req.url==='/readyz'&&req.method==='GET'){const ok=readiness?await readiness.check():false;respond(res,ok?200:503,{status:ok?'ready':'unready'});return}
    if(req.url==='/healthz'&&req.method==='GET'){respond(res,200,{status:'ok'});return}
    if(req.url!=='/v1/session/exchange')fail(404,'NOT_FOUND');
    if(req.method!=='POST')fail(405,'METHOD');

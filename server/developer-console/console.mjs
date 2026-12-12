@@ -21,7 +21,7 @@ async function readJson(req){
  finally{clearTimeout(timer)}
 }
 // Local maintenance UI, no remote access. Capability token held in memory only.
-export async function createDeveloperConsole({execute,overview,token,maxConcurrent=4}){
+export async function createDeveloperConsole({execute,overview,quota,token,maxConcurrent=4}){
  if(typeof execute!=='function'||typeof token!=='string'||!/^([A-Za-z0-9_-]{43})$/.test(token)||!Number.isInteger(maxConcurrent)||maxConcurrent<1||maxConcurrent>8)throw Error('INVALID_CONSOLE_CONFIG');
  const content=new Map();
  for(const [path,file] of Object.entries(assets))content.set(path,await readFile(new URL(file,import.meta.url)));
@@ -35,13 +35,14 @@ export async function createDeveloperConsole({execute,overview,token,maxConcurre
   if(req.method==='GET'&&content.has(req.url)){
    const bytes=content.get(req.url);res.writeHead(200,{'content-type':types[req.url],'content-length':bytes.length});res.end(bytes);return;
   }
-  if(req.method!=='POST'||!['/api/control','/api/issuer','/api/overview'].includes(req.url)){reply(res,404,{code:'NOT_FOUND'});return}
+  if(req.method!=='POST'||!['/api/control','/api/issuer','/api/overview','/api/quota'].includes(req.url)){reply(res,404,{code:'NOT_FOUND'});return}
   const auth=typeof req.headers.authorization==='string'?Buffer.from(req.headers.authorization):Buffer.alloc(0);
   if(req.headers.origin!=='http://'+host||auth.length!==expected.length||!timingSafeEqual(auth,expected)){reply(res,403,{code:'ACCESS_DENIED'});return}
   if(active>=maxConcurrent){reply(res,503,{code:'BUSY'});return}
   active++;
   try{
    const body=await readJson(req);
+   if(req.url==='/api/quota'){if(typeof quota!=='function')throw Error('OVERVIEW_UNAVAILABLE');reply(res,200,await quota(body));return}
    if(req.url==='/api/overview'){if(typeof overview!=='function')throw Error('OVERVIEW_UNAVAILABLE');reply(res,200,await overview(body));return}
    if(req.url==='/api/issuer'){reply(res,200,{entry:issuerEntry(body)});return}
    controlOperation(body);

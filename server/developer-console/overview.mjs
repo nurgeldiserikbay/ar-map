@@ -1,3 +1,4 @@
+import {readAdmissionHistory} from './admission-history.mjs';
 import {readQuotaHistory} from './quota-control.mjs';
 import {readUsage} from './usage.mjs';
 import {verifyControlLogin} from '../src/project-onboarding.mjs';
@@ -8,6 +9,7 @@ const actions=['project_create','actor_create','actor_policy','actor_revoke','pr
 const exact=(x,keys)=>x&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const invalid=()=>{throw Error('INVALID_CONTROL_REQUEST')};
 export async function readOverview(db,body){
+ if(body?.action==='admission-history')return readAdmissionHistory(db,body);
  if(body?.action==='quota-history')return readQuotaHistory(db,body);
  if(body?.action==='usage')return readUsage(db,body);
  const limit=body?.limit;

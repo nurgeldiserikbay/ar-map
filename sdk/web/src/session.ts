@@ -23,13 +23,25 @@
  * of the same shape) createAnchor / resolveAnchor go to the anchors-v2 API,
  * bound to that context; without them they are UNSUPPORTED. Nearby and scene
  * check stay UNSUPPORTED until the server has them (no fake results).
+ * Anchor edits and sync (anchor-lifecycle-v1, spatial-sync-client-v1):
+ * updateAnchor / deleteAnchor are compare-and-set on the anchor version and
+ * the map head, never retried automatically. With a sync transport
+ * (contracts/spatial-sync-client.mjs) syncAnchors() and startAnchorSync()
+ * keep a full view of the map's anchors; a failed or running refresh shows no
+ * anchors rather than stale ones, a map generation change or lost
+ * authorization ends the sync (create a new session for the new context).
  */
 import { composePose, invertPose, isRigid, type RigidPose } from './math.ts';
 import {
   ArMapSdkError,
   type AnchorCreate,
+  type AnchorDeleteReceipt,
   type AnchorPage,
   type AnchorRecord,
+  type AnchorSyncEvent,
+  type AnchorSyncSnapshot,
+  type AnchorSyncStatus,
+  type AnchorUpdate,
   type LocalizationRequest,
   type NearbyQuery,
   type SceneCheckRequest,
@@ -70,6 +82,34 @@ export interface FrameSample {
 export interface AnchorTransport {
   create(input: { idempotencyKey: string; t: [number, number, number]; q: [number, number, number, number] }, signal?: AbortSignal): Promise<{ anchorId: string; replayed: boolean }>;
   resolve(anchorId: string, signal?: AbortSignal): Promise<AnchorRecord>;
+  /** PATCH (anchor-lifecycle-v1). Optional: without it updateAnchor is UNSUPPORTED. */
+  update?(input: { anchorId: string; anchorVersion: string; t: [number, number, number]; q: [number, number, number, number] }, signal?: AbortSignal): Promise<{ anchorId: string; anchorVersion: string; deleted: boolean }>;
+  /** DELETE (anchor-lifecycle-v1). Optional: without it deleteAnchor is UNSUPPORTED. */
+  remove?(input: { anchorId: string; anchorVersion: string }, signal?: AbortSignal): Promise<{ anchorId: string; anchorVersion: string; deleted: boolean }>;
+}
+
+/**
+ * Sync transport bound to the same MapContext: the shape of
+ * createSpatialSyncClient() in contracts/spatial-sync-client.mjs.
+ * refresh() must be called serially; the session guarantees that.
+ */
+export interface AnchorSyncTransport {
+  snapshot(): { status: string; cursor: string | null; anchors: readonly AnchorRecord[] };
+  refresh(signal?: AbortSignal): Promise<{ status: string; cursor: string | null; anchors: readonly AnchorRecord[] }>;
+  close(): void;
+}
+
+export interface AnchorSyncOptions {
+  /** Poll period while healthy, ms; 1000–60000, default 3000 (spatial-sync-client-v1 suggests 2–5 s). */
+  intervalMs?: number;
+  /** ±fraction of random jitter on every delay; 0–0.5, default 0.2. */
+  jitter?: number;
+  /** Upper bound of the exponential backoff after transient failures, ms; default 60000. */
+  maxBackoffMs?: number;
+  /** Test hooks. */
+  random?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (handle: unknown) => void;
 }
 
 export interface MarkerSessionOptions {
@@ -80,6 +120,8 @@ export interface MarkerSessionOptions {
   context?: MapContext;
   /** Anchor transport created for the same context. */
   anchors?: AnchorTransport;
+  /** Sync transport created for the same context (and the same principal). Closed by stop(). */
+  sync?: AnchorSyncTransport;
   /** true: the platform supplies 6DoF world tracking (STANDARD); false: plain camera (LIGHT marker-relative). */
   worldTracking: boolean;
   /** LIGHT: how long the last marker pose is held after the marker leaves view, ms. Default 300. */
@@ -96,6 +138,8 @@ type PoseHandler = (p: PoseEstimate) => void;
 type StateHandler = (s: TrackingState) => void;
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
+const VERSION = /^[1-9][0-9]{0,18}$/;
+const SYNC_STATUS: ReadonlySet<string> = new Set<AnchorSyncStatus>(['idle', 'syncing', 'ready', 'stale', 'reset', 'unauthorized', 'closed']);
 const CODES: ReadonlySet<string> = new Set<SDKErrorCode>([
   'UNSUPPORTED', 'PERMISSION_DENIED', 'TRACKING_LOST', 'REVISION_MISMATCH', 'CONFLICT', 'UNAUTHORIZED', 'RATE_LIMITED', 'NETWORK', 'INVALID_ARGUMENT', 'NOT_FOUND', 'CANCELLED', 'INTERNAL',
 ]);
@@ -145,6 +189,9 @@ export class MarkerSpatialSession implements SpatialSession {
   };
   private readonly context: Readonly<MapContext> | null;
   private readonly anchors: AnchorTransport | null;
+  private readonly sync: AnchorSyncTransport | null;
+  private syncRun: Promise<AnchorSyncSnapshot> | null = null;
+  private syncLoop: { handler: (e: AnchorSyncEvent) => void; timer: unknown; delay: number; wake: () => void; stop: () => void } | null = null;
   private readonly inflight = new Set<AbortController>();
   private poseHandlers = new Set<PoseHandler>();
   private stateHandlers = new Set<StateHandler>();
@@ -175,9 +222,10 @@ export class MarkerSpatialSession implements SpatialSession {
     const mapId = c?.mapId ?? options.mapId;
     const mapRevision = c?.mapRevision ?? options.mapRevision;
     if (!mapId || !mapRevision) throw new ArMapSdkError('INVALID_ARGUMENT', 'mapId and mapRevision (or a context) are required');
-    if (options.anchors && !c) throw new ArMapSdkError('INVALID_ARGUMENT', 'an anchor transport needs a map context');
+    if ((options.anchors || options.sync) && !c) throw new ArMapSdkError('INVALID_ARGUMENT', 'an anchor or sync transport needs a map context');
     this.context = c ? Object.freeze({ ...c }) : null;
     this.anchors = options.anchors ?? null;
+    this.sync = options.sync ?? null;
     const freezeMs = options.freezeMs ?? 300;
     if (!(freezeMs >= 0) || !Number.isFinite(freezeMs)) throw new ArMapSdkError('INVALID_ARGUMENT', 'freezeMs must be a finite number ≥ 0');
     this.opts = {
@@ -205,7 +253,8 @@ export class MarkerSpatialSession implements SpatialSession {
     flags.camera = { status: 'available' };
     flags.markerDetection = { status: 'available' };
     flags.persistentRelocalization = { status: 'available', reason: 'printed-marker bindings of one room' };
-    if (this.anchors) flags.sharedAnchors = { status: 'available', reason: 'configured anchors-v2 server, bound to the map context' };
+    if (this.anchors || this.sync)
+      flags.sharedAnchors = { status: 'available', reason: `configured anchors-v2 server, bound to the map context${this.sync ? ', with anchor sync' : ''}` };
     if (this.opts.worldTracking) {
       flags.metric6dof = { status: 'available', reason: 'platform world tracking' };
       flags.orientation = { status: 'available' };
@@ -392,6 +441,176 @@ export class MarkerSpatialSession implements SpatialSession {
     return a;
   }
 
+  /**
+   * Pose change of an existing anchor (PATCH), then a read-back. input.t/q is
+   * T_map_from_anchor. CONFLICT: the anchor or the map head moved since
+   * input.anchorVersion was read; re-read and decide, nothing is retried.
+   */
+  async updateAnchor(id: string, input: AnchorUpdate, signal?: AbortSignal): Promise<AnchorRecord> {
+    const tr = this.requireAnchors('updateAnchor');
+    if (!tr.update) throw new ArMapSdkError('UNSUPPORTED', 'updateAnchor: the anchor transport has no update');
+    if (typeof id !== 'string' || !ID.test(id) || !input || typeof input.anchorVersion !== 'string' || !VERSION.test(input.anchorVersion) || !isRigid({ t: input.t, q: input.q }))
+      throw new ArMapSdkError('INVALID_ARGUMENT', 'updateAnchor: anchor id, anchorVersion and a rigid T_map_from_anchor are required');
+    const update = tr.update.bind(tr);
+    const r = await this.call((s) => update({ anchorId: id, anchorVersion: input.anchorVersion, t: [...input.t], q: [...input.q] }, s), signal);
+    if (r.anchorId !== id || r.deleted !== false || !VERSION.test(r.anchorVersion)) throw new ArMapSdkError('INTERNAL', 'malformed update receipt');
+    this.requestAnchorSync();
+    return this.resolveAnchor(id, signal);
+  }
+
+  /** Tombstones an anchor (DELETE). Repeating with the same anchorVersion on the same map head succeeds. */
+  async deleteAnchor(id: string, anchorVersion: string, signal?: AbortSignal): Promise<AnchorDeleteReceipt> {
+    const tr = this.requireAnchors('deleteAnchor');
+    if (!tr.remove) throw new ArMapSdkError('UNSUPPORTED', 'deleteAnchor: the anchor transport has no remove');
+    if (typeof id !== 'string' || !ID.test(id) || typeof anchorVersion !== 'string' || !VERSION.test(anchorVersion))
+      throw new ArMapSdkError('INVALID_ARGUMENT', 'deleteAnchor: anchor id and anchorVersion are required');
+    const remove = tr.remove.bind(tr);
+    const r = await this.call((s) => remove({ anchorId: id, anchorVersion }, s), signal);
+    if (r.anchorId !== id || r.deleted !== true || !VERSION.test(r.anchorVersion)) throw new ArMapSdkError('INTERNAL', 'malformed delete receipt');
+    this.requestAnchorSync();
+    return { anchorId: id, anchorVersion: r.anchorVersion };
+  }
+
+  /** The last committed view; anchors only while status is 'ready'. */
+  anchorSnapshot(): AnchorSyncSnapshot {
+    if (!this.sync) throw new ArMapSdkError('UNSUPPORTED', 'anchorSnapshot: no sync transport configured for this session');
+    return this.checkSnapshot(this.sync.snapshot());
+  }
+
+  /**
+   * One refresh of the anchor view. Concurrent calls share the running
+   * refresh (its first caller's signal cancels it for everyone).
+   * REVISION_MISMATCH (the map moved to a new generation) and UNAUTHORIZED
+   * clear the view; recover by creating a session for the new context.
+   */
+  syncAnchors(signal?: AbortSignal): Promise<AnchorSyncSnapshot> {
+    if (this.stopped) return Promise.reject(new ArMapSdkError('CANCELLED', 'session stopped'));
+    const sync = this.sync;
+    if (!sync) return Promise.reject(new ArMapSdkError('UNSUPPORTED', 'syncAnchors: no sync transport configured for this session'));
+    if (!this.syncRun) {
+      const run = this.call((s) => sync.refresh(s), signal).then((snap) => this.checkSnapshot(snap));
+      this.syncRun = run;
+      const clear = () => {
+        if (this.syncRun === run) this.syncRun = null;
+      };
+      run.then(clear, clear);
+    }
+    return this.syncRun;
+  }
+
+  /**
+   * Background polling of syncAnchors() with jitter and exponential backoff
+   * (60 s after a rate limit). The handler gets every committed snapshot and
+   * every error; final errors (anything not retryable) end the loop. Returns
+   * the function that ends it; stop() of the session ends it as well. One
+   * loop per session.
+   */
+  startAnchorSync(handler: (e: AnchorSyncEvent) => void, options: AnchorSyncOptions = {}): () => void {
+    if (this.stopped) throw new ArMapSdkError('CANCELLED', 'session stopped');
+    if (!this.sync) throw new ArMapSdkError('UNSUPPORTED', 'startAnchorSync: no sync transport configured for this session');
+    if (this.syncLoop) throw new ArMapSdkError('CONFLICT', 'startAnchorSync: a sync loop is already running');
+    if (typeof handler !== 'function') throw new ArMapSdkError('INVALID_ARGUMENT', 'startAnchorSync: handler is required');
+    const interval = options.intervalMs ?? 3000;
+    const jitter = options.jitter ?? 0.2;
+    const maxBackoff = options.maxBackoffMs ?? 60000;
+    if (!Number.isInteger(interval) || interval < 1000 || interval > 60000 || !(jitter >= 0 && jitter <= 0.5) || !Number.isInteger(maxBackoff) || maxBackoff < interval || maxBackoff > 600000)
+      throw new ArMapSdkError('INVALID_ARGUMENT', 'startAnchorSync: intervalMs 1000–60000, jitter 0–0.5, maxBackoffMs intervalMs–600000');
+    const random = options.random ?? Math.random;
+    const setTimer = options.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+    const clearTimer = options.clearTimer ?? ((h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+    let running = false;
+    let again = false;
+    /** Set by the returned stop function: nothing more is delivered. A final error ends polling but is still delivered. */
+    let cancelled = false;
+    const loop = {
+      handler,
+      timer: undefined as unknown,
+      delay: interval,
+      wake: () => {
+        if (this.syncLoop !== loop) return;
+        if (running) {
+          again = true;
+          return;
+        }
+        if (loop.timer !== undefined) clearTimer(loop.timer);
+        loop.timer = setTimer(tick, 0);
+      },
+      stop: () => {
+        cancelled = true;
+        end();
+      },
+    };
+    const end = () => {
+      if (this.syncLoop !== loop) return;
+      this.syncLoop = null;
+      if (loop.timer !== undefined) clearTimer(loop.timer);
+      loop.timer = undefined;
+    };
+    const live = () => this.syncLoop === loop && !this.stopped;
+    const emit = (e: AnchorSyncEvent) => {
+      if (!cancelled && !this.stopped) this.opts.schedule(() => !cancelled && !this.stopped && handler(e));
+    };
+    const schedule = (ms: number) => {
+      const spread = ms * jitter * (2 * random() - 1);
+      loop.timer = setTimer(tick, Math.max(0, Math.round(ms + spread)));
+    };
+    const tick = () => {
+      loop.timer = undefined;
+      if (!live()) return;
+      running = true;
+      this.syncAnchors().then(
+        (snapshot) => {
+          running = false;
+          if (!live()) return;
+          loop.delay = interval;
+          emit({ kind: 'snapshot', snapshot });
+          if (again) {
+            again = false;
+            schedule(0);
+          } else schedule(interval);
+        },
+        (e: unknown) => {
+          running = false;
+          again = false;
+          if (!live()) return;
+          const err = e instanceof ArMapSdkError ? e : new ArMapSdkError('INTERNAL', 'sync failed');
+          if (err.code === 'CANCELLED') return;
+          const error = err.reason ? { code: err.code, retryable: err.retryable, reason: err.reason } : { code: err.code, retryable: err.retryable };
+          if (!err.retryable) {
+            emit({ kind: 'error', error, final: true });
+            end();
+            return;
+          }
+          emit({ kind: 'error', error, final: false });
+          loop.delay = err.code === 'RATE_LIMITED' ? Math.max(60000, interval) : Math.min(maxBackoff, loop.delay * 2);
+          schedule(loop.delay);
+        },
+      );
+    };
+    this.syncLoop = loop;
+    loop.timer = setTimer(tick, 0);
+    return loop.stop;
+  }
+
+  /** Refresh soon (after a local edit or a spatial-stream notification). No-op without a running loop. */
+  requestAnchorSync(): void {
+    this.syncLoop?.wake();
+  }
+
+  private checkSnapshot(snap: { status: string; cursor: string | null; anchors: readonly AnchorRecord[] }): AnchorSyncSnapshot {
+    if (!snap || !SYNC_STATUS.has(snap.status) || !Array.isArray(snap.anchors) || !(snap.cursor === null || typeof snap.cursor === 'string'))
+      throw new ArMapSdkError('INTERNAL', 'malformed sync snapshot');
+    const status = snap.status as AnchorSyncStatus;
+    if (status !== 'ready') return Object.freeze({ status, cursor: null, anchors: Object.freeze([]) });
+    const c = this.context!;
+    for (const a of snap.anchors) {
+      if (a.mapRevision !== c.mapRevision || a.generation !== c.generation || a.pose.parent.kind !== 'map' || a.pose.parent.id !== c.frameId)
+        throw new ArMapSdkError('REVISION_MISMATCH', 'synced anchor does not belong to the session map context');
+      if (typeof a.id !== 'string' || !ID.test(a.id) || a.pose.child.kind !== 'anchor' || a.pose.child.id !== a.id || !isRigid(a.pose)) throw new ArMapSdkError('INTERNAL', 'malformed synced anchor');
+    }
+    return Object.freeze({ status, cursor: snap.cursor, anchors: snap.anchors });
+  }
+
   private requireAnchors(what: string): AnchorTransport {
     if (this.stopped) throw new ArMapSdkError('CANCELLED', 'session stopped');
     if (!this.anchors) throw new ArMapSdkError('UNSUPPORTED', `${what}: no anchor server configured for this session`);
@@ -413,7 +632,15 @@ export class MarkerSpatialSession implements SpatialSession {
       if (ac.signal.aborted) throw new ArMapSdkError('CANCELLED', this.stopped ? 'session stopped' : 'aborted');
       if (e instanceof ArMapSdkError) throw e;
       const code = (e as { code?: unknown })?.code;
-      if (typeof code === 'string' && CODES.has(code)) throw new ArMapSdkError(code as SDKErrorCode, `anchor transport: ${code}`, (e as { retryable?: boolean }).retryable === true);
+      if (typeof code === 'string' && CODES.has(code)) {
+        const reason = (e as { reason?: unknown }).reason;
+        throw new ArMapSdkError(code as SDKErrorCode, `anchor transport: ${code}`, (e as { retryable?: boolean }).retryable === true,
+          code === 'CONFLICT' && (reason === 'STALE_VERSION' || reason === 'IDEMPOTENCY_CONFLICT') ? reason : undefined);
+      }
+      // Sync client codes outside SDKErrorCode: BUSY cannot happen (refreshes are serialized here);
+      // CAPACITY means the map exceeds the client's bounds and needs an operator, not a retry.
+      if (code === 'BUSY') throw new ArMapSdkError('CONFLICT', 'sync transport busy', true);
+      if (code === 'CAPACITY') throw new ArMapSdkError('INTERNAL', 'sync transport: map exceeds the client capacity');
       throw new ArMapSdkError('INTERNAL', 'anchor transport failed');
     } finally {
       signal?.removeEventListener('abort', onAbort);
@@ -445,6 +672,8 @@ export class MarkerSpatialSession implements SpatialSession {
       this.waiters.clear();
       for (const ac of [...this.inflight]) ac.abort();
       this.inflight.clear();
+      this.syncLoop?.stop();
+      this.sync?.close();
     }
     return Promise.resolve();
   }

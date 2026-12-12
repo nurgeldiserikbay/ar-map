@@ -1,8 +1,12 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {validateMapDraft,MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 export class IngestionError extends Error {
- constructor(status,code){super(code);this.status=status;this.code=code;}
+ constructor(status,code,reason){super(code);this.status=status;this.code=code;if(reason!==undefined)this.reason=reason;}
 }
+// 409 reason (sdk-server-v1): 40001 = state moved since the client read it, 23505 = same
+// Idempotency-Key with a different request. Other SQLSTATEs carry no reason.
+export const CONFLICT_REASONS=Object.freeze({'40001':'STALE_VERSION','23505':'IDEMPOTENCY_CONFLICT'});
+export const conflict=sqlstate=>new IngestionError(409,'CONFLICT',CONFLICT_REASONS[sqlstate]);
 const bad=(status,code)=>{throw new IngestionError(status,code)};
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 // Bounded recursive JSON grammar; rejects duplicate decoded keys at every depth.
@@ -54,7 +58,7 @@ export async function submitMap({db,authorization,spaceId,mapId,idempotencyKey,g
   if(e instanceof IngestionError)throw e;
   if(e.code==='P0429')bad(429,'QUOTA_EXCEEDED');
   if(e.code==='42501')bad(403,'ACCESS_DENIED');
-  if(e.code==='40001'||e.code==='23505')bad(409,'CONFLICT');
+  if(e.code==='40001'||e.code==='23505')throw conflict(e.code);
   if(e.code==='22023')bad(400,'REQUEST');
   bad(503,'UNAVAILABLE');
  }

@@ -35,17 +35,27 @@ export type SDKErrorCode =
   | 'NOT_FOUND'
   | 'CANCELLED'
   | 'INTERNAL';
-export type SDKError = { code: SDKErrorCode; retryable: boolean; requestId?: string };
+/**
+ * Why the server answered 409 (sdk-server-v1). STALE_VERSION: the anchor or map head
+ * moved since it was read; re-read (resolve or sync) and retry with fresh state.
+ * IDEMPOTENCY_CONFLICT: the Idempotency-Key was already used for a different request;
+ * retry with a new key. Absent when the server sent none or an unknown value.
+ */
+export type ConflictReason = 'STALE_VERSION' | 'IDEMPOTENCY_CONFLICT';
+export type SDKError = { code: SDKErrorCode; retryable: boolean; requestId?: string; reason?: ConflictReason };
 
 /** Thrown by the adapter: an Error that carries the contract's SDKError fields. */
 export class ArMapSdkError extends Error implements SDKError {
+  declare readonly reason?: ConflictReason;
   constructor(
     readonly code: SDKErrorCode,
     message: string,
     readonly retryable = false,
+    reason?: ConflictReason,
   ) {
     super(message);
     this.name = 'ArMapSdkError';
+    if (reason !== undefined) this.reason = reason;
   }
 }
 
@@ -84,7 +94,27 @@ export type LocalizationRequest = { spaceId?: string; mapId?: string; methods?: 
 /** Pose is T_map_from_anchor in metres, Hamilton xyzw. Never T_session_from_anchor. */
 export type AnchorCreate = { t: [number, number, number]; q: [number, number, number, number]; idempotencyKey: string };
 /** Child (anchor) revision = immutable creation revision; parent (map) revision = current resolved revision. */
-export type AnchorRecord = { id: string; pose: Pose; createdRevision: string; mapRevision: string; generation: number; covariance6: null | readonly number[] };
+export type AnchorRecord = {
+  id: string;
+  pose: Pose;
+  createdRevision: string;
+  mapRevision: string;
+  generation: number;
+  covariance6: null | readonly number[];
+  /** Per-anchor edit version (anchor-lifecycle-v1), decimal string ≥ 1. Needed for update/delete. Additive. */
+  anchorVersion?: string;
+};
+/** Pose change of an existing anchor: compare-and-set on the version the caller last saw. */
+export type AnchorUpdate = { anchorVersion: string; t: [number, number, number]; q: [number, number, number, number] };
+export type AnchorDeleteReceipt = { anchorId: string; anchorVersion: string };
+/**
+ * Synchronized view of every anchor of the session's map context
+ * (spatial-sync-client-v1). `anchors` is empty unless status is 'ready': a
+ * failed or running refresh never exposes stale or partial data.
+ */
+export type AnchorSyncStatus = 'idle' | 'syncing' | 'ready' | 'stale' | 'reset' | 'unauthorized' | 'closed';
+export type AnchorSyncSnapshot = { status: AnchorSyncStatus; cursor: string | null; anchors: readonly AnchorRecord[] };
+export type AnchorSyncEvent = { kind: 'snapshot'; snapshot: AnchorSyncSnapshot } | { kind: 'error'; error: SDKError; final: boolean };
 export type NearbyQuery = { center: [number, number, number]; radiusM: number; cursor?: string };
 export type AnchorPage = { anchors: readonly AnchorRecord[]; cursor?: string; approximate: boolean };
 export type SceneCheckRequest = { pose: PoseEstimate };

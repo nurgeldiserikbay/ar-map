@@ -47,12 +47,19 @@ namespace ArMap.Sdk
 
     public enum SdkErrorCode { Unsupported, PermissionDenied, TrackingLost, RevisionMismatch, Conflict, Unauthorized, RateLimited, Network, InvalidArgument, NotFound, Cancelled, Internal }
 
+    /// <summary>Why the server answered 409 (sdk-server-v1). StaleVersion: the anchor or map head moved since it
+    /// was read; re-read and retry with fresh state. IdempotencyConflict: the Idempotency-Key was already used for a
+    /// different request; retry with a new key.</summary>
+    public enum ConflictReason { StaleVersion, IdempotencyConflict }
+
     public sealed class SdkException : Exception
     {
         public SdkErrorCode Code { get; }
         public bool Retryable { get; }
         public string RequestId { get; }
-        public SdkException(SdkErrorCode code, string message, bool retryable = false, string requestId = null) : base(message) { Code = code; Retryable = retryable; RequestId = requestId; }
+        /// <summary>Set only for Conflict when the server named a known reason; otherwise null.</summary>
+        public ConflictReason? Reason { get; }
+        public SdkException(SdkErrorCode code, string message, bool retryable = false, string requestId = null, ConflictReason? reason = null) : base(message) { Code = code; Retryable = retryable; RequestId = requestId; Reason = code == SdkErrorCode.Conflict ? reason : null; }
     }
 
     public enum Capability { Camera, Orientation, Metric6Dof, PersistentRelocalization, PlaneHitTest, Depth, LightEstimate, MarkerDetection, BackgroundTracking, GeoPosition, SharedAnchors }
@@ -112,8 +119,28 @@ namespace ArMap.Sdk
     public sealed class LocalizationRequest { public string SpaceId; public string MapId; public string[] Methods; }
     /// <summary>Pose is T_map_from_anchor in metres (never T_session_from_anchor).</summary>
     public sealed class AnchorCreate { public RigidPose Pose; public string IdempotencyKey; }
+    /// <summary>Pose change of an existing anchor: compare-and-set on the AnchorVersion the caller last saw. Pose is T_map_from_anchor.</summary>
+    public sealed class AnchorUpdate { public string AnchorVersion; public RigidPose Pose; }
+    /// <summary>Options of MarkerSpatialSession.StartAnchorSync.</summary>
+    public sealed class AnchorSyncOptions
+    {
+        /// <summary>Poll period while healthy, ms; 1000–60000 (spatial-sync-client-v1 suggests 2–5 s).</summary>
+        public int IntervalMs = 3000;
+        /// <summary>± fraction of random jitter on every delay, 0–0.5.</summary>
+        public double Jitter = 0.2;
+        /// <summary>Upper bound of the exponential backoff after transient failures, ms.</summary>
+        public int MaxBackoffMs = 60000;
+        /// <summary>Test hooks: monotonic clock in ms and a [0,1) random source.</summary>
+        public Func<double> NowMs;
+        public Func<double> Random;
+    }
     /// <summary>Child (anchor) revision = immutable creation revision; parent (map) revision = current resolved revision.</summary>
-    public sealed class AnchorRecord { public string Id; public SdkPose Pose; public string CreatedRevision; public string MapRevision; public long Generation; public double[] Covariance6; }
+    public sealed class AnchorRecord
+    {
+        public string Id; public SdkPose Pose; public string CreatedRevision; public string MapRevision; public long Generation; public double[] Covariance6;
+        /// <summary>Per-anchor edit version (anchor-lifecycle-v1), decimal string ≥ 1; needed for update and delete. Additive.</summary>
+        public string AnchorVersion;
+    }
     public sealed class NearbyQuery { public V3 Center; public double RadiusM; public string Cursor; }
     public sealed class AnchorPage { public IReadOnlyList<AnchorRecord> Anchors; public string Cursor; public bool Approximate; }
     public sealed class SceneCheckRequest { public PoseEstimate Pose; }
@@ -135,6 +162,53 @@ namespace ArMap.Sdk
     {
         Task<AnchorReceipt> CreateAsync(string idempotencyKey, RigidPose mapFromAnchor, CancellationToken ct);
         Task<AnchorRecord> ResolveAsync(string anchorId, CancellationToken ct);
+    }
+
+    /// <summary>Receipt of an anchor update or delete (anchor-lifecycle-v1): the new anchor version.</summary>
+    public readonly struct AnchorMutation
+    {
+        public readonly string AnchorId, AnchorVersion;
+        public readonly bool Deleted;
+        public AnchorMutation(string anchorId, string anchorVersion, bool deleted) { AnchorId = anchorId; AnchorVersion = anchorVersion; Deleted = deleted; }
+    }
+
+    /// <summary>
+    /// Anchor transport that can also edit (anchor-lifecycle-v1): PATCH / DELETE, compare-and-set on the anchor
+    /// version and the map head, no automatic retry (Conflict means re-read first).
+    /// </summary>
+    public interface IAnchorEditTransport : IAnchorTransport
+    {
+        Task<AnchorMutation> UpdateAsync(string anchorId, string anchorVersion, RigidPose mapFromAnchor, CancellationToken ct);
+        Task<AnchorMutation> DeleteAsync(string anchorId, string anchorVersion, CancellationToken ct);
+    }
+
+    public enum AnchorSyncStatus { Idle, Syncing, Ready, Stale, Reset, Unauthorized, Closed }
+
+    /// <summary>Synchronized view of every anchor of a map context; Anchors is empty unless Status is Ready.</summary>
+    public sealed class AnchorSyncSnapshot
+    {
+        public AnchorSyncStatus Status;
+        public string Cursor;
+        public IReadOnlyList<AnchorRecord> Anchors;
+    }
+
+    /// <summary>Delivered by Pump: a committed snapshot, or an error (Final: the sync loop has ended).</summary>
+    public sealed class AnchorSyncEvent
+    {
+        public AnchorSyncSnapshot Snapshot;
+        public SdkException Error;
+        public bool Final;
+    }
+
+    /// <summary>
+    /// Sync transport bound to one MapContext: the C# shape of createSpatialSyncClient() in
+    /// contracts/spatial-sync-client.mjs (spatial-sync-client-v1). RefreshAsync is called serially.
+    /// </summary>
+    public interface ISpatialSyncTransport
+    {
+        AnchorSyncSnapshot Snapshot();
+        Task<AnchorSyncSnapshot> RefreshAsync(CancellationToken ct);
+        void Close();
     }
 
     /// <summary>

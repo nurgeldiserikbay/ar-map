@@ -1,0 +1,62 @@
+# Single-host staging baseline, external TLS PostgreSQL. Never expose directly.
+name: armap-${AR_MAP_ENV:?set environment}
+x-runtime: &runtime
+  image: "${AR_MAP_IMAGE:?immutable image digest required}"
+  init: true
+  read_only: true
+  user: "1000:1000"
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  mem_limit: 512m
+  cpus: 1.0
+  stop_grace_period: 20s
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+services:
+  api:
+    <<: *runtime
+    command: ["node", "src/main.mjs"]
+    environment:
+      NODE_ENV: production
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      TRUST_TLS_PROXY: "1"
+      DATABASE_URL: "${DATABASE_URL:?restricted API database URL required}"
+      MAP_PEER_LIMIT: "${MAP_PEER_LIMIT:-600}"
+    ports:
+      - "127.0.0.1:${API_LOOPBACK_PORT:?set port}:8080"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/readyz',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 20s
+    networks: [api_net]
+  identity:
+    <<: *runtime
+    command: ["node", "src/identity-main.mjs"]
+    environment:
+      NODE_ENV: production
+      IDENTITY_HOST: "0.0.0.0"
+      IDENTITY_PORT: "8081"
+      IDENTITY_TRUST_TLS_PROXY: "1"
+      IDENTITY_DATABASE_URL: "${IDENTITY_DATABASE_URL:?restricted exchange database URL required}"
+      IDENTITY_ISSUERS_JSON: "${IDENTITY_ISSUERS_JSON:?public issuer configuration required}"
+      IDENTITY_PEER_LIMIT: "${IDENTITY_PEER_LIMIT:-60}"
+    ports:
+      - "127.0.0.1:${IDENTITY_LOOPBACK_PORT:?set port}:8081"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8081/readyz',{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 4s
+      retries: 3
+      start_period: 20s
+    networks: [identity_net]
+networks:
+  api_net: {}
+  identity_net: {}

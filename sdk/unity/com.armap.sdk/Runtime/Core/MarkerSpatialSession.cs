@@ -58,6 +58,11 @@ namespace ArMap.Sdk
     /// Anchors (sdk-server-v1): with a MapContext and an IAnchorTransport, CreateAnchorAsync / ResolveAnchorAsync go
     /// to anchors-v2 bound to that context; without them they fail with Unsupported. Nearby and scene check stay
     /// Unsupported until the server has them.
+    /// Anchor edits and sync (anchor-lifecycle-v1, spatial-sync-client-v1): UpdateAnchorAsync / DeleteAnchorAsync with an
+    /// IAnchorEditTransport are compare-and-set, never retried. With an ISpatialSyncTransport, SyncAnchorsAsync and
+    /// StartAnchorSync keep a full view of the map's anchors; the loop runs from Pump (no timers or threads of its own)
+    /// and its events are delivered by Pump on the main thread. A map generation change or lost authorization ends
+    /// the loop with a final error: create a session for the new context.
     /// </summary>
     public sealed class MarkerSpatialSession : ISpatialSession
     {
@@ -70,6 +75,11 @@ namespace ArMap.Sdk
         private readonly string _mapId, _mapRevision, _frameId, _sessionId, _source;
         private readonly MapContext _context;
         private readonly IAnchorTransport _anchors;
+        private readonly ISpatialSyncTransport _sync;
+        private readonly object _syncLock = new object();
+        private Task<AnchorSyncSnapshot> _syncRun;
+        private SyncLoop _loop;
+        private volatile bool _syncWake;
         private readonly CancellationTokenSource _stopCts = new CancellationTokenSource();
         private readonly bool _world;
         private readonly double _freezeMs;
@@ -92,6 +102,10 @@ namespace ArMap.Sdk
         public MarkerSpatialSession(MapContext context, IAnchorTransport anchors, bool worldTracking, double freezeMs = 300, string sessionId = null, string source = "marker-core")
             : this(context?.MapId, context?.MapRevision, context ?? throw new SdkException(SdkErrorCode.InvalidArgument, "context is required"), anchors, worldTracking, freezeMs, sessionId, source) { }
 
+        /// <summary>Session bound to a server map with anchor sync. The sync transport is closed by StopAsync.</summary>
+        public MarkerSpatialSession(MapContext context, IAnchorTransport anchors, ISpatialSyncTransport sync, bool worldTracking, double freezeMs = 300, string sessionId = null, string source = "marker-core")
+            : this(context, anchors, worldTracking, freezeMs, sessionId, source) { _sync = sync; }
+
         private MarkerSpatialSession(string mapId, string mapRevision, MapContext context, IAnchorTransport anchors, bool worldTracking, double freezeMs, string sessionId, string source)
         {
             if (context != null && !context.IsValid) throw new SdkException(SdkErrorCode.InvalidArgument, "invalid map context");
@@ -113,7 +127,8 @@ namespace ArMap.Sdk
             flags[Capability.Camera] = new CapabilityStatus(Availability.Available);
             flags[Capability.MarkerDetection] = new CapabilityStatus(Availability.Available);
             flags[Capability.PersistentRelocalization] = new CapabilityStatus(Availability.Available, "printed-marker bindings of one room");
-            if (_anchors != null) flags[Capability.SharedAnchors] = new CapabilityStatus(Availability.Available, "configured anchors-v2 server, bound to the map context");
+            if (_anchors != null || _sync != null)
+                flags[Capability.SharedAnchors] = new CapabilityStatus(Availability.Available, "configured anchors-v2 server, bound to the map context" + (_sync != null ? ", with anchor sync" : ""));
             if (_world)
             {
                 flags[Capability.Metric6Dof] = new CapabilityStatus(Availability.Available, "platform world tracking");
@@ -201,6 +216,8 @@ namespace ArMap.Sdk
         public void Pump()
         {
             if (_stopped) return;
+            PumpSync();
+            if (_stopped) return;
             if (_delivered != _state) { _delivered = _state; foreach (var h in _stateHandlers.ToArray()) h(_state); }
             var p = _pending;
             _pending = null;
@@ -285,6 +302,168 @@ namespace ArMap.Sdk
             return Poses.Compose(Poses.Invert(estimate.Pose.Transform), sessionFromAnchor);
         }
 
+        /// <summary>
+        /// Pose change of an existing anchor (PATCH), then a read-back. Conflict: the anchor or the map head moved since
+        /// input.AnchorVersion was read; re-read and decide, nothing is retried.
+        /// </summary>
+        public async Task<AnchorRecord> UpdateAnchorAsync(string id, AnchorUpdate input, CancellationToken ct = default)
+        {
+            var tr = RequireEdits("UpdateAnchor");
+            if (!Ids.Valid(id) || input == null || !AnchorWire.Version(input.AnchorVersion) || !input.Pose.IsRigid)
+                throw new SdkException(SdkErrorCode.InvalidArgument, "UpdateAnchor: anchor id, AnchorVersion and a rigid T_map_from_anchor are required");
+            var r = await Call(c => tr.UpdateAsync(id, input.AnchorVersion, input.Pose, c), ct).ConfigureAwait(false);
+            if (r.AnchorId != id || r.Deleted || !AnchorWire.Version(r.AnchorVersion)) throw new SdkException(SdkErrorCode.Internal, "malformed update receipt");
+            RequestAnchorSync();
+            return await ResolveAnchorAsync(id, ct).ConfigureAwait(false);
+        }
+
+        /// <summary>Tombstones an anchor (DELETE). Repeating with the same AnchorVersion on the same map head succeeds.</summary>
+        public async Task<AnchorMutation> DeleteAnchorAsync(string id, string anchorVersion, CancellationToken ct = default)
+        {
+            var tr = RequireEdits("DeleteAnchor");
+            if (!Ids.Valid(id) || !AnchorWire.Version(anchorVersion)) throw new SdkException(SdkErrorCode.InvalidArgument, "DeleteAnchor: anchor id and AnchorVersion are required");
+            var r = await Call(c => tr.DeleteAsync(id, anchorVersion, c), ct).ConfigureAwait(false);
+            if (r.AnchorId != id || !r.Deleted || !AnchorWire.Version(r.AnchorVersion)) throw new SdkException(SdkErrorCode.Internal, "malformed delete receipt");
+            RequestAnchorSync();
+            return r;
+        }
+
+        /// <summary>The last committed view; anchors only while Status is Ready.</summary>
+        public AnchorSyncSnapshot AnchorSnapshot()
+        {
+            if (_sync == null) throw new SdkException(SdkErrorCode.Unsupported, "AnchorSnapshot: no sync transport configured for this session");
+            return CheckSnapshot(_sync.Snapshot());
+        }
+
+        /// <summary>
+        /// One refresh of the anchor view; concurrent calls share the running refresh (its first caller's token cancels
+        /// it). RevisionMismatch (new map generation) and Unauthorized clear the view.
+        /// </summary>
+        public Task<AnchorSyncSnapshot> SyncAnchorsAsync(CancellationToken ct = default)
+        {
+            if (_stopped) return Task.FromException<AnchorSyncSnapshot>(new SdkException(SdkErrorCode.Cancelled, "session stopped"));
+            if (_sync == null) return Task.FromException<AnchorSyncSnapshot>(new SdkException(SdkErrorCode.Unsupported, "SyncAnchors: no sync transport configured for this session"));
+            lock (_syncLock)
+            {
+                if (_syncRun == null || _syncRun.IsCompleted) _syncRun = RunSync(ct);
+                return _syncRun;
+            }
+        }
+
+        private async Task<AnchorSyncSnapshot> RunSync(CancellationToken ct)
+        {
+            var sync = _sync;
+            return CheckSnapshot(await Call(c => sync.RefreshAsync(c), ct).ConfigureAwait(false));
+        }
+
+        /// <summary>
+        /// Background polling of SyncAnchorsAsync, driven by Pump: jitter, exponential backoff after transient errors
+        /// (60 s after a rate limit). Pump delivers every committed snapshot and every error to the handler; a final
+        /// error (anything not retryable) ends the loop. Dispose the result to end it; StopAsync ends it as well.
+        /// </summary>
+        public IDisposable StartAnchorSync(Action<AnchorSyncEvent> handler, AnchorSyncOptions options = null)
+        {
+            if (_stopped) throw new SdkException(SdkErrorCode.Cancelled, "session stopped");
+            if (_sync == null) throw new SdkException(SdkErrorCode.Unsupported, "StartAnchorSync: no sync transport configured for this session");
+            if (_loop != null) throw new SdkException(SdkErrorCode.Conflict, "StartAnchorSync: a sync loop is already running");
+            if (handler == null) throw new SdkException(SdkErrorCode.InvalidArgument, "StartAnchorSync: handler is required");
+            var o = options ?? new AnchorSyncOptions();
+            if (o.IntervalMs < 1000 || o.IntervalMs > 60000 || !(o.Jitter >= 0 && o.Jitter <= 0.5) || o.MaxBackoffMs < o.IntervalMs || o.MaxBackoffMs > 600000)
+                throw new SdkException(SdkErrorCode.InvalidArgument, "StartAnchorSync: IntervalMs 1000–60000, Jitter 0–0.5, MaxBackoffMs IntervalMs–600000");
+            var loop = new SyncLoop { Handler = handler, Options = o, Delay = o.IntervalMs, Now = o.NowMs ?? DefaultNow(), Random = o.Random ?? DefaultRandom() };
+            loop.Due = double.NegativeInfinity;
+            _syncWake = false;
+            _loop = loop;
+            return new Unsubscriber(() => { if (_loop == loop) _loop = null; });
+        }
+
+        /// <summary>Refresh at the next Pump (after a local edit or a spatial-stream notification). Thread-safe; no-op without a loop.</summary>
+        public void RequestAnchorSync() => _syncWake = true;
+
+        private sealed class SyncLoop
+        {
+            public Action<AnchorSyncEvent> Handler;
+            public AnchorSyncOptions Options;
+            public Func<double> Now;
+            public Func<double> Random;
+            public double Due, Delay;
+            public Task<AnchorSyncSnapshot> Pending;
+            public bool Again;
+        }
+
+        private static Func<double> DefaultNow()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            return () => sw.Elapsed.TotalMilliseconds;
+        }
+
+        private static Func<double> DefaultRandom()
+        {
+            var r = new Random();
+            return () => r.NextDouble();
+        }
+
+        private void PumpSync()
+        {
+            var loop = _loop;
+            if (loop == null) return;
+            if (_syncWake)
+            {
+                _syncWake = false;
+                if (loop.Pending != null) loop.Again = true; else loop.Due = double.NegativeInfinity;
+            }
+            var now = loop.Now();
+            if (loop.Pending != null && loop.Pending.IsCompleted)
+            {
+                var t = loop.Pending;
+                loop.Pending = null;
+                if (t.Status == TaskStatus.RanToCompletion)
+                {
+                    loop.Delay = loop.Options.IntervalMs;
+                    loop.Due = loop.Again ? double.NegativeInfinity : now + Jittered(loop, loop.Delay);
+                    loop.Again = false;
+                    loop.Handler(new AnchorSyncEvent { Snapshot = t.Result });
+                }
+                else
+                {
+                    loop.Again = false;
+                    var err = t.Exception?.GetBaseException() as SdkException ?? new SdkException(SdkErrorCode.Internal, "sync failed");
+                    if (err.Code == SdkErrorCode.Cancelled) { if (_loop == loop) _loop = null; return; }
+                    if (!err.Retryable)
+                    {
+                        if (_loop == loop) _loop = null;
+                        loop.Handler(new AnchorSyncEvent { Error = err, Final = true });
+                        return;
+                    }
+                    loop.Delay = err.Code == SdkErrorCode.RateLimited ? Math.Max(60000, loop.Options.IntervalMs) : Math.Min(loop.Options.MaxBackoffMs, loop.Delay * 2);
+                    loop.Due = now + Jittered(loop, loop.Delay);
+                    loop.Handler(new AnchorSyncEvent { Error = err });
+                }
+            }
+            if (_loop == loop && !_stopped && loop.Pending == null && now >= loop.Due) loop.Pending = SyncAnchorsAsync();
+        }
+
+        private static double Jittered(SyncLoop loop, double ms) => Math.Max(0, Math.Round(ms + ms * loop.Options.Jitter * (2 * loop.Random() - 1)));
+
+        private AnchorSyncSnapshot CheckSnapshot(AnchorSyncSnapshot snap)
+        {
+            if (snap == null || snap.Anchors == null) throw new SdkException(SdkErrorCode.Internal, "malformed sync snapshot");
+            if (snap.Status != AnchorSyncStatus.Ready) return new AnchorSyncSnapshot { Status = snap.Status, Cursor = null, Anchors = Array.Empty<AnchorRecord>() };
+            foreach (var a in snap.Anchors)
+            {
+                if (a == null || !Ids.Valid(a.Id) || a.Pose.Child.Kind != FrameKind.Anchor || a.Pose.Child.Id != a.Id || !a.Pose.Transform.IsRigid) throw new SdkException(SdkErrorCode.Internal, "malformed synced anchor");
+                if (a.MapRevision != _context.MapRevision || a.Generation != _context.Generation || a.Pose.Parent.Kind != FrameKind.Map || a.Pose.Parent.Id != _context.FrameId)
+                    throw new SdkException(SdkErrorCode.RevisionMismatch, "synced anchor does not belong to the session map context");
+            }
+            return snap;
+        }
+
+        private IAnchorEditTransport RequireEdits(string what)
+        {
+            var tr = RequireAnchors(what);
+            return tr as IAnchorEditTransport ?? throw new SdkException(SdkErrorCode.Unsupported, what + ": the anchor transport cannot edit");
+        }
+
         private IAnchorTransport RequireAnchors(string what)
         {
             if (_stopped) throw new SdkException(SdkErrorCode.Cancelled, "session stopped");
@@ -331,6 +510,8 @@ namespace ArMap.Sdk
             _waiters.Clear();
             foreach (var w in ws) w.TrySetException(new SdkException(SdkErrorCode.Cancelled, "session stopped"));
             _stopCts.Cancel();
+            _loop = null;
+            _sync?.Close();
             return Task.CompletedTask;
         }
     }

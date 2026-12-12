@@ -27,8 +27,17 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,bodyTimeoutMs=10000}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
+ if(!Number.isInteger(maxUploads)||maxUploads<1||maxUploads>maxConcurrent)throw new TypeError('invalid upload limit');
+ // Map drafts are up to MAX_MAP_BYTES each and are held as bytes, decoded text and
+ // parsed objects at once. Bound concurrent large bodies separately so uploads can
+ // neither exhaust process memory nor starve small reads of request slots.
+ let uploads=0;
+ async function upload(work){
+  if(uploads>=maxUploads)fail(503,'BUSY');
+  uploads++;try{return await work()}finally{uploads--}
+ }
  const streams=createSpatialStreamHandler({db,requestGuard,...streamOptions,metrics});
  let active=0;
  const server=createServer(async(req,res)=>{
@@ -102,8 +111,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
    if(action==='drafts'&&req.method==='POST'){
     const gen=req.headers['x-map-generation'];
     if(typeof gen!=='string'||!/^\d{1,16}$/.test(gen)||!Number.isSafeInteger(Number(gen)))fail(400,'GENERATION');
-    const bytes=await bodyOf(req,bodyTimeoutMs);
-    const result=await submitMap({db,authorization,spaceId,mapId,idempotencyKey:req.headers['idempotency-key'],generation:Number(gen),bytes});
+    const result=await upload(async()=>submitMap({db,authorization,spaceId,mapId,idempotencyKey:req.headers['idempotency-key'],generation:Number(gen),bytes:await bodyOf(req,bodyTimeoutMs)}));
     json(res,result.replayed?200:202,result);return;
    }
    if(['review','publish','rollback'].includes(action)&&req.method==='POST'){

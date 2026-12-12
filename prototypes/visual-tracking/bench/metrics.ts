@@ -60,7 +60,24 @@ export interface Metrics {
   mapKBEst: number;
   /** Counts of tracker events over the run (initialized, lost, relocalized, loop-closed, …). */
   events: Record<string, number>;
+  /** Accepted markerless loop closures with the true position error just before and right after. */
+  loops: LoopMetric[];
+  /** Accepted loops that made the true error worse by more than FALSE_LOOP_M (a false loop). */
+  falseLoops: number;
 }
+
+export interface LoopMetric {
+  tS: number;
+  correctionM: number;
+  correctionDeg: number;
+  inliers: number;
+  pathM: number;
+  trueErrBeforeM: number | null;
+  trueErrAfterM: number | null;
+}
+
+/** An accepted loop that increases the true position error by more than this is counted as false. */
+export const FALSE_LOOP_M = 0.03;
 
 /**
  * Bytes per landmark in the tracker's map: position 24 + descriptor 32 + ray
@@ -176,6 +193,17 @@ export function computeMetrics(run: RunResult): Metrics {
       return { driftM: d.driftM, driftDeg: d.driftDeg, pathM: d.pathM, gapMs: d.gapMs, accepted: d.accepted, trueErrBeforeM: Number.isFinite(e) ? e : null };
     });
 
+  const loops: LoopMetric[] = fr
+    .map((f, k) => ({ f, k }))
+    .filter(({ f }) => f.out.loop?.accepted)
+    .map(({ f, k }) => {
+      const l = f.out.loop!;
+      const b = fr[k - 1] ? posErr(fr[k - 1]!) : NaN;
+      const a = posErr(f);
+      return { tS: f.tMs / 1000, correctionM: l.correctionM, correctionDeg: l.correctionDeg, inliers: l.inliers, pathM: l.pathM, trueErrBeforeM: Number.isFinite(b) ? b : null, trueErrAfterM: Number.isFinite(a) ? a : null };
+    });
+  const falseLoops = loops.filter((l) => l.trueErrBeforeM !== null && l.trueErrAfterM !== null && l.trueErrAfterM > l.trueErrBeforeM + FALSE_LOOP_M).length;
+
   const times = fr.map((f) => f.out.timings.totalMs);
   const usesMarkerF = (f: FrameRecord) => f.out.source === 'marker' || f.out.source === 'marker+map';
   const noMk = withPose.filter((f) => !usesMarkerF(f));
@@ -224,5 +252,7 @@ export function computeMetrics(run: RunResult): Metrics {
     keyframesMax: Math.max(0, ...fr.map((f) => f.out.stats.keyframes)),
     mapKBEst: (landmarksMax * MAP_BYTES_PER_LANDMARK) / 1024,
     events,
+    loops,
+    falseLoops,
   };
 }

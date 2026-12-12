@@ -154,6 +154,17 @@ for (const { metrics: m } of results) {
   );
 }
 lines.push('');
+lines.push('Markerless loop closures (accepted; true error from ground truth just before → right after; false = error grew by > 3 cm):');
+lines.push('');
+lines.push('| scenario | loops | false | first: t, s / path, m / inliers | correction, cm / ° (first) | true err before → after, cm (each) | rejected |');
+lines.push('|---|---|---|---|---|---|---|');
+for (const { metrics: m } of results) {
+  const l0 = m.loops[0];
+  lines.push(
+    `| ${m.scenario} | ${m.loops.length} | ${m.falseLoops} | ${l0 ? `${f(l0.tS, 1)} / ${f(l0.pathM, 1)} / ${l0.inliers}` : '—'} | ${l0 ? `${cm(l0.correctionM)} / ${f(l0.correctionDeg, 2)}` : '—'} | ${m.loops.map((l) => `${cm(l.trueErrBeforeM)}→${cm(l.trueErrAfterM)}`).join(', ') || '—'} | ${m.events['loop-rejected'] ?? 0} |`,
+  );
+}
+lines.push('');
 if (baMode === 'check') {
   lines.push(
     `TS ↔ C++/WASM local BA on the same ${parity.calls} windows: max pose difference ${parity.poseM.toExponential(2)} m (camera centre) / ${parity.rotEntry.toExponential(2)} (largest rotation-matrix entry), max point difference ${parity.pointM.toExponential(2)} m, max relative cost difference ${parity.costRel.toExponential(2)}, different iteration count ${parity.iterMismatch}, different outlier count ${parity.outlierMismatch}; total time TS ${f(parity.tsMs, 0)} ms, WASM ${f(parity.wasmMs, 0)} ms.`,

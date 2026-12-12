@@ -54,11 +54,21 @@ jobs:
         run: docker build -f server/Dockerfile -t armap:staging .
       - name: Run both nonroot services against PostgreSQL
         run: bash server/deploy/smoke.sh
-      - name: Install matching PostgreSQL 16 backup clients
+      - name: Use matching PostgreSQL 16 clients from service container
+        env:
+          PG_CLIENT_CONTAINER: ${{ job.services.postgres.id }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y postgresql-client-16
-          echo /usr/lib/postgresql/16/bin >> "$GITHUB_PATH"
+          dir="$RUNNER_TEMP/armap-pg16"
+          mkdir -p "$dir"
+          cat >"$dir/pg_dump" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec docker exec -i -e PGHOST=127.0.0.1 -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE "$PG_CLIENT_CONTAINER" "$(basename "$0")" "$@"
+          SH
+          chmod 700 "$dir/pg_dump"
+          cp "$dir/pg_dump" "$dir/pg_restore"
+          echo "$dir" >> "$GITHUB_PATH"
+          echo "PG_CLIENT_CONTAINER=$PG_CLIENT_CONTAINER" >> "$GITHUB_ENV"
       - name: Backup before erasure, restore and replay independent ledger
         run: |
           pg_dump --version

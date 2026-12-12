@@ -12,7 +12,7 @@ expected="$(cat "$dir/SHA256SUMS")"
 actual="$(cd "$dir"; sha256sum database.dump)"
 [[ "$expected" == "$actual" ]] || { echo 'Archive checksum mismatch' >&2; exit 1; }
 [[ "$(psql -X -At -v ON_ERROR_STOP=1 -c "SELECT to_regnamespace('ar_map') IS NULL AND to_regnamespace('ar_map_deploy') IS NULL")" == t ]] || { echo 'Target already contains AR Map' >&2; exit 1; }
-pg_restore --exit-on-error --single-transaction --dbname="${PGDATABASE:?Set isolated target PGDATABASE}" "$dir/database.dump"
+pg_restore --exit-on-error --single-transaction --dbname="${PGDATABASE:?Set isolated target PGDATABASE}" < "$dir/database.dump"
 # Network isolation MUST remain in effect during restore and all reconciliation.
 psql -X -v ON_ERROR_STOP=1 -c 'SELECT ar_map.recovery_enter()'
 echo 'Restore quarantined; replay current independent denial ledger and review policy before release'

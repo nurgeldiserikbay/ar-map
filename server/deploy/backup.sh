@@ -9,7 +9,7 @@ umask 077
 dir="$1"
 mkdir -m 700 -- "$dir"
 trap 'echo "Backup incomplete; do not restore" >&2' ERR
-pg_dump --format=custom --schema=ar_map --schema=ar_map_deploy --file="$dir/database.dump"
+pg_dump --format=custom --schema=ar_map --schema=ar_map_deploy > "$dir/database.dump"
 (cd "$dir"; sha256sum database.dump > SHA256SUMS)
 chmod 600 "$dir/database.dump" "$dir/SHA256SUMS"
 printf 'Backup created (verify encrypted retention and independent denial ledger)\n'

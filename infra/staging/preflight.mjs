@@ -2,7 +2,7 @@
 import {createPublicKey} from 'node:crypto';
 import {isIP} from 'node:net';
 const invalid=field=>{throw Error('INVALID_'+field)};
-const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x);
+const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 function database(value,field){
  let u;try{u=new URL(value)}catch{invalid(field)}
  if(!['postgresql:','postgres:'].includes(u.protocol)||!u.username||!u.password||!u.hostname||u.pathname.length<2||u.search||u.hash)invalid(field);
@@ -12,10 +12,10 @@ function database(value,field){
  if(!id(user)||!id(db)||!u.password||/REPLACE/i.test(u.password)||['postgres','armap','ar_map_owner','ar_map_control','ar_map_identity','ar_map_api','ar_map_exchange'].includes(user))invalid(field);
  return {host,port:u.port||'5432',user,db};
 }
-function port(v,name,min=1024,max=65535){if(typeof v!=='string'||!/^\d{1,5}$/.test(v)||Number(v)<min||Number(v)>max)invalid(name);return Number(v)}
+function port(v,name,min=1024,max=65535){if(typeof v!=='string'||!/^[1-9][0-9]{0,4}$/.test(v)||/\s/.test(v)||Number(v)<min||Number(v)>max)invalid(name);return Number(v)}
 export function validateEnvironment(e){
  if(!['development','staging','production'].includes(e.AR_MAP_ENV))invalid('AR_MAP_ENV');
- if(typeof e.AR_MAP_IMAGE!=='string'||!/^([a-z0-9][a-z0-9.:-]*\/)+[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$/.test(e.AR_MAP_IMAGE)||e.AR_MAP_IMAGE.includes('.invalid/')||e.AR_MAP_IMAGE.endsWith('0'.repeat(64)))invalid('AR_MAP_IMAGE');
+ if(typeof e.AR_MAP_IMAGE!=='string'||/\s/.test(e.AR_MAP_IMAGE)||!/^([a-z0-9][a-z0-9.:-]*\/)+[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$/.test(e.AR_MAP_IMAGE)||e.AR_MAP_IMAGE.includes('.invalid/')||e.AR_MAP_IMAGE.endsWith('0'.repeat(64)))invalid('AR_MAP_IMAGE');
  const api=database(e.DATABASE_URL,'DATABASE_URL'),exchange=database(e.IDENTITY_DATABASE_URL,'IDENTITY_DATABASE_URL');
  if(api.user===exchange.user||api.host!==exchange.host||api.port!==exchange.port||api.db!==exchange.db||!api.db.endsWith('_'+e.AR_MAP_ENV))invalid('DATABASE_SEPARATION');
  const a=port(e.API_LOOPBACK_PORT,'API_LOOPBACK_PORT'),b=port(e.IDENTITY_LOOPBACK_PORT,'IDENTITY_LOOPBACK_PORT');if(a===b)invalid('PORT_COLLISION');

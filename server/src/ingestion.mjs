@@ -11,7 +11,8 @@ export function parseStrictJson(bytes){
  if(!(bytes instanceof Uint8Array)||bytes.length===0||bytes.length>MAX_MAP_BYTES)bad(413,'BODY_SIZE');
  let s;try{s=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}catch{bad(400,'UTF8')}
  let i=0,tokens=0;
- const ws=()=>{while(i<s.length&&/[ \t\r\n]/.test(s[i]))i++};
+ // charCode test: a per-character RegExp made 10 MiB of whitespace block the event loop ~300 ms.
+ const ws=()=>{for(let c=s.charCodeAt(i);c===32||c===9||c===10||c===13;c=s.charCodeAt(++i));};
  const err=()=>bad(400,'JSON');
  function str(){
   if(s[i++]!=='"')err();const start=i-1;
@@ -38,7 +39,8 @@ export async function submitMap({db,authorization,spaceId,mapId,idempotencyKey,g
  const token=typeof authorization==='string'&&/^Bearer [A-Za-z0-9_-]{43,128}$/.test(authorization)?authorization.slice(7):null;
  if(!token)bad(401,'AUTH_REQUIRED');
  if(!id(spaceId)||!id(mapId)||!id(idempotencyKey)||!Number.isSafeInteger(generation)||generation<0)bad(400,'REQUEST');
- const body=Buffer.from(bytes instanceof Uint8Array?bytes:[]);
+ // Avoid a second 10 MiB copy when the HTTP layer already supplies a Buffer.
+ const body=Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes instanceof Uint8Array?bytes:[]);
  const draft=parseStrictJson(body);
  const validated=validateMapDraft(draft);if(!validated.ok)bad(422,validated.code);
  if(draft.spaceId!==spaceId||draft.mapId!==mapId)bad(400,'SCOPE');

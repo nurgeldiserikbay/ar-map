@@ -28,3 +28,9 @@ test('database errors do not leak secrets',async()=>{
  await assert.rejects(submitMap(r),{code:expected,message:expected});
  }
 });
+test('strict parser accepts only JSON whitespace, including large padded bodies',()=>{
+ assert.deepEqual(parseStrictJson(b('\t\r\n {"a" :\n[ 1 ,\t2 ]\r\n}\n')),{a:[1,2]});
+ for(const s of ['\f{}','{}\v',' {}','{"a":1 }'])assert.throws(()=>parseStrictJson(b(s)),{code:'JSON'});
+ const padded=b('{"a":1'+' '.repeat(8*1024*1024)+'}');
+ assert.deepEqual(parseStrictJson(padded),{a:1});
+});

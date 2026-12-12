@@ -30,3 +30,21 @@ test('HTTP rejects corrupted map and maps auth failures without leakage',async t
  const u=await fixture(t,async()=>({rows:[{revision_id:'r1',generation:'1',digest:'a'.repeat(64),body:b}]}));
  const res=await fetch(u+'head',{headers:{authorization}});assert.equal(res.status,503);assert.deepEqual(await res.json(),{code:'INTEGRITY'});
 });
+test('HTTP bounds concurrent map uploads separately and keeps reads available',async t=>{
+ let unblock,entered;const started=new Promise(r=>entered=r),gate=new Promise(r=>unblock=r);
+ const d=createHash('sha256').update(b).digest('hex');
+ const server=createMapServer({maxUploads:1,db:{query:async sql=>{
+  if(/ingest_candidate/.test(sql)){entered();await gate;return {rows:[{candidate_id:'c',replayed:false}]}}
+  return {rows:[{revision_id:'r1',generation:'1',digest:d,body:b}]};
+ }}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{server.closeAllConnections();server.close(r)}));
+ const u='http://127.0.0.1:'+server.address().port+'/v1/spaces/s/maps/m/';
+ const post=key=>fetch(u+'drafts',{method:'POST',headers:{authorization,'content-type':'application/json','idempotency-key':key,'x-map-generation':'0'},body:b});
+ const first=post('k1');await started;
+ const second=await post('k2');assert.equal(second.status,503);assert.deepEqual(await second.json(),{code:'BUSY'});
+ assert.equal((await fetch(u+'head',{headers:{authorization}})).status,200);
+ unblock();assert.equal((await first).status,202);
+ assert.equal((await post('k3')).status,202);
+ assert.throws(()=>createMapServer({db:{query(){}},maxUploads:0}),TypeError);
+ assert.throws(()=>createMapServer({db:{query(){}},maxConcurrent:2,maxUploads:3}),TypeError);
+});

@@ -65,7 +65,7 @@ jobs:
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_recovery_quarantine.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/020_isolation_retention.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/test_isolation_retention.sql
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
       - run: npm ci --prefix server --ignore-scripts --no-audit --no-fund

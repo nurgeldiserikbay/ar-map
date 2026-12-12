@@ -55,7 +55,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Apply server migrations (all, in order)
         run: for f in server/db/0*.sql; do echo "$f"; psql -q -v ON_ERROR_STOP=1 -f "$f"; done
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
       # The simulator runs the real marker detector, which resolves js-aruco2 from marker-core.

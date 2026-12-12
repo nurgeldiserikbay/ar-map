@@ -1,0 +1,23 @@
+'use strict';
+const $=id=>document.getElementById(id);
+let token='',busy=false;
+const actions=[...document.querySelectorAll('form button')];
+function status(text){$('notice').textContent=text;const li=document.createElement('li');li.textContent=new Date().toLocaleTimeString()+' · '+text;$('history').prepend(li);while($('history').children.length>20)$('history').lastElementChild.remove()}
+$('unlock').addEventListener('click',()=>{const v=$('token').value.trim();$('token').value='';if(!/^[A-Za-z0-9_-]{43}$/.test(v)){token='';$('access-status').textContent='Invalid token format.';return}token=v;$('access-status').textContent='Token set in memory for this page.'});
+$('lock').addEventListener('click',()=>{token='';$('token').value='';$('issuer-output').value='';$('access-status').textContent='Token cleared.'});
+async function send(path,body){
+ if(busy)return null;if(!token){status('Set the operator token first.');return null}
+ busy=true;actions.forEach(b=>b.disabled=true);
+ try{
+  const r=await fetch(path,{method:'POST',headers:{authorization:'Bearer '+token,'content-type':'application/json'},body:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(10000)});
+  const result=await r.json();if(!r.ok){status('Request rejected: '+(typeof result.code==='string'?result.code:'UNKNOWN'));return null}
+  return result;
+ }catch{status('Connection failed or outcome unknown. Verify before retrying.');return null}
+ finally{busy=false;actions.forEach(b=>b.disabled=false)}
+}
+async function control(body){const r=await send('/api/control',body);if(r?.status==='applied')status('Applied: '+r.action)}
+$('project-form').addEventListener('submit',e=>{e.preventDefault();control({action:'project-create',projectId:$('project').value})});
+$('project-revoke').addEventListener('click',()=>{if(!$('project').reportValidity())return;const p=$('project').value,c=prompt('Type the exact project ID to confirm permanent revocation:');if(c===p)control({action:'project-revoke',projectId:p,confirm:c})});
+$('actor-form').addEventListener('submit',e=>{e.preventDefault();const p=$('policy').value;control({action:e.submitter?.value||'actor-create',projectId:$('actor-project').value,actorId:$('actor').value,childMode:p==='child',adultWriteConsent:p==='adult-write'})});
+$('actor-revoke').addEventListener('click',()=>{if(!$('actor-project').reportValidity()||!$('actor').reportValidity())return;const projectId=$('actor-project').value,actorId=$('actor').value,c=prompt('Type projectId/actorId to confirm permanent revocation:');if(c===projectId+'/'+actorId)control({action:'actor-revoke',projectId,actorId,confirm:c})});
+$('issuer-form').addEventListener('submit',async e=>{e.preventDefault();$('issuer-output').value='';const r=await send('/api/issuer',{projectId:$('issuer-project').value,issuer:$('issuer-name').value,kid:$('kid').value,publicKeyPem:$('public-key').value});if(r?.entry){$('issuer-output').value=JSON.stringify([r.entry],null,2);status('Public issuer validated; not deployed.')}});

@@ -26,6 +26,30 @@ SQL
 shopt -s nullglob
 files=("$root"/[0-9][0-9][0-9]_*.sql)
 if (( ${#files[@]} == 0 )); then echo 'No migrations' >&2; exit 1; fi
+# Reject missing/renamed migrations (including a deployment downgrade).
+# Validate every known checksum before applying any new migration.
+names=()
+for f in "${files[@]}"; do
+ name="${f##*/}"
+ [[ "$name" =~ ^[0-9]{3}_[a-z0-9_]+\.sql$ ]] || exit 1
+ names+=("'$name'")
+ hash="$(sha256sum "$f" | cut -d' ' -f1)"
+ printf "SELECT NOT EXISTS(SELECT 1 FROM ar_map_deploy.migrations WHERE version='%s' AND sha256<>'%s') AS unchanged \\\\gset\n" "$name" "$hash" >>"$tmp"
+ cat >>"$tmp" <<'SQL'
+\if :unchanged
+\else
+ SELECT 1/0 AS changed_migration_checksum;
+\endif
+SQL
+done
+known="$(IFS=,; echo "${names[*]}")"
+cat >>"$tmp" <<SQL
+SELECT NOT EXISTS(SELECT 1 FROM ar_map_deploy.migrations WHERE version NOT IN ($known)) AS known_versions \gset
+\if :known_versions
+\else
+ SELECT 1/0 AS missing_migration;
+\endif
+SQL
 expected=1
 for f in "${files[@]}"; do
  name="${f##*/}"

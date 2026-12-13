@@ -44,6 +44,11 @@
         Работает и на телефонах без ARCore. Кадры камеры не покидают телефон; отчёт (JSON без изображений) сохраняется только кнопкой.
       </p>
 
+      <h3>0. Отправка отчётов</h3>
+      <label for="uploadKey">Ключ загрузки (один раз на телефоне; с ним отчёт после теста уходит на сервер сам)</label>
+      <input id="uploadKey" type="password" autocomplete="off" placeholder="без ключа отчёт только скачивается" />
+      <div id="uploadState" class="card"></div>
+
       <h3>1. Телефон</h3>
       <select id="profile"></select>
       <div id="profileNote" class="card"></div>

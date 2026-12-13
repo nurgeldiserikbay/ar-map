@@ -574,6 +574,44 @@ function report() {
   };
 }
 
+// ------------------------------------------------------------------ upload
+
+const KEY_STORE = 'ar-map-lab-upload-key';
+const keyInput = $<HTMLInputElement>('uploadKey');
+{
+  // A link with #key=… sets the key once; it is removed from the address right away.
+  const m = /(?:^|[#&])key=([\w-]{16,128})/.exec(location.hash);
+  if (m) {
+    localStorage.setItem(KEY_STORE, m[1]!);
+    history.replaceState(null, '', location.pathname + location.search);
+  }
+  keyInput.value = localStorage.getItem(KEY_STORE) ?? '';
+}
+const uploadState = (t: string): void => void ($('uploadState').textContent = t);
+async function checkKey(): Promise<void> {
+  const key = keyInput.value.trim();
+  if (!key) return uploadState('Ключа нет: отчёт нужно сохранить кнопкой и отправить самому.');
+  const r = await fetch('/api/reports', { headers: { 'x-upload-key': key } }).catch(() => null);
+  uploadState(r?.ok ? 'Ключ принят: отчёт отправится сам после «Стоп и итог».' : r?.status === 401 ? 'Ключ не подошёл.' : 'Сервер отчётов недоступен, отчёт можно сохранить кнопкой.');
+}
+keyInput.addEventListener('change', () => {
+  localStorage.setItem(KEY_STORE, keyInput.value.trim());
+  void checkKey();
+});
+void checkKey();
+
+async function upload(rep: object): Promise<void> {
+  const key = keyInput.value.trim();
+  if (!key) return;
+  try {
+    const r = await fetch('/api/reports', { method: 'POST', headers: { 'content-type': 'application/json', 'x-upload-key': key }, body: JSON.stringify(rep) });
+    const b = (await r.json().catch(() => ({}))) as { id?: string; error?: string };
+    log(r.ok ? `отчёт отправлен: ${b.id}` : `отчёт не отправлен: ${b.error ?? r.status}. Сохраните его кнопкой.`);
+  } catch {
+    log('отчёт не отправлен: нет сети. Сохраните его кнопкой.');
+  }
+}
+
 function download(name: string, text: string): void {
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
@@ -604,6 +642,7 @@ function stop(): void {
       `релокализация ${sm.relocalizationMs.join(', ') || '—'} мс, петли ${loops.filter((l) => l.accepted).length}, дрейф ${drift.map((d) => (d.driftM * 100).toFixed(1)).join(', ') || '—'} см. Сохраните отчёт кнопкой ниже.`,
   );
   lastReport = report();
+  void upload(lastReport);
   $<HTMLButtonElement>('start').textContent = 'Начать тест заново';
   if (!document.getElementById('saveReport')) {
     const b = document.createElement('button');

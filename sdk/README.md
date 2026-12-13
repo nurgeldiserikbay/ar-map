@@ -149,4 +149,4 @@ scene.onBeforeRenderObservable.add(() => {
 - Адаптеры: `xrWorldTracking(frame.getViewerPose(space))`, `eighthWallWorldTracking(status)`, `voWorldTracking(out.state)`.
 - `WorldTrackingMonitor`: `update(t, world)` на каждом кадре, `state(now)` при отрисовке. Ухудшение показывается через 400 мс, улучшение через 150 мс, поэтому подсказки не мигают.
 
-Привязка к комнате по метке (`MarkerSpatialSession`) остаётся отдельным слоем поверх.
+Привязка к комнате по метке (`MarkerSpatialSession`) остаётся отдельным слоем поверх. В сборке для игр эти функции есть и отдельным маленьким модулем `@ar-map/sdk-web/world-tracking` (0,6 КБ gzip): его можно импортировать в код, который грузится всегда, не таща весь SDK.

@@ -2,7 +2,9 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 import { arucoCompat } from '../../prototypes/marker-core/vite-plugin.ts';
 
-// Library build of bundle/index.ts → dist/ar-map-web.js (+ worker chunk, ar_map_core.wasm).
+// Library build of bundle/index.ts → dist/ar-map-web.js (+ worker chunk, ar_map_core.wasm),
+// and dist/world-tracking.js: the tracking-state helpers alone, so a game can use them in
+// code that is always loaded without pulling in the whole SDK.
 // The C++ core must be built first (bindings/web: npm run build:wasm).
 export default defineConfig({
   base: './',
@@ -15,6 +17,13 @@ export default defineConfig({
     sourcemap: true,
     minify: true,
     assetsInlineLimit: 0,
-    lib: { entry: fileURLToPath(new URL('./bundle/index.ts', import.meta.url)), formats: ['es'], fileName: () => 'ar-map-web.js' },
+    lib: {
+      entry: {
+        'ar-map-web': fileURLToPath(new URL('./bundle/index.ts', import.meta.url)),
+        'world-tracking': fileURLToPath(new URL('./src/world-tracking.ts', import.meta.url)),
+      },
+      formats: ['es'],
+      fileName: (_format, name) => `${name}.js`,
+    },
   },
 });

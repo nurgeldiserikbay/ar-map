@@ -579,8 +579,8 @@ function report() {
 const KEY_STORE = 'ar-map-lab-upload-key';
 const keyInput = $<HTMLInputElement>('uploadKey');
 {
-  // A link with #key=… sets the key once; it is removed from the address right away.
-  const m = /(?:^|[#&])key=([\w-]{16,128})/.exec(location.hash);
+  // The password is typed once per phone (or set by a #key=… link, removed from the address right away).
+  const m = /(?:^|[#&])key=([\w-]{8,128})/.exec(location.hash);
   if (m) {
     localStorage.setItem(KEY_STORE, m[1]!);
     history.replaceState(null, '', location.pathname + location.search);
@@ -589,19 +589,19 @@ const keyInput = $<HTMLInputElement>('uploadKey');
 }
 const uploadState = (t: string): void => void ($('uploadState').textContent = t);
 async function checkKey(): Promise<void> {
-  const key = keyInput.value.trim();
-  if (!key) return uploadState('Ключа нет: отчёт нужно сохранить кнопкой и отправить самому.');
+  const key = keyInput.value.trim().toLowerCase();
+  if (!key) return uploadState('Пароля нет: отчёт нужно сохранить кнопкой и отправить самому.');
   const r = await fetch('/api/reports', { headers: { 'x-upload-key': key } }).catch(() => null);
-  uploadState(r?.ok ? 'Ключ принят: отчёт отправится сам после «Стоп и итог».' : r?.status === 401 ? 'Ключ не подошёл.' : 'Сервер отчётов недоступен, отчёт можно сохранить кнопкой.');
+  uploadState(r?.ok ? 'Пароль принят: отчёт отправится сам после «Стоп и итог».' : r?.status === 401 ? 'Пароль не подошёл.' : 'Сервер отчётов недоступен, отчёт можно сохранить кнопкой.');
 }
 keyInput.addEventListener('change', () => {
-  localStorage.setItem(KEY_STORE, keyInput.value.trim());
+  localStorage.setItem(KEY_STORE, keyInput.value.trim().toLowerCase());
   void checkKey();
 });
 void checkKey();
 
 async function upload(rep: object): Promise<void> {
-  const key = keyInput.value.trim();
+  const key = keyInput.value.trim().toLowerCase();
   if (!key) return;
   try {
     const r = await fetch('/api/reports', { method: 'POST', headers: { 'content-type': 'application/json', 'x-upload-key': key }, body: JSON.stringify(rep) });

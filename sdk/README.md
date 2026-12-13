@@ -141,3 +141,12 @@ scene.onBeforeRenderObservable.add(() => {
 ```
 
 С гироскопом добавьте `vo.onGyro((t, w) => filter.pushGyro(t, w))`: поворот прогнозируется по гироскопу, на быстрых разворотах это убирает «занос». Режимы: `predict` (скорость + плавное гашение поправок, по умолчанию), `interpolate` (между двумя последними позами, на один кадр позже), `hold` (как раньше). Поправки больше 25 см или 15° применяются сразу. Параметры подобраны на синтетике: `npm run renderbench` в prototypes/visual-tracking (`--grid` — перебор). Результаты: `prototypes/visual-tracking/bench/results/render-synthetic-*.md`. На телефонах не мерилось.
+
+## Единое состояние трекинга: WorldTrackingMonitor
+
+У игры может быть несколько источников трекинга: WebXR, сторонний SLAM (8th Wall), VO ar-map. `sdk/web/src/world-tracking.ts` сводит их к одному состоянию для подсказок игроку: `initializing` (ещё не нашли), `tracking`, `limited`, `lost` (было, пропало).
+
+- Адаптеры: `xrWorldTracking(frame.getViewerPose(space))`, `eighthWallWorldTracking(status)`, `voWorldTracking(out.state)`.
+- `WorldTrackingMonitor`: `update(t, world)` на каждом кадре, `state(now)` при отрисовке. Ухудшение показывается через 400 мс, улучшение через 150 мс, поэтому подсказки не мигают.
+
+Привязка к комнате по метке (`MarkerSpatialSession`) остаётся отдельным слоем поверх.

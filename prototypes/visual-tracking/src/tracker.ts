@@ -728,6 +728,11 @@ export class VisualTracker {
    * Copy of the current map for the map builder. Drains the list of rejected
    * ids, so call it from one consumer only.
    */
+  /** Map point positions and how often each was seen (room geometry); cheap, no descriptors. */
+  mapPoints(): { X: Vec3; seen: number }[] {
+    return [...this.landmarks.values()].map((l) => ({ X: [l.X[0], l.X[1], l.X[2]] as Vec3, seen: l.seen }));
+  }
+
   mapSnapshot(): MapSnapshot {
     const landmarks = [...this.landmarks.values()].map((l) => ({
       id: l.id,

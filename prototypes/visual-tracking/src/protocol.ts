@@ -16,6 +16,7 @@ import type { ImuSample } from './imu.ts';
 import type { BaSolve } from './ba-wasm.ts';
 import type { VisionKernels } from './vision.ts';
 import { AdaptiveController, PERF_LEVELS, trackerKnobs } from './adaptive.ts';
+import { buildRoomGeometry, type RoomGeometry } from './room-geometry.ts';
 
 export interface StartMsg {
   type: 'start';
@@ -56,13 +57,21 @@ export interface SnapshotMsg {
   type: 'snapshot';
 }
 
+/** Room geometry (floor, walls, obstacles, free floor) from the current map: room-geometry.ts. */
+export interface GeometryMsg {
+  type: 'geometry';
+  id: number;
+  /** Floor height in the map frame: 0 when the marker lies on the floor (default), null = estimate. */
+  floorY?: number | null;
+}
+
 /** Restart the tracker from a prior map (relocalisation test, no marker needed). */
 export interface PriorMsg {
   type: 'prior';
   landmarks: { X: [number, number, number]; desc: Uint32Array }[];
 }
 
-export type ToWorker = StartMsg | FrameMsg | ResetMsg | SnapshotMsg | PriorMsg;
+export type ToWorker = StartMsg | FrameMsg | ResetMsg | SnapshotMsg | PriorMsg | GeometryMsg;
 
 export type LiteOutput = Omit<FrameOutput, 'camFromMap'>;
 
@@ -98,7 +107,16 @@ export interface SnapshotReply {
   landmarks: { X: [number, number, number]; desc: Uint32Array }[];
 }
 
-export type FromWorker = FrameReply | ErrorReply | SnapshotReply;
+export interface GeometryReply {
+  type: 'geometry';
+  id: number;
+  /** Null before a map exists. */
+  geometry: RoomGeometry | null;
+  /** Time to build it in the worker, ms. */
+  ms: number;
+}
+
+export type FromWorker = FrameReply | ErrorReply | SnapshotReply | GeometryReply;
 
 const MIN_SIDE_FOR_FOCAL_PX = 30;
 
@@ -156,6 +174,13 @@ export class WorkerCore {
     if (msg.type === 'snapshot') {
       const lm = this.tracker ? this.tracker.mapSnapshot().landmarks.map((l) => ({ X: l.X as [number, number, number], desc: l.desc })) : [];
       return { reply: { type: 'snapshot', landmarks: lm }, transfer: [] };
+    }
+    if (msg.type === 'geometry') {
+      const t0 = this.now();
+      const pts = this.tracker?.mapPoints() ?? [];
+      const geometry = pts.length ? buildRoomGeometry(pts, { floorY: msg.floorY === undefined ? 0 : msg.floorY }) : null;
+      const transfer = geometry?.grid ? [geometry.grid.cells.buffer as ArrayBuffer] : [];
+      return { reply: { type: 'geometry', id: msg.id, geometry, ms: this.now() - t0 }, transfer };
     }
     if (msg.type === 'prior') {
       this.tracker?.loadPriorMap(msg.landmarks);

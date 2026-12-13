@@ -21,7 +21,8 @@
     "e2e": "vitest run --config vitest.e2e.config.ts",
     "golden:brief": "tsx bench/brief-golden.ts",
     "mapbench": "tsx bench/map-run.ts",
-    "renderbench": "tsx bench/render-run.ts"
+    "renderbench": "tsx bench/render-run.ts",
+    "geobench": "tsx bench/geometry-run.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -16,6 +16,7 @@ import type { Intrinsics } from './camera.ts';
 import type { FrameReply, FromWorker, LiteOutput, StartMsg, ToWorker } from './protocol.ts';
 import { cameraFromDevice, type ImuSample } from './imu.ts';
 import { mvec, type Mat3, type Vec3 } from './geometry.ts';
+import type { RoomGeometry } from './room-geometry.ts';
 import { startImu, type ImuSource } from './sensors.ts';
 import { FrameLoop, type FrameLoopStats } from './frame-loop.ts';
 
@@ -71,6 +72,13 @@ export interface VoTracking {
    * measured the IMU time offset, and without a gyroscope.
    */
   onGyro(cb: (tMs: number, omega: Vec3) => void): () => void;
+  /**
+   * Room geometry from the current map (room-geometry.ts): floor, walls,
+   * obstacles, free floor, in the map frame (marker frame, floor y = 0 with
+   * the marker on the floor). Built in the worker (tens of ms on a laptop,
+   * more on a phone: ask every few seconds, not every frame). Null before a map.
+   */
+  roomGeometry(o?: { floorY?: number | null }): Promise<RoomGeometry | null>;
   /** Worker errors (the loop keeps running). */
   onError(cb: (message: string) => void): () => void;
   /** Frame timing and drop counters since start. */
@@ -145,6 +153,8 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
     typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
   const g = grab.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
   let spare: ArrayBuffer | null = null;
+  const geoWaiting = new Map<number, (g: RoomGeometry | null) => void>();
+  let geoId = 0;
   let seq = 0;
   const post = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
 
@@ -165,6 +175,12 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
   worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     const r = ev.data;
     if (r.type === 'snapshot') return;
+    if (r.type === 'geometry') {
+      const p = geoWaiting.get(r.id);
+      geoWaiting.delete(r.id);
+      p?.(r.geometry);
+      return;
+    }
     if (r.buffer) spare = r.buffer;
     if (r.type === 'error') {
       loop.done(null);
@@ -214,6 +230,14 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       frames.add(cb);
       return () => frames.delete(cb);
     },
+    roomGeometry(go) {
+      if (!running) return Promise.resolve(null);
+      const id = ++geoId;
+      return new Promise((resolve) => {
+        geoWaiting.set(id, resolve);
+        post({ type: 'geometry', id, ...(go && 'floorY' in go ? { floorY: go.floorY } : {}) });
+      });
+    },
     onGyro(cb) {
       gyros.add(cb);
       return () => gyros.delete(cb);
@@ -229,6 +253,8 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       running = false;
       frames.clear();
       gyros.clear();
+      for (const r of geoWaiting.values()) r(null);
+      geoWaiting.clear();
       errors.clear();
       worker.terminate();
       imu?.stop();

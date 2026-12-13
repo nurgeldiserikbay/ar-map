@@ -338,6 +338,7 @@ function onReply(r: FromWorker): void {
     log(`карта запомнена: ${r.landmarks.length} точек (≈${((r.landmarks.length * 56) / 1024).toFixed(0)} КБ: позиция + дескриптор)`);
     return;
   }
+  if (r.type === 'geometry') return;
   busy = false;
   if (r.buffer) spare = r.buffer;
   if (r.type === 'error') return log(`ошибка: ${r.message}`);

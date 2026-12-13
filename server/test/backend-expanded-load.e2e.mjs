@@ -58,14 +58,17 @@ test('expanded load: 24 clients, maximum landmark map, repeated mixed traffic',{
  for(let phase=0;phase<3;phase++){
   await Promise.all(players.map((p,i)=>checked(i%2,path+'/head',p.token,'GET',undefined,200)));
   const started=performance.now(),samples=[],rssBefore=process.memoryUsage().rss;
-  await Promise.all(players.map(async(p,i)=>{
+  // Pin each worker to one replica during a phase: at most 12 in flight per replica.
+  // Alternate assignment between phases; overload is tested separately.
+  const outcomes=await Promise.allSettled(players.map(async(p,i)=>{
    for(let j=0;j<12;j++){
-    const kind=j%3,replica=(i+j)%2;
+    const kind=j%3,replica=(i+phase)%2;
     const r=kind===0?await request(replica,path+'/anchors',p.token,'POST',anchorBody,{'idempotency-key':'expanded-'+phase+'-'+i+'-'+j}):await request(replica,path+(kind===1?'/head':'/changes?generation=1&cursor=0&limit=100'),p.token);
-    samples.push(r);assert.equal(r.status,kind===0?201:200);
+    samples.push(r);assert.equal(r.status,kind===0?201:200,JSON.stringify({phase:phase+1,worker:i,step:j,replica,status:r.status,code:['BUSY','UNAVAILABLE','INTEGRITY','INTERNAL','RATE_LIMITED'].includes(r.body?.code)?r.body.code:'OTHER'}));
     if(kind===0){assert.ok(!created.has(r.body.anchorId));created.add(r.body.anchorId);}
    }
   }));
+  const rejected=outcomes.find(x=>x.status==='rejected');if(rejected)throw rejected.reason;
   const summary=summarize(samples,performance.now()-started);
   assert.equal(summary.requests,288);
   reports.push({...summary,phase:phase+1,rssBeforeBytes:rssBefore,rssAfterBytes:process.memoryUsage().rss});

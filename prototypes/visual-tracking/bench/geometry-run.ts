@@ -5,12 +5,13 @@
  *
  *   npm run geobench                    # walk-3m (empty room) and furnished (sofa + table)
  *   npm run geobench -- furnished
+ *   npm run geobench -- --cache /tmp/geo   # keep/reuse the tracker maps (geometry-only reruns)
  *
  * Truth: room x ±3, z −4..3, height 2.6 (sim/scene.ts room()); furniture boxes
  * below. The map frame is the world frame (marker at the origin, yaw 0).
  * NOT a phone measurement: ideal pinhole, textured surfaces.
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { scenario, MARKER_ID, MARKER_SIZE_M, type Scenario } from '../sim/scenarios.ts';
 import { floorMarker, movingBox, room } from '../sim/scene.ts';
@@ -54,7 +55,9 @@ function furnished(boxes: Box[] = FURNITURE, name = 'furnished'): Scenario {
 }
 
 const args = process.argv.slice(2);
-const names = args.filter((a) => !a.startsWith('--'));
+const cacheAt = args.indexOf('--cache');
+const cacheDir = cacheAt >= 0 ? args[cacheAt + 1]! : null;
+const names = args.filter((a, i) => !a.startsWith('--') && !(cacheAt >= 0 && i === cacheAt + 1));
 const RUNS = names.length ? names : ['walk-3m', 'furnished', 'moved'];
 
 const inBox = (b: Box, x: number, z: number, m = 0) => x >= b.min[0] - m && x <= b.min[0] + b.size[0] + m && z >= b.min[2] - m && z <= b.min[2] + b.size[2] + m;
@@ -199,9 +202,19 @@ const geos = new Map<string, RoomGeometry>();
 for (const n of RUNS) {
   const s = n === 'furnished' ? furnished() : n === 'moved' ? furnished(MOVED, 'moved') : scenario(n);
   const boxes = n === 'furnished' ? FURNITURE : n === 'moved' ? MOVED : [];
-  let snap: ReturnType<import('../src/tracker.ts').VisualTracker['mapSnapshot']> | null = null;
-  runScenario(s, { fps: 15, onTracker: (t) => (snap = t.mapSnapshot()) });
-  const pts = snap!.landmarks.map((l) => ({ X: l.X, seen: l.seen }));
+  // --cache <dir>: keep the tracker's map per scenario, so geometry changes can be re-measured in seconds.
+  const cacheFile = cacheDir ? join(cacheDir, `${n}.json`) : null;
+  let pts: { X: Vec3; seen: number }[];
+  if (cacheFile && existsSync(cacheFile)) pts = JSON.parse(readFileSync(cacheFile, 'utf8'));
+  else {
+    let snap: ReturnType<import('../src/tracker.ts').VisualTracker['mapSnapshot']> | null = null;
+    runScenario(s, { fps: 15, onTracker: (t) => (snap = t.mapSnapshot()) });
+    pts = snap!.landmarks.map((l) => ({ X: l.X, seen: l.seen }));
+    if (cacheFile) {
+      mkdirSync(cacheDir!, { recursive: true });
+      writeFileSync(cacheFile, JSON.stringify(pts));
+    }
+  }
   const t0 = performance.now();
   const g = buildRoomGeometry(pts, { floorY: 0 });
   const ms = performance.now() - t0;

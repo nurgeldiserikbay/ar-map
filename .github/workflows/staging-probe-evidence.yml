@@ -1,0 +1,16 @@
+name: Staging probe evidence
+on:
+  pull_request:
+    paths: ['infra/evidence/**', '.github/workflows/staging-probe-evidence.yml']
+  push:
+    branches: [main]
+    paths: ['infra/evidence/**', '.github/workflows/staging-probe-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test infra/evidence/probe.test.mjs

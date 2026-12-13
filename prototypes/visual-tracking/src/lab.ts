@@ -16,6 +16,8 @@ import type { ImuSample } from './imu.ts';
 import { sceneSegments } from './overlay.ts';
 import type { FromWorker, LiteOutput, StartMsg, ToWorker } from './protocol.ts';
 import { RateMeter, startImu, type ImuSource } from './sensors.ts';
+import { FREE, OBSTACLE, type RoomGeometry } from './room-geometry.ts';
+import { roomLine, summarizeRoom, type RoomSummary } from './room-summary.ts';
 
 const VERSION = '1';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -83,6 +85,16 @@ const TESTS: TestDef[] = [
     hints: [
       { at: 0, text: 'Постройте карту у маркера, затем «Запомнить карту»' },
       { at: 10, text: 'Отвернитесь, нажмите «Релокализация», снова наведите на ту же область' },
+    ],
+  },
+  {
+    id: 'room',
+    label: 'Геометрия комнаты',
+    note: 'Рулеткой измерьте расстояние между двумя противоположными стенами, высоту потолка и размеры одного предмета мебели, впишите их в поле ниже. Маркер на полу. Постройте карту у маркера, затем медленно обойдите комнату, глядя на стены, углы и мебель с разных сторон. Каждые 20–30 с нажимайте «Комната»: справа сверху появится план (зелёный пол, красные предметы, белые стены), в журнал — размеры. Итог: сравнение с рулеткой.',
+    seconds: null,
+    hints: [
+      { at: 0, text: 'У маркера: пройдите вбок 30–50 см, пока строится карта' },
+      { at: 8, text: 'Медленно обходите комнату: стены, углы, мебель. Иногда жмите «Комната»' },
     ],
   },
 ];
@@ -227,7 +239,8 @@ function resetStats(): void {
   sentTimes.clear();
   sent = dropped = 0;
   heapMaxMB = landmarksMax = 0;
-  drift.length = loops.length = recoveries.length = relocTimes.length = marks.length = 0;
+  drift.length = loops.length = recoveries.length = relocTimes.length = marks.length = roomScans.length = 0;
+  $('plan').style.display = "none";
   for (const k of Object.keys(eventCounts)) delete eventCounts[k];
   lostAt = null;
   intrinsics = null;
@@ -338,7 +351,14 @@ function onReply(r: FromWorker): void {
     log(`карта запомнена: ${r.landmarks.length} точек (≈${((r.landmarks.length * 56) / 1024).toFixed(0)} КБ: позиция + дескриптор)`);
     return;
   }
-  if (r.type === 'geometry') return;
+  if (r.type === 'geometry') {
+    if (!r.geometry) return log('комната: карты ещё нет');
+    const summary = summarizeRoom(r.geometry, r.ms);
+    roomScans.push({ t: Math.round((last?.out.tMs ?? t0) - t0), summary });
+    log(roomLine(summary));
+    drawPlan(r.geometry);
+    return;
+  }
   busy = false;
   if (r.buffer) spare = r.buffer;
   if (r.type === 'error') return log(`ошибка: ${r.message}`);
@@ -490,6 +510,51 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
   hEl.textContent = hint?.text ?? '';
 }
 
+const roomScans: { t: number; summary: RoomSummary }[] = [];
+let geoId = 0;
+
+/** Top view of the room geometry, map x right, map −z up (as the phone looks from the marker). */
+function drawPlan(g: RoomGeometry): void {
+  const c = $<HTMLCanvasElement>('plan');
+  c.style.display = 'block';
+  const px = c.clientWidth * devicePixelRatio;
+  c.width = px;
+  c.height = px;
+  const k = c.getContext('2d')!;
+  k.clearRect(0, 0, px, px);
+  const gr = g.grid;
+  if (!gr) return;
+  const span = Math.max(gr.cols, gr.rows) * gr.cellM;
+  const s = px / span;
+  const X = (x: number) => (x - gr.x0) * s;
+  const Y = (z: number) => px - (z - gr.z0) * s;
+  for (let r = 0; r < gr.rows; r++)
+    for (let q = 0; q < gr.cols; q++) {
+      const v = gr.cells[r * gr.cols + q];
+      if (v !== FREE && v !== OBSTACLE) continue;
+      k.fillStyle = v === FREE ? 'rgba(34,197,94,.55)' : 'rgba(239,68,68,.85)';
+      k.fillRect(X(gr.x0 + q * gr.cellM), Y(gr.z0 + (r + 1) * gr.cellM), gr.cellM * s + 0.5, gr.cellM * s + 0.5);
+    }
+  k.strokeStyle = '#fff';
+  k.lineWidth = 2 * devicePixelRatio;
+  for (const w of g.walls) {
+    k.beginPath();
+    k.moveTo(X(w.from[0]), Y(w.from[1]));
+    k.lineTo(X(w.to[0]), Y(w.to[1]));
+    k.stroke();
+  }
+  // Marker (origin) and the phone.
+  k.fillStyle = '#60a5fa';
+  k.fillRect(X(0) - 3 * devicePixelRatio, Y(0) - 3 * devicePixelRatio, 6 * devicePixelRatio, 6 * devicePixelRatio);
+  const p = last?.out.pose?.t;
+  if (p) {
+    k.fillStyle = '#facc15';
+    k.beginPath();
+    k.arc(X(p[0]), Y(p[2]), 4 * devicePixelRatio, 0, 2 * Math.PI);
+    k.fill();
+  }
+}
+
 function report() {
   return {
     format: 'ar-map/tracking-lab-report',
@@ -504,6 +569,7 @@ function report() {
     processing: { width: W, height: H },
     intrinsics,
     summary: summary(),
+    room: roomScans.length ? { tape: $<HTMLInputElement>('roomTape').value.trim() || null, scans: roomScans } : null,
     timeline: samples,
   };
 }
@@ -561,6 +627,7 @@ $('mark').addEventListener('click', () => {
   log(`метка ${marks.length}: ${o.pose ? o.pose.t.map((x) => x.toFixed(3)).join(', ') + ' м' : 'нет позы'}`);
 });
 $('saveMap').addEventListener('click', () => post({ type: 'snapshot' }));
+$('room').addEventListener('click', () => post({ type: 'geometry', id: ++geoId, floorY: 0 }));
 $('reloc').addEventListener('click', () => {
   if (!savedMap?.length) return log('сначала «Запомнить карту»');
   post({ type: 'prior', landmarks: savedMap });

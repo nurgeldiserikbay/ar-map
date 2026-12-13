@@ -78,4 +78,45 @@ describe('visual-tracking in Chromium with a fake camera', () => {
       await browser.close();
     }
   }, 180_000);
+
+  it('device lab: room test builds the room plan and puts its numbers in the report', async () => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${Y4M}`],
+    });
+    try {
+      const page = await browser.newPage({ viewport: { width: 412, height: 860 }, acceptDownloads: true });
+      const errors: string[] = [];
+      page.on('pageerror', (e: unknown) => errors.push(String(e)));
+      page.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
+      await page.goto(url + 'lab.html');
+      await page.selectOption('#profile', 'desktop');
+      await page.selectOption('#test', 'room');
+      await page.fill('#markerId', String(MARKER_ID));
+      await page.fill('#markerCm', String(MARKER_SIZE_M * 100));
+      await page.fill('#hfov', String(FAKE.hfovDeg));
+      await page.fill('#roomTape', '6.00 × 7.00 × 2.60');
+      await page.click('#start');
+      await page.waitForFunction(() => /карта \d{2,}/.test(document.getElementById('hud')?.textContent ?? ''), null, { timeout: 90_000 });
+      // The map grows while the clip plays: ask for the room until enough reliable points are in it.
+      const ready = async () => /комната: стен.*точек ([2-9]\d|\d{3,}),/.test((await page.textContent('#log')) ?? '');
+      for (let i = 0; i < 40 && !(await ready()); i++) {
+        await page.click('#room');
+        await page.waitForTimeout(1000);
+      }
+      expect(await ready()).toBe(true);
+      expect(await page.isVisible('#plan')).toBe(true);
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('#report')]);
+      const text = await (await download.createReadStream()).toArray().then((c: unknown[]) => Buffer.concat(c as Buffer[]).toString('utf8'));
+      const rep = JSON.parse(text) as { synthetic: boolean; room: { tape: string; scans: { summary: { points: { used: number }; floorY: number | null } }[] } | null };
+      expect(rep.synthetic).toBe(false);
+      expect(rep.room?.tape).toBe('6.00 × 7.00 × 2.60');
+      const scan = rep.room!.scans.at(-1)!.summary;
+      expect(scan.points.used).toBeGreaterThan(20);
+      expect(Math.abs(scan.floorY ?? 0)).toBeLessThan(0.05);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
 });

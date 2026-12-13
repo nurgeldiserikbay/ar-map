@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildRoomGeometry, floorSpot, type MapPoint } from '../src/room-geometry.ts';
 import type { Vec3 } from '../src/geometry.ts';
+import { roomLine, summarizeRoom } from '../src/room-summary.ts';
 
 /** Points of a room 6 × 7 m (x ±3, z −4..3), 2.6 m high, with a 0.6 × 0.5 × 0.5 m box at (0.8, −1.6), noisy. */
 function roomCloud(seed = 1): MapPoint[] {
@@ -60,5 +61,20 @@ describe('buildRoomGeometry', () => {
 
   it('too few points: no geometry, no throw', () => {
     expect(buildRoomGeometry([{ X: [0, 0, 0] }]).floor).toBeNull();
+  });
+});
+
+describe('summarizeRoom', () => {
+  it('gives the tape-measurable numbers: wall-to-wall span, height, box size', () => {
+    const s = summarizeRoom(buildRoomGeometry(roomCloud(), { floorY: 0 }), 12.34);
+    expect(s.walls.length).toBe(3);
+    expect(s.spansM.length).toBe(1);
+    expect(s.spansM[0]).toBeCloseTo(6, 1);
+    expect(s.heightM).toBeCloseTo(2.6, 1);
+    expect(s.obstacles.length).toBe(1);
+    expect(s.obstacles[0]!.size[1]).toBeGreaterThan(0.3);
+    expect(s.grid!.free + s.grid!.obstacle + s.grid!.outside + s.grid!.unknown).toBeCloseTo(1, 2);
+    expect(s.buildMs).toBe(12.3);
+    expect(roomLine(s)).toContain('6.0');
   });
 });

@@ -12,6 +12,20 @@
 | `unity/CoreTests/` | NUnit-тесты движко-независимой части через `dotnet test`, без лицензии Unity. |
 | `vectors/engine-frames-v1.json` | Общие векторы TS/C#: перевод ar-map (правая система, +Y вверх) в левую систему движка (+Y вверх, +Z вперёд). |
 
+## Сборка для игр (web): `@ar-map/sdk-web` одним пакетом
+Игры не копируют исходники ar-map. Они берут готовую сборку, закреплённую на проверенном коммите:
+```bash
+cd bindings/web && npm ci && npm run build:wasm      # ядро C++ → WebAssembly (нужен emsdk 7.0.5)
+cd ../../prototypes/marker-core && npm ci
+cd ../../sdk/web && npm ci && npm run build:bundle   # → sdk/web/dist
+npm run e2e                                          # сборка в Chromium с поддельной камерой
+```
+В `dist/`: `ar-map-web.js` (ESM, ~64 КБ, ~20 КБ gzip), воркер трекинга с ядром C++ внутри (~208 КБ, ~85 КБ gzip, грузится только при запуске трекинга), типы `ar-map-web.d.ts`, `BUILD.json` (коммит, признак незакоммиченных правок, размеры, есть ли ядро WASM). Состав: всё из `src/` плюс
+- `startVoTracking({ video, marker: { id, sizeM } })` — встраиваемый рантайм визуальной одометрии для телефонов без WebXR / ARCore (`prototypes/visual-tracking/src/runtime.ts`): камера → воркер (метка + VO + IMU, адаптивное качество) → `onFrame`. Результат подаётся в сессию через `voFrameSample` / `voCameraPose`;
+- `markerSvg(id)` — метка ArUco 36h12 для печати.
+
+Первая игра на этой сборке — virtual-world (`vendor/ar-map-web`, режим AR Map). План и состояние: `docs/integration/virtual-world.md`.
+
 ## Один API на обеих платформах
 | Контракт sdk-v1 | Web (TS) | Unity (C#) |
 |---|---|---|

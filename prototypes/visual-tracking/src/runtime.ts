@@ -1,0 +1,202 @@
+/**
+ * Embeddable VO runtime: the same pipeline as the demo page (main.ts) without
+ * its UI, for any web game or app that needs 6DoF tracking where WebXR / ARCore
+ * is missing. Game-agnostic: the caller gives a <video> element and the
+ * printed marker, and gets one result per processed frame.
+ *
+ * Pipeline: getUserMedia → downscaled RGBA (at most one frame in flight, the
+ * newest wins) → tracking worker (marker + VO + optional IMU) → onFrame.
+ * The pose is map ← camera in graphics axes (−Z forward), map = marker frame
+ * (Y up when the marker lies on the floor). Feed it to the SDK with
+ * voFrameSample / voCameraPose (sdk/web/src/vo-source.ts).
+ *
+ * Privacy: frames stay in this page and its worker; nothing is recorded.
+ */
+import type { Intrinsics } from './camera.ts';
+import type { FrameReply, FromWorker, LiteOutput, StartMsg, ToWorker } from './protocol.ts';
+import type { ImuSample } from './imu.ts';
+import { startImu, type ImuSource } from './sensors.ts';
+import { FrameLoop, type FrameLoopStats } from './frame-loop.ts';
+
+export interface VoTrackingOptions {
+  /** Element that shows the camera picture; the runtime sets its srcObject unless `stream` is given and already attached. */
+  video: HTMLVideoElement;
+  /** Camera stream to use; when absent the runtime opens the rear camera and stops it on stop(). */
+  stream?: MediaStream;
+  /** Printed ArUco 36h12 marker that starts the map (id 0..249, side in metres). */
+  marker: { id: number; sizeM: number };
+  /** Processing width in pixels (height follows the camera aspect). Default 480. */
+  width?: number;
+  /** Use the IMU (gyroscope + accelerometer) when the browser gives it. Default true. */
+  imu?: boolean;
+  /** Fixed horizontal field of view, degrees; null = estimated from marker views. */
+  hfovDeg?: number | null;
+  /** Adaptive performance (adaptive.ts); null = fixed settings. Default target 24 fps, level 1. */
+  adaptive?: { targetFps: number; startLevel: number } | null;
+  /** Without adaptive performance: run the marker detector every N frames while tracking. Default 1. */
+  detectEvery?: number;
+  /** Local BA and vision kernels: 'wasm' (C++ core when it loads; default) or 'ts'. */
+  core?: 'wasm' | 'ts';
+  /** Worker factory (bundlers may need their own); default `new Worker(new URL('./worker.ts', import.meta.url))`. */
+  createWorker?: () => Worker;
+}
+
+/** One processed frame. */
+export interface VoFrame {
+  out: LiteOutput;
+  K: Intrinsics;
+  intrinsics: FrameReply['intrinsics'];
+  workerMs: number;
+  perf: FrameReply['perf'];
+  core: { ba: 'ts' | 'wasm'; vision: 'ts' | 'wasm' };
+}
+
+export interface VoTrackingInfo {
+  width: number;
+  height: number;
+  camera: { width: number; height: number; fps: number | null };
+  imu: ImuSource['info']['api'];
+}
+
+export interface VoTracking {
+  readonly info: VoTrackingInfo;
+  /** Subscribe to processed frames; returns the unsubscribe function. */
+  onFrame(cb: (f: VoFrame) => void): () => void;
+  /** Worker errors (the loop keeps running). */
+  onError(cb: (message: string) => void): () => void;
+  /** Frame timing and drop counters since start. */
+  stats(): FrameLoopStats;
+  /** Forget the map; the next marker view starts a new one. */
+  reset(): void;
+  /** Stops the loop, the worker, the IMU and (when the runtime opened it) the camera. Idempotent. */
+  stop(): void;
+}
+
+export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking> {
+  const { id, sizeM } = o.marker;
+  if (!(Number.isInteger(id) && id >= 0 && id < 250)) throw new RangeError('marker id must be 0..249');
+  if (!(sizeM > 0.02 && sizeM < 2)) throw new RangeError('marker size must be 0.02..2 m');
+  if (!o.stream && !navigator.mediaDevices?.getUserMedia) throw new Error('camera API unavailable (https or localhost needed)');
+
+  let pendingImu: ImuSample[] = [];
+  const imu: ImuSource | null =
+    o.imu === false
+      ? null
+      : await startImu((x) => {
+          pendingImu.push(x);
+          if (pendingImu.length > 600) pendingImu.shift();
+        });
+  const ownStream = !o.stream;
+  let stream: MediaStream;
+  try {
+    stream =
+      o.stream ??
+      (await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 960 }, frameRate: { ideal: 30 } },
+      }));
+  } catch (e) {
+    imu?.stop();
+    throw e;
+  }
+  const video = o.video;
+  if (video.srcObject !== stream) video.srcObject = stream;
+  video.muted = true;
+  video.playsInline = true;
+  await video.play();
+  if (!video.videoWidth) await new Promise<void>((r) => video.addEventListener('loadedmetadata', () => r(), { once: true }));
+  const W = Math.round(o.width ?? 480);
+  const H = Math.round((W * video.videoHeight) / video.videoWidth / 2) * 2;
+  const st = stream.getVideoTracks()[0]?.getSettings();
+
+  const worker = o.createWorker ? o.createWorker() : new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ar-map-vo' });
+  const frames = new Set<(f: VoFrame) => void>();
+  const errors = new Set<(m: string) => void>();
+  const grab: OffscreenCanvas | HTMLCanvasElement =
+    typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+  const g = grab.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
+  let spare: ArrayBuffer | null = null;
+  let seq = 0;
+  const post = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
+
+  const loop = new FrameLoop((t) => {
+    g.drawImage(video, 0, 0, W, H);
+    const img = g.getImageData(0, 0, W, H);
+    let buf = img.data.buffer as ArrayBuffer;
+    if (spare && spare.byteLength === buf.byteLength) {
+      new Uint8ClampedArray(spare).set(img.data);
+      buf = spare;
+      spare = null;
+    }
+    const batch = pendingImu;
+    pendingImu = [];
+    post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf, imu: batch }, [buf]);
+  });
+
+  worker.onmessage = (ev: MessageEvent<FromWorker>) => {
+    const r = ev.data;
+    if (r.type === 'snapshot') return;
+    if (r.buffer) spare = r.buffer;
+    if (r.type === 'error') {
+      loop.done(null);
+      for (const cb of errors) cb(r.message);
+      return;
+    }
+    loop.done(r.workerMs);
+    const f: VoFrame = { out: r.out, K: r.K, intrinsics: r.intrinsics, workerMs: r.workerMs, perf: r.perf, core: { ba: r.ba.impl, vision: r.vision.impl } };
+    for (const cb of frames) cb(f);
+  };
+  worker.onerror = (ev) => {
+    for (const cb of errors) cb(ev.message || 'worker error');
+  };
+  const start: StartMsg = {
+    type: 'start',
+    cfg: { markerId: id, markerSizeM: sizeM, imu: !!imu && imu.info.api !== 'none', screenAngleDeg: screen.orientation?.angle ?? 0 },
+    hfovDeg: o.hfovDeg ?? null,
+    focalTimeoutMs: 8000,
+    detectEvery: Math.max(1, Math.round(o.detectEvery ?? 1)),
+    recordGray: false,
+    adaptive: o.adaptive === undefined ? { targetFps: 24, startLevel: 1 } : o.adaptive,
+    ba: o.core === 'ts' ? 'ts' : 'wasm',
+    vision: o.core === 'ts' ? 'ts' : 'wasm',
+  };
+  post(start);
+
+  let running = true;
+  const schedule = () => {
+    if (!running) return;
+    const v = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number }) => void) => number };
+    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((now, meta) => tick(meta?.captureTime ?? now));
+    else requestAnimationFrame(() => tick(performance.now()));
+  };
+  const tick = (tCapture: number) => {
+    if (!running) return;
+    const now = performance.now();
+    loop.offer(tCapture > 0 && tCapture <= now + 1 ? tCapture : now);
+    schedule();
+  };
+  schedule();
+
+  return {
+    info: { width: W, height: H, camera: { width: video.videoWidth, height: video.videoHeight, fps: st?.frameRate ?? null }, imu: imu?.info.api ?? 'none' },
+    onFrame(cb) {
+      frames.add(cb);
+      return () => frames.delete(cb);
+    },
+    onError(cb) {
+      errors.add(cb);
+      return () => errors.delete(cb);
+    },
+    stats: () => loop.stats(),
+    reset: () => post({ type: 'reset' }),
+    stop() {
+      if (!running) return;
+      running = false;
+      frames.clear();
+      errors.clear();
+      worker.terminate();
+      imu?.stop();
+      if (ownStream) stream.getTracks().forEach((t) => t.stop());
+    },
+  };
+}

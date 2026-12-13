@@ -103,6 +103,26 @@ describe('worker core, recording, overlay', () => {
     expect(replies.at(-1)!.gray!.length).toBe(320 * 240);
   });
 
+  it('worker: skipping the detector (detectEvery > 1) does not lose a map that is still being built', () => {
+    // Regression (found by the bundle e2e): adaptive levels skip the detector on tracking frames,
+    // but right after initialisation the pose comes from the marker alone; a frame without the
+    // detector then had no map to track from, was 'lost', and the map was never built.
+    const f = 320 / Math.tan((65 * Math.PI) / 360);
+    const K = { fx: f, fy: f, cx: 319.5, cy: 239.5, width: 640, height: 480 };
+    const s = scenario('walk-1m');
+    const core = new WorkerCore(() => performance.now());
+    core.handle({ type: 'start', cfg: { markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M }, hfovDeg: 65, focalTimeoutMs: 0, detectEvery: 3, recordGray: false });
+    const out: FrameReply[] = [];
+    for (let i = 0; i < 60; i++) {
+      const rgba = grayToRgba(renderGray(K, s.traj.at(i / 15), s.scene, { noise: 2 }));
+      out.push(core.handle({ type: 'frame', seq: i, tMs: (i * 1000) / 15, width: 640, height: 480, buffer: rgba.buffer as ArrayBuffer }).reply as FrameReply);
+    }
+    expect(out.filter((r) => r.out.state === 'lost').length).toBe(0);
+    expect(out.some((r) => r.out.source === 'marker+map')).toBe(true);
+    expect(out.filter((r) => !r.detectorRan).length).toBeGreaterThan(20);
+    expect(out.at(-1)!.out.stats.landmarks).toBeGreaterThan(150);
+  }, 120_000);
+
   it('recording round trip', () => {
     const r = new Recorder(3);
     r.addFrame(1, new Uint8Array([1, 2, 3, 4]));

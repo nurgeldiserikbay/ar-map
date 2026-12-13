@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "com.armap.sdk": "file:../../../sdk/unity/com.armap.sdk",
+    "com.unity.test-framework": "1.4.6"
+  },
+  "testables": ["com.armap.sdk"]
+}

@@ -223,7 +223,7 @@ function step(tCapture: number): void {
 }
 
 function onReply(r: FromWorker): void {
-  if (r.type === 'snapshot' || r.type === 'geometry') return;
+  if (r.type === 'snapshot' || r.type === 'geometry' || r.type === 'coverage') return;
   busy = false;
   if (r.buffer) spare = r.buffer;
   if (r.type === 'error') {

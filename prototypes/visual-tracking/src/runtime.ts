@@ -17,6 +17,7 @@ import type { FrameReply, FromWorker, LiteOutput, StartMsg, ToWorker } from './p
 import { cameraFromDevice, type ImuSample } from './imu.ts';
 import { mvec, type Mat3, type Vec3 } from './geometry.ts';
 import type { RoomGeometry } from './room-geometry.ts';
+import type { ScanCoverage, ScanHint } from './scan-coverage.ts';
 import { startImu, type ImuSource } from './sensors.ts';
 import { FrameLoop, type FrameLoopStats } from './frame-loop.ts';
 
@@ -79,6 +80,13 @@ export interface VoTracking {
    * more on a phone: ask every few seconds, not every frame). Null before a map.
    */
   roomGeometry(o?: { floorY?: number | null }): Promise<RoomGeometry | null>;
+  /**
+   * How much of the room the map covers (viewing directions × near/far, see
+   * scan-coverage.ts) and what to ask the user next from the current pose
+   * ('turn-left' / 'turn-right' / 'step-back' / 'step-closer' / 'keep-looking' / 'done').
+   * For the first scan of a room, so the room is found again from any side. Cheap; ask about once a second.
+   */
+  scanCoverage(): Promise<{ coverage: ScanCoverage | null; hint: ScanHint | null } | null>;
   /** Worker errors (the loop keeps running). */
   onError(cb: (message: string) => void): () => void;
   /** Frame timing and drop counters since start. */
@@ -154,6 +162,7 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
   const g = grab.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
   let spare: ArrayBuffer | null = null;
   const geoWaiting = new Map<number, (g: RoomGeometry | null) => void>();
+  const covWaiting = new Map<number, (c: { coverage: ScanCoverage | null; hint: ScanHint | null } | null) => void>();
   let geoId = 0;
   let seq = 0;
   const post = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
@@ -175,6 +184,12 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
   worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     const r = ev.data;
     if (r.type === 'snapshot') return;
+    if (r.type === 'coverage') {
+      const p = covWaiting.get(r.id);
+      covWaiting.delete(r.id);
+      p?.({ coverage: r.coverage, hint: r.hint });
+      return;
+    }
     if (r.type === 'geometry') {
       const p = geoWaiting.get(r.id);
       geoWaiting.delete(r.id);
@@ -238,6 +253,14 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
         post({ type: 'geometry', id, ...(go && 'floorY' in go ? { floorY: go.floorY } : {}) });
       });
     },
+    scanCoverage() {
+      if (!running) return Promise.resolve(null);
+      const id = ++geoId;
+      return new Promise((resolve) => {
+        covWaiting.set(id, resolve);
+        post({ type: 'coverage', id });
+      });
+    },
     onGyro(cb) {
       gyros.add(cb);
       return () => gyros.delete(cb);
@@ -255,6 +278,8 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       gyros.clear();
       for (const r of geoWaiting.values()) r(null);
       geoWaiting.clear();
+      for (const r of covWaiting.values()) r(null);
+      covWaiting.clear();
       errors.clear();
       worker.terminate();
       imu?.stop();

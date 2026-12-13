@@ -18,6 +18,7 @@
  *   npm run printbench -- --visits 3,4      # only some second visits (indexes)
  *   npm run printbench -- --scales 0.5,0.64,0.8,1,1.25   # scales of variant A2
  *   npm run printbench -- --map-all          # also export points never anchored by the marker
+ *   npm run printbench -- --first scan       # first visit also walks the scan hint (looks across the room)
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -28,6 +29,7 @@ import { landmarkErrors, relocalizeFromDraft, runAndBuild, SYNTHETIC_DRAFT } fro
 import { scaleIntrinsics, type Intrinsics } from '../src/camera.ts';
 import { downsample, makeGray } from '../src/image.ts';
 import { cameraCenter, expSO3, mmul, rtCompose, rtInverse, vnorm, vsub, type Rt, type Vec3 } from '../src/geometry.ts';
+import { scanCoverage } from '../src/scan-coverage.ts';
 import { camFromMapVia, makePlacePrint, placePrintBytes, PrintRelocalizer, type PlacePrint } from '../src/place-print.ts';
 
 const W = 640;
@@ -84,6 +86,16 @@ function visit(v: (typeof VISITS)[number]): Scenario {
   };
 }
 
+/**
+ * --first scan: the first visit also follows the scan hint (src/scan-coverage.ts)
+ * half-way: from the back of the room it turns and looks across at the far
+ * walls before returning to the marker. Same room, same start and end as walk-3m.
+ */
+const SCAN_FIRST = process.argv.includes('--first') && process.argv[process.argv.indexOf('--first') + 1] === 'scan';
+function firstVisit(): Scenario {
+  return SCAN_FIRST ? scenario('room-scan') : base;
+}
+
 // First visit: map draft (method A) and one print at t = 1 s (method B).
 const t0 = performance.now();
 const PRINT_T_MS = 1000;
@@ -93,15 +105,18 @@ const cacheFile = cacheAt >= 0 ? join(process.argv[cacheAt + 1]!, 'first-visit.j
 let draft: ReturnType<ReturnType<typeof runAndBuild>['builder']['toDraft']>['draft'];
 let print: PlacePrint;
 let printGt: Rt;
+let coverage: ReturnType<typeof scanCoverage> | null = null;
 if (cacheFile && existsSync(cacheFile)) {
   const c = JSON.parse(readFileSync(cacheFile, 'utf8'));
   draft = c.draft;
   printGt = c.printGt;
+  coverage = c.coverage ?? null;
   print = { ...c.print, pts: new Float32Array(c.print.pts), desc: new Uint32Array(c.print.desc) };
 } else {
   let printPose: Rt | null = null;
   let gt0: Rt | null = null;
-  const { builder, run } = runAndBuild(base, {
+  const first = firstVisit();
+  const { builder, run } = runAndBuild(first, {
     fps: 15,
     onFrame: (fr) => {
       if (!printPose && fr.tMs >= PRINT_T_MS && fr.out.camFromMap) {
@@ -112,13 +127,16 @@ if (cacheFile && existsSync(cacheFile)) {
   }, { anchoredOnly: !process.argv.includes('--map-all') });
   const built = builder.toDraft(SYNTHETIC_DRAFT);
   draft = built.draft;
-  const le = landmarkErrors(built.local, run, base);
+  const le = landmarkErrors(built.local, run, first);
+  const cov = scanCoverage(built.local.keyframes.map((k) => k.camFromMap), built.local.landmarks.map((l) => l.X));
+  console.error(`scan coverage (${first.name}): score ${cov.score.toFixed(2)}; sectors ${cov.sectors.map((c) => `${c.yawDeg.toFixed(0)}°:${c.views}${c.near ? 'n' : ''}${c.far ? 'f' : ''}`).join(' ')}`);
+  coverage = cov;
   console.error(`map: ${built.local.stats.exported} landmarks (filtered ${JSON.stringify(built.local.stats.filtered)}), error median ${(le.medianM * 1000).toFixed(1)} mm, p90 ${(le.p90M * 1000).toFixed(1)} mm`);
   printGt = gt0!;
   print = makePlacePrint(halfImage(printGt, base, PRINT_T_MS / 1000), K, printPose!);
   if (cacheFile) {
     mkdirSync(dirname(cacheFile), { recursive: true });
-    writeFileSync(cacheFile, JSON.stringify({ draft, printGt, print: { ...print, pts: Array.from(print.pts), desc: Array.from(print.desc) } }));
+    writeFileSync(cacheFile, JSON.stringify({ draft, printGt, coverage, print: { ...print, pts: Array.from(print.pts), desc: Array.from(print.desc) } }));
   }
 }
 const draftBytes = Buffer.byteLength(JSON.stringify(draft));
@@ -182,7 +200,7 @@ for (const v of VISITS.filter((_, i) => chosen.includes(i))) {
   console.log(JSON.stringify(row));
 }
 
-const date = new Date().toISOString().slice(0, 10);
+const date = new Date().toISOString().slice(0, 10) + (SCAN_FIRST ? '-scan' : '');
 const dir = join(import.meta.dirname, 'results');
 mkdirSync(dir, { recursive: true });
 const fx = (x: number | null, d = 1) => (x === null || Number.isNaN(x) ? '—' : x.toFixed(d));
@@ -193,6 +211,9 @@ writeFileSync(
     `# Синтетика: поиск сохранённого места без метки (${date})`,
     '',
     'НЕ телефоны. A: релокализация по карте первого визита (map-draft-v1, точки + дескрипторы). A2: то же, но живой кадр ищется в 5 масштабах (0,64–1,56): `priorRelocScales`, теперь это поведение по умолчанию при поиске загруженной карты до первой позы. B: «отпечаток места» из Virtual World: один сохранённый кадр (углы + дескрипторы + поза) и метрический трекер мира во втором визите (как ARCore: своя точка отсчёта и курс, шум позы 5 мм / 0,2°). Второй визит: 4 с, шаг 0,8 м вбок, 10 кадров/с.',
+    '',
+    `Первый визит: ${SCAN_FIRST ? 'walk-3m + проход по подсказке сканирования (`--first scan`)' : 'walk-3m'}.` +
+      (coverage ? ` Покрытие скана (src/scan-coverage.ts): ${coverage.score.toFixed(2)}; секторы ${coverage.sectors.map((c) => `${c.yawDeg.toFixed(0)}°:${c.views}${c.near ? 'б' : ''}${c.far ? 'д' : ''}`).join(' ')} (число видов, б — вблизи, д — издалека).` : ''),
     '',
     `Размер: карта ${(draftBytes / 1024).toFixed(0)} КБ (JSON), отпечаток ${(placePrintBytes(print) / 1024).toFixed(1)} КБ (${print.pts.length / 2} углов).`,
     '',

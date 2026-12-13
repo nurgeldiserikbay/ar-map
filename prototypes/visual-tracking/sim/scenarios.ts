@@ -85,6 +85,25 @@ function walk3m(): Waypoint[] {
   ];
 }
 
+/**
+ * walk-3m, then what the scan hint (src/scan-coverage.ts) asks for: walk to the
+ * left wall and look across the room at the right and back walls (far views),
+ * then back to the marker. Used to test relocalisation from the other wall.
+ */
+function roomScan(): Waypoint[] {
+  return [
+    ...walk3m().filter((w) => w.t <= 28),
+    wp(33, [-1.0, H, -1.6], [-1.0, 0.5, -4.0]),
+    wp(38, [-1.8, H, -1.4], [1.5, 0.6, -3.5]),
+    wp(43, [-1.9, H, -1.0], [2.5, 0.6, -2.5]),
+    wp(48, [-1.8, H, -0.2], [2.5, 0.6, -1.0]),
+    wp(53, [-1.0, H, 0.5], [1.5, 0.3, -1.0]),
+    wp(57, [-0.3, H, 1.0], [0.6, 0.1, -1.0]),
+    wp(59, [-0.1, H, 1.2], [0.05, 0, 0]),
+    wp(61, [0.1, H, 1.25], O),
+  ];
+}
+
 /** Standing still and turning: no parallax for new points. */
 function rotation(): Waypoint[] {
   const e: Vec3 = [0.35, H, 1.2];
@@ -263,6 +282,14 @@ export function scenarios(): Scenario[] {
       scene: baseScene(),
       traj: new Trajectory(roomLoop()),
       expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, closesLoop: true, maxAteM: 0.6 },
+    },
+    {
+      name: 'room-scan',
+      description: 'walk-3m plus the scan hint: looks across the room from the left wall (far views), ~45 s without the marker',
+      group: 'extended',
+      scene: baseScene(),
+      traj: new Trajectory(roomScan()),
+      expect: { initializes: true, minTrackedAfterExitS: 30, reacquires: true, maxAteM: 0.5 },
     },
     {
       name: 'large-area',

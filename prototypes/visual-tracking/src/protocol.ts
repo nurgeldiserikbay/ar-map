@@ -17,6 +17,8 @@ import type { BaSolve } from './ba-wasm.ts';
 import type { VisionKernels } from './vision.ts';
 import { AdaptiveController, PERF_LEVELS, trackerKnobs } from './adaptive.ts';
 import { buildRoomGeometry, type RoomGeometry } from './room-geometry.ts';
+import { scanCoverage, scanHint, type ScanCoverage, type ScanHint } from './scan-coverage.ts';
+import type { Rt } from './geometry.ts';
 
 export interface StartMsg {
   type: 'start';
@@ -65,13 +67,19 @@ export interface GeometryMsg {
   floorY?: number | null;
 }
 
+/** Scan coverage of the current map and a hint from the last posed frame: scan-coverage.ts. */
+export interface CoverageMsg {
+  type: 'coverage';
+  id: number;
+}
+
 /** Restart the tracker from a prior map (relocalisation test, no marker needed). */
 export interface PriorMsg {
   type: 'prior';
   landmarks: { X: [number, number, number]; desc: Uint32Array }[];
 }
 
-export type ToWorker = StartMsg | FrameMsg | ResetMsg | SnapshotMsg | PriorMsg | GeometryMsg;
+export type ToWorker = StartMsg | FrameMsg | ResetMsg | SnapshotMsg | PriorMsg | GeometryMsg | CoverageMsg;
 
 export type LiteOutput = Omit<FrameOutput, 'camFromMap'>;
 
@@ -116,7 +124,16 @@ export interface GeometryReply {
   ms: number;
 }
 
-export type FromWorker = FrameReply | ErrorReply | SnapshotReply | GeometryReply;
+export interface CoverageReply {
+  type: 'coverage';
+  id: number;
+  /** Null before a map exists. */
+  coverage: ScanCoverage | null;
+  /** Null without a pose in the last frame. */
+  hint: ScanHint | null;
+}
+
+export type FromWorker = FrameReply | ErrorReply | SnapshotReply | GeometryReply | CoverageReply;
 
 const MIN_SIDE_FOR_FOCAL_PX = 30;
 
@@ -137,6 +154,8 @@ export class WorkerCore {
   private wasmVision: { make: () => VisionKernels; maxPixels: number } | null = null;
   /** Source of the last pose: the detector may be skipped only while the map carries the pose. */
   private lastSource: FrameOutput['source'] = null;
+  /** camFromMap of the last processed frame (null when not posed), for the scan hint. */
+  private lastT: Rt | null = null;
 
   constructor(private readonly now: () => number) {}
 
@@ -182,6 +201,12 @@ export class WorkerCore {
       const transfer = geometry?.grid ? [geometry.grid.cells.buffer as ArrayBuffer] : [];
       return { reply: { type: 'geometry', id: msg.id, geometry, ms: this.now() - t0 }, transfer };
     }
+    if (msg.type === 'coverage') {
+      const pts = this.tracker?.mapPoints() ?? [];
+      const coverage = pts.length && this.tracker ? scanCoverage(this.tracker.keyframePoses(), pts.map((p) => p.X)) : null;
+      const hint = coverage && this.lastT ? scanHint(coverage, this.lastT) : null;
+      return { reply: { type: 'coverage', id: msg.id, coverage, hint }, transfer: [] };
+    }
     if (msg.type === 'prior') {
       this.tracker?.loadPriorMap(msg.landmarks);
       return { reply: null, transfer: [] };
@@ -208,6 +233,7 @@ export class WorkerCore {
     this.firstMs = -1;
     this.n = 0;
     this.lastSource = null;
+    this.lastT = null;
   }
 
   private intrinsics(w: number, h: number, tMs: number): Intrinsics | null {
@@ -265,7 +291,7 @@ export class WorkerCore {
     } else out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K, markers });
     this.lastSource = out.state === 'tracking' || out.state === 'limited' ? out.source : null;
     const { camFromMap: _c, ...lite } = out;
-    void _c;
+    this.lastT = _c;
     const workerMs = this.now() - t0;
     if (this.adaptive && K && this.adaptive.update(workerMs, m.tMs)) {
       const l = this.adaptive.current;

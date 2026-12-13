@@ -30,6 +30,16 @@ export { buildNavGrid, canStand, findPath, lineWalkable, type NavGrid, type NavO
 export { roomChanges, type RoomChange, type RoomChanges } from '../../../prototypes/visual-tracking/src/room-changes.ts';
 export { roomOccluderMesh, type OccluderMesh, type OccluderOptions } from '../../../prototypes/visual-tracking/src/room-occluder.ts';
 export {
+  scanCoverage,
+  scanHint,
+  DEFAULT_SCAN_COVERAGE,
+  type ScanCoverage,
+  type ScanCoverageOptions,
+  type ScanHint,
+  type ScanHintKind,
+  type SectorCoverage,
+} from '../../../prototypes/visual-tracking/src/scan-coverage.ts';
+export {
   camFromMapVia,
   makePlacePrint,
   placePrintBytes,

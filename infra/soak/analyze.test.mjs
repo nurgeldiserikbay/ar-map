@@ -1,0 +1,10 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {analyze} from './analyze.mjs';
+const MiB=1024*1024;
+const sample=(service,i)=>({service,uptimeSeconds:100+i*60,httpActive:1,streamActive:0,dbActive:1,rssBytes:100*MiB,heapBytes:20*MiB,lifetimeEventLoopP99Seconds:.02,pool:{total:4,idle:2,waiting:0}});
+const fixture=()=>({schema:1,environment:'staging',commit:'a'.repeat(40),imageDigest:'sha256:'+'b'.repeat(64),samples:Array.from({length:61},(_,i)=>({collectedAt:new Date(Date.UTC(2026,11,13)+i*60000).toISOString(),samples:['api','identity'].map(s=>sample(s,i))}))});
+test('one hour of stable samples has coverage but requires review',()=>{const r=analyze(fixture());assert.equal(r.sufficientCoverage,true);assert.equal(r.reviewRequired,true);assert.equal(r.durationSeconds,3600);assert.ok(r.services.every(s=>!s.flags.length));});
+test('flags growth, budget, uptime discontinuity and sampled waiting',()=>{const r=fixture();for(let i=45;i<61;i++){const s=r.samples[i].samples[0];s.rssBytes=400*MiB;s.heapBytes=80*MiB;s.uptimeSeconds=(i-45)*60;s.pool.waiting=1;s.lifetimeEventLoopP99Seconds=.2;}const a=analyze(r).services[0];assert.deepEqual(a.flags,['UPTIME_DISCONTINUITY','RSS_BUDGET_REVIEW','RSS_GROWTH_REVIEW','HEAP_GROWTH_REVIEW','POOL_WAIT_REVIEW','LIFETIME_LOOP_DELAY_REVIEW']);assert.equal(a.uptimeResets,1);});
+test('short or sparse series lacks coverage; gaps break sampled waiting',()=>{const r=fixture();r.samples=r.samples.filter((_,i)=>i%3===0);for(const e of r.samples)for(const s of e.samples)s.pool.waiting=1;const a=analyze(r);assert.equal(a.sufficientCoverage,false);assert.equal(a.services[0].longestWaitingSeconds,0);});
+test('reject invalid dates, duplicates, unknown fields, unsafe counts and production',()=>{for(const f of [r=>r.samples[1].collectedAt=r.samples[0].collectedAt,r=>r.samples[0].samples[1].service='api',r=>r.samples[0].samples[0].extra='private',r=>r.samples[0].samples[0].pool.waiting=-1,r=>r.environment='production',r=>r.samples[0].collectedAt='invalid']){const r=fixture();f(r);assert.throws(()=>analyze(r),/^Error: INVALID_SOAK_REPORT$/);}});

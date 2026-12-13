@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createServer} from 'node:http';
+import {runLoad,validatePlan} from './load.mjs';
+const tokens=Array.from({length:100},(_,i)=>String(i).padStart(43,'0'));
+const plan={fixture:'disposable-load-v1',url:'http://127.0.0.1:18080',spaceId:'s',mapId:'m',generation:1,tokens,rate:100,seconds:1,concurrency:16,timeoutMs:1000};
+test('rejects external target, excessive rate and repeated credentials',()=>{
+ for(const x of [{url:'https://example.com'},{url:'http://127.0.0.1:18080/path'},{rate:201},{concurrency:129},{tokens:[tokens[0],tokens[0]]},{fixture:'production'}])assert.throws(()=>validatePlan({...plan,...x}));
+});
+test('real loopback HTTP fixture: schedule, counts, latency, no tokens in report',async t=>{
+ const s=createServer((req,res)=>{assert.match(req.url,/^\/v1\/spaces\/s\/maps\/m\//);assert.match(req.headers.authorization,/^Bearer /);res.writeHead(200,{'x-map-generation':'1','x-map-revision':'r'});res.end('{}')});
+ await new Promise(r=>s.listen(0,'127.0.0.1',r));t.after(()=>new Promise(r=>{s.closeAllConnections();s.close(r)}));
+ const r=await runLoad({...plan,url:'http://127.0.0.1:'+s.address().port});
+ assert.equal(r.scheduled,100);assert.equal(r.launched+r.dropped,100);assert.equal(r.success+r.failed,r.launched);assert.ok(r.success>0);assert.equal(r.failed,0);assert.ok(r.peakInFlight<=16);assert.equal(r.latencySuccess.count,r.success);assert.ok(!JSON.stringify(r).includes(tokens[0]));
+ t.diagnostic(JSON.stringify(r));
+});
+test('overload is reported, not silently queued; wrong context fails',async()=>{
+ const r=await runLoad({...plan,concurrency:1},{fetchImpl:async()=>{await new Promise(r=>setTimeout(r,80));return new Response('{}',{status:503})}});
+ assert.ok(r.dropped>0);assert.equal(r.launched+r.dropped,r.scheduled);assert.equal(r.statuses['503'],r.launched);assert.equal(r.success,0);
+ const x=await runLoad({...plan,rate:1},{fetchImpl:async()=>new Response('{}',{headers:{'x-map-generation':'2','x-map-revision':'r'}})});assert.equal(x.statuses['context-mismatch'],1);
+});

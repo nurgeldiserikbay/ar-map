@@ -140,6 +140,8 @@ jobs:
           npm install --no-save playwright@1.63.0
           npx playwright install --with-deps chromium
           npm run e2e
+      - name: Test site report upload function (Pages Functions)
+        run: node --experimental-strip-types --test prototypes/web/test/reports.test.ts
       - name: Static test build (all prototypes)
         run: prototypes/web/build.sh "$RUNNER_TEMP/ar-map-web"
       - uses: actions/upload-artifact@v7
@@ -159,6 +161,10 @@ jobs:
     timeout-minutes: 10
     concurrency: deploy-pages
     steps:
+      # Only the Pages Functions (report upload API) are needed from the repository.
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: prototypes/web/functions
       - uses: actions/download-artifact@v8
         with:
           name: ar-map-web-${{ github.sha }}
@@ -172,4 +178,5 @@ jobs:
             echo "::notice::CLOUDFLARE_API_TOKEN is not set: skipping the Cloudflare Pages deploy"
             exit 0
           fi
-          npx --yes wrangler@4 pages deploy web --project-name ar-map-proto --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=true
+          cd prototypes/web
+          npx --yes wrangler@4 pages deploy "$GITHUB_WORKSPACE/web" --project-name ar-map-proto --branch main --commit-hash "$GITHUB_SHA" --commit-dirty=true

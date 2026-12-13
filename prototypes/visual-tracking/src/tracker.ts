@@ -50,7 +50,7 @@ import {
   type Rt,
   type Vec3,
 } from './geometry.ts';
-import { Pyramid, blur121, type Gray } from './image.ts';
+import { Pyramid, blur121, resize, type Gray } from './image.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
 import { ransacPnP, type Corr, type RefineResult } from './pnp.ts';
 import { tsVision, type PatchTemplate, type VisionKernels } from './vision.ts';
@@ -76,6 +76,14 @@ export interface TrackerConfig {
   kltRadius: number;
   /** Inliers needed for `tracking` / `limited`. */
   minInliers: number;
+  /** Image scales searched by global relocalisation in a session (1 = as is; 0.67 enlarges, 1.5 shrinks). */
+  relocScales: number[];
+  /**
+   * Scales searched while finding a loaded prior map before the first pose of
+   * the session: the second visit may stand 1–2 m from where the map was made,
+   * and BRIEF does not survive a 1.5× change of distance (bench/print-run.ts).
+   */
+  priorRelocScales: number[];
   limitedInliers: number;
   /** Assumed image noise of tracked points, px (uncalibrated). */
   assumedSigmaPx: number;
@@ -192,6 +200,8 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   pyramidLevels: 3,
   kltRadius: 4,
   minInliers: 20,
+  relocScales: [1],
+  priorRelocScales: [0.64, 0.8, 1, 1.25, 1.56],
   limitedInliers: 8,
   assumedSigmaPx: 0.5,
   maxRelStd: 0.02,
@@ -511,6 +521,9 @@ export class VisualTracker {
   private keyframes: Keyframe[] = [];
   private nextId = 1;
   private state: TrackingState = 'initializing';
+  /** A prior map was loaded and this session has not yet had a pose. */
+  private priorLoaded = false;
+  private everPosed = false;
   private lastT: Rt | null = null;
   private prevT: Rt | null = null;
   private lastTMs = -Infinity;
@@ -602,6 +615,8 @@ export class VisualTracker {
 
   /** Forget everything (new session epoch). */
   reset(): void {
+    this.priorLoaded = false;
+    this.everPosed = false;
     this.hasPrev = false;
     this.tracks = [];
     this.landmarks.clear();
@@ -782,6 +797,7 @@ export class VisualTracker {
       });
     }
     if (this.landmarks.size) this.state = 'lost';
+    this.priorLoaded = true;
   }
 
   /** Landmarks for visualisation / export (map frame, metres). */
@@ -1172,6 +1188,7 @@ export class VisualTracker {
       }
       this.lastT = rtCopy(r.T);
       this.lastGoodMs = f.tMs;
+      this.everPosed = true;
     } else {
       this.prevT = null;
       this.prevTMs = -Infinity;
@@ -1775,12 +1792,26 @@ export class VisualTracker {
       this.trainCache = { desc, ids: ls.map((l) => l.id) };
     }
     const cell = Math.max(10, Math.round(g.w / 20));
-    const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
-    if (corners.length < c.minInliers) return null;
-    const bl = this.blurredImage(g, tMs);
-    const q = new Uint32Array(corners.length * DESC_WORDS);
+    // Query descriptors at several image scales: the map's descriptors were taken
+    // from wherever the first visit stood, and BRIEF does not survive a 1.5× change.
+    const corners: { x: number; y: number }[] = [];
+    const descs: Uint32Array[] = [];
     const tmp = new Uint32Array(DESC_WORDS);
-    corners.forEach((p, i) => q.set(describe(bl, p.x, p.y, tmp), i * DESC_WORDS));
+    for (const s of this.priorLoaded && !this.everPosed ? c.priorRelocScales : c.relocScales) {
+      const lg = s === 1 ? g : resize(g, s);
+      const found = this.vision.detectCorners(lg, { cell, border: 18, max: s === 1 ? 300 : 200 }).filter((p) => canDescribe(lg, p.x, p.y));
+      const bl = s === 1 ? this.blurredImage(g, tMs) : blur121(lg, 2);
+      for (const p of found) {
+        const x = (p.x + 0.5) * s - 0.5;
+        const y = (p.y + 0.5) * s - 0.5;
+        if (x < 2 || y < 2 || x > g.w - 3 || y > g.h - 3) continue;
+        corners.push({ x, y });
+        descs.push(describe(bl, p.x, p.y, tmp).slice());
+      }
+    }
+    if (corners.length < c.minInliers) return null;
+    const q = new Uint32Array(corners.length * DESC_WORDS);
+    descs.forEach((d, i) => q.set(d, i * DESC_WORDS));
     const matches = matchDescriptors(q, this.trainCache.desc, 70, 0.85);
     if (matches.length < c.minInliers) return null;
     const corrs: Corr[] = matches.map((m) => ({ X: this.landmarks.get(this.trainCache!.ids[m.t]!)!.X, p: corners[m.q]! }));

@@ -1,0 +1,127 @@
+{
+  "kind": "SYNTHETIC place print vs map relocalisation",
+  "draftBytes": 29593,
+  "printBytes": 31072,
+  "rows": [
+    {
+      "visit": "рядом (как в mapbench)",
+      "startDistM": 0.14146305871911363,
+      "a": {
+        "firstS": 0,
+        "posed": 41,
+        "frames": 41,
+        "medianErrCm": 0.9392054805053298
+      },
+      "a2": {
+        "firstS": 0,
+        "posed": 41,
+        "frames": 41,
+        "medianErrCm": 0.7365450703661096
+      },
+      "b": {
+        "firstS": 1,
+        "posed": 31,
+        "frames": 41,
+        "medianErrCm": 1.3066119237968556,
+        "yawErrDeg": 0.645625986580626,
+        "ms": 414.913321
+      }
+    },
+    {
+      "visit": "1 м в сторону и назад",
+      "startDistM": 1.2137105414651592,
+      "a": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null
+      },
+      "a2": {
+        "firstS": 0,
+        "posed": 41,
+        "frames": 41,
+        "medianErrCm": 1.1361504779170024
+      },
+      "b": {
+        "firstS": 1.8,
+        "posed": 23,
+        "frames": 41,
+        "medianErrCm": 5.794203751137449,
+        "yawErrDeg": 1.8929543408423797,
+        "ms": 685.5273630000302
+      }
+    },
+    {
+      "visit": "2 м назад",
+      "startDistM": 1.5336173471086394,
+      "a": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null
+      },
+      "a2": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null
+      },
+      "b": {
+        "firstS": 1.8,
+        "posed": 23,
+        "frames": 41,
+        "medianErrCm": 5.689830625044932,
+        "yawErrDeg": 0.9357375279804501,
+        "ms": 718.5945160000119
+      }
+    },
+    {
+      "visit": "сбоку, ~45°",
+      "startDistM": 2.2358486541780005,
+      "a": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null
+      },
+      "a2": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null
+      },
+      "b": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null,
+        "yawErrDeg": null,
+        "ms": 1482.4556050000538
+      }
+    },
+    {
+      "visit": "другая стена",
+      "startDistM": 2.9080572522162207,
+      "a": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null
+      },
+      "a2": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null
+      },
+      "b": {
+        "firstS": null,
+        "posed": 0,
+        "frames": 41,
+        "medianErrCm": null,
+        "yawErrDeg": null,
+        "ms": 1323.0708899999445
+      }
+    }
+  ]
+}

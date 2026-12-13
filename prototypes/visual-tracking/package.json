@@ -23,7 +23,8 @@
     "mapbench": "tsx bench/map-run.ts",
     "renderbench": "tsx bench/render-run.ts",
     "geobench": "tsx bench/geometry-run.ts",
-    "labsummary": "tsx bench/lab-summary.ts"
+    "labsummary": "tsx bench/lab-summary.ts",
+    "printbench": "tsx bench/print-run.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

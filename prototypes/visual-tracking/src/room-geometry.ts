@@ -37,7 +37,9 @@ export interface RoomGeometryOptions {
   /** A wall needs this much horizontal extent and this many points. Defaults 0.6 m, 15. */
   wallMinSpanM?: number;
   wallMinPoints?: number;
-  /** A wall must reach this high above the floor (furniture sides don't). Default 1.2 m. */
+  /** Inliers further apart than this along the line split it; only the longest run can be a wall. Default 0.6 m. */
+  wallMaxGapM?: number;
+  /** A wall must reach this high above the floor (furniture sides don't). Default 1.0 m. */
   wallMinTopM?: number;
   /** Points lower than this above the floor are floor texture or map noise (the sparse map floor is not flat to ±15 cm far from the marker), not obstacles. Default 0.2 m. */
   obstacleMinH?: number;
@@ -198,7 +200,8 @@ export function buildRoomGeometry(input: readonly MapPoint[], o: RoomGeometryOpt
     planeTolM: o.planeTolM ?? 0.03,
     wallMinSpanM: o.wallMinSpanM ?? 0.6,
     wallMinPoints: o.wallMinPoints ?? 15,
-    wallMinTopM: o.wallMinTopM ?? 1.2,
+    wallMaxGapM: o.wallMaxGapM ?? 0.8,
+    wallMinTopM: o.wallMinTopM ?? 1.0,
     obstacleMinH: o.obstacleMinH ?? 0.2,
     obstacleMaxH: o.obstacleMaxH ?? 1.9,
     obstacleCellPoints: o.obstacleCellPoints ?? 1,
@@ -234,7 +237,7 @@ export function buildRoomGeometry(input: readonly MapPoint[], o: RoomGeometryOpt
   // Walls: sequential RANSAC of vertical planes (lines in x, z) on points between floor and ceiling.
   const r = rng(c.seed);
   let rest = pts.filter((p) => !isFloor(p) && !isCeil(p));
-  for (let w = 0; w < 8 && rest.length >= c.wallMinPoints; w++) {
+  for (let w = 0; w < 12 && rest.length >= c.wallMinPoints; w++) {
     let best: { n: [number, number]; d: number; count: number } | null = null;
     const m = rest.length;
     const rx = new Float64Array(m);
@@ -281,15 +284,29 @@ export function buildRoomGeometry(input: readonly MapPoint[], o: RoomGeometryOpt
       n = [-n[0], -n[1]];
       d = -d;
     }
-    const along = inl.map((p) => dir[0] * (p[0] - mx) + dir[1] * (p[2] - mz));
+    // A wall is continuous along its line. A line through scattered clutter (a
+    // table edge, a sofa side and a corner lined up by chance) is not: keep the
+    // longest run of inliers without a gap over wallMaxGapM, and judge only it.
+    const order = inl.map((p) => ({ p, s: dir[0] * (p[0] - mx) + dir[1] * (p[2] - mz) })).sort((a, b) => a.s - b.s);
+    let run = { from: 0, to: 0 };
+    for (let i = 1, start = 0; i <= order.length; i++) {
+      if (i === order.length || order[i]!.s - order[i - 1]!.s > c.wallMaxGapM) {
+        if (i - start > run.to - run.from) run = { from: start, to: i };
+        start = i;
+      }
+    }
+    const seg = order.slice(run.from, run.to).map((o) => o.p);
+    // Only the run leaves the search; other runs may be another stretch of the same wall (merged below) or another wall.
+    const used = new Set(seg.length >= c.wallMinPoints ? seg : inl);
+    rest = rest.filter((p) => !used.has(p));
+    if (seg.length < c.wallMinPoints) continue;
+    const along = order.slice(run.from, run.to).map((o) => o.s);
     const s0 = quantile(along, 0.02);
     const s1 = quantile(along, 0.98);
-    const wy = inl.map((p) => p[1]);
+    const wy = seg.map((p) => p[1]);
     const yMax = quantile(wy, 0.98);
-    const used = new Set(inl);
-    rest = rest.filter((p) => !used.has(p));
     if (s1 - s0 < c.wallMinSpanM || yMax - fy < c.wallMinTopM) continue; // furniture side, clutter
-    const rms = Math.sqrt(inl.reduce((s, p) => s + (n[0] * p[0] + n[1] * p[2] - d) ** 2, 0) / inl.length);
+    const rms = Math.sqrt(seg.reduce((s, p) => s + (n[0] * p[0] + n[1] * p[2] - d) ** 2, 0) / seg.length);
     out.walls.push({
       normal: n,
       d,
@@ -297,17 +314,17 @@ export function buildRoomGeometry(input: readonly MapPoint[], o: RoomGeometryOpt
       to: [mx + dir[0] * s1, mz + dir[1] * s1],
       yMin: quantile(wy, 0.02),
       yMax,
-      points: inl.length,
+      points: seg.length,
       rmsM: rms,
     });
   }
-  // One wall seen twice (map noise splits it): merge planes within 6° and 15 cm.
+  // One wall seen twice (map noise splits it): merge planes within 10° and 15 cm.
   out.walls.sort((a, b) => b.points - a.points);
   for (let i = 0; i < out.walls.length; i++)
     for (let j = out.walls.length - 1; j > i; j--) {
       const a = out.walls[i]!;
       const b = out.walls[j]!;
-      if (a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1] < Math.cos((6 * Math.PI) / 180) || Math.abs(a.d - b.d) > 0.15) continue;
+      if (a.normal[0] * b.normal[0] + a.normal[1] * b.normal[1] < Math.cos((10 * Math.PI) / 180) || Math.abs(a.d - b.d) > 0.15) continue;
       const dir: [number, number] = [a.normal[1], -a.normal[0]];
       const along = (p: [number, number]) => dir[0] * p[0] + dir[1] * p[1];
       const ends = [a.from, a.to, b.from, b.to].sort((p, q) => along(p) - along(q));

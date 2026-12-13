@@ -29,6 +29,17 @@ export {
 export { buildNavGrid, canStand, findPath, lineWalkable, type NavGrid, type NavOptions, type NavPath } from '../../../prototypes/visual-tracking/src/room-nav.ts';
 export { roomChanges, type RoomChange, type RoomChanges } from '../../../prototypes/visual-tracking/src/room-changes.ts';
 export { roomOccluderMesh, type OccluderMesh, type OccluderOptions } from '../../../prototypes/visual-tracking/src/room-occluder.ts';
+export {
+  camFromMapVia,
+  makePlacePrint,
+  placePrintBytes,
+  PrintRelocalizer,
+  type MapInWorld,
+  type PlacePrint,
+  type PrintFix,
+  type PrintOptions,
+  type PrintRelocOptions,
+} from '../../../prototypes/visual-tracking/src/place-print.ts';
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
 

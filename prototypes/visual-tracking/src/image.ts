@@ -75,6 +75,15 @@ export function sample(g: Gray, x: number, y: number): number {
   return (1 - ay) * ((1 - ax) * d[i]! + ax * d[i + 1]!) + ay * ((1 - ax) * d[i + w]! + ax * d[i + w + 1]!);
 }
 
+/** Image scaled by 1/s (bilinear): s > 1 shrinks, s < 1 enlarges. For scale pyramids of descriptors. */
+export function resize(g: Gray, s: number): Gray {
+  const w = Math.round(g.w / s);
+  const h = Math.round(g.h / s);
+  const out = makeGray(w, h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) out.d[y * w + x] = sample(g, (x + 0.5) * s - 0.5, (y + 0.5) * s - 0.5);
+  return out;
+}
+
 export class Pyramid {
   readonly levels: Gray[] = [];
   constructor(readonly nLevels: number) {}

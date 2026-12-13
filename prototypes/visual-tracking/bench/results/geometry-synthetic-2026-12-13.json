@@ -48,7 +48,15 @@
         "unknownShare": 0.15618661257606492,
         "freeShare": 0.755578093306288
       },
-      "buildMs": 47.63048700000218
+      "buildMs": 51.60049599999911,
+      "nav": {
+        "pairs": 5,
+        "found": 5,
+        "collisions": 0,
+        "lengthRatioMedian": 1,
+        "lengthRatioMax": 1.00639946215752,
+        "unknownShare": 0
+      }
     },
     {
       "scenario": "furnished",
@@ -107,7 +115,86 @@
         "unknownShare": 0.2799188640973631,
         "freeShare": 0.5060851926977687
       },
-      "buildMs": 115.81735999998637
+      "buildMs": 98.25121800001943,
+      "nav": {
+        "pairs": 5,
+        "found": 5,
+        "collisions": 0,
+        "lengthRatioMedian": 1,
+        "lengthRatioMax": 1.5551355703215628,
+        "unknownShare": 0
+      }
+    },
+    {
+      "scenario": "moved",
+      "points": {
+        "used": 1196,
+        "total": 1301
+      },
+      "floorErrCm": 0.32507013815147884,
+      "ceilingErrCm": null,
+      "walls": [
+        {
+          "wall": "x=+3",
+          "found": false
+        },
+        {
+          "wall": "x=-3",
+          "found": true,
+          "offsetCm": 8.013959848117302,
+          "angleDeg": 1.7697250229209298,
+          "points": 160
+        },
+        {
+          "wall": "z=-4",
+          "found": true,
+          "offsetCm": 6.689241574472815,
+          "angleDeg": 0.4164144275961684,
+          "points": 96
+        },
+        {
+          "wall": "z=+3",
+          "found": false
+        }
+      ],
+      "falseWalls": 1,
+      "obstacles": [
+        {
+          "box": "sofa",
+          "found": true,
+          "iou": 0.4903171611053132,
+          "heightErrCm": 5.1818705920795685
+        },
+        {
+          "box": "table",
+          "found": false,
+          "iou": 0.08680551602756141,
+          "heightErrCm": 4.429853899802461
+        }
+      ],
+      "falseObstacles": 0,
+      "spots": {
+        "freePrecision": 0.9979381443298969,
+        "blockedRecall": 0.9936305732484076,
+        "unknownShare": 0.22718052738336714,
+        "freeShare": 0.4918864097363083
+      },
+      "buildMs": 77.68639399996027,
+      "nav": {
+        "pairs": 5,
+        "found": 4,
+        "collisions": 1,
+        "lengthRatioMedian": 1.0113415933455232,
+        "lengthRatioMax": 1.0147123996307426,
+        "unknownShare": 0
+      }
     }
-  ]
+  ],
+  "changes": {
+    "sofaMoveFound": true,
+    "fromErrCm": 14.142135623730931,
+    "toErrCm": 31.62277660168376,
+    "falseChanges": 2,
+    "comparedShare": 0.35790679908326967
+  }
 }

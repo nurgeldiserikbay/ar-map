@@ -24,6 +24,26 @@ function roomCloud(seed = 1): MapPoint[] {
   return pts;
 }
 
+describe('buildRoomGeometry: clutter lined up by chance is not a wall', () => {
+  it('keeps the table behind scattered clusters on one diagonal line', () => {
+    let a = 7;
+    const r = () => ((a = (a * 1664525 + 1013904223) >>> 0) / 4294967296);
+    const pts = roomCloud();
+    // Three tight clusters 1.2 m apart on the line x = z + 4 (heights up to 1.8 m), like a
+    // table edge, a sofa side and a corner that a RANSAC line happens to join.
+    for (const c of [-3.2, -2.0, -0.8])
+      for (let i = 0; i < 12; i++) {
+        const t = c + 0.2 * r();
+        pts.push({ X: [t + 4, 1.8 * r(), t], seen: 5 });
+      }
+    // A table behind that line (seen from the origin).
+    for (let i = 0; i < 60; i++) pts.push({ X: [1.6 + 0.6 * r(), 0.7, -3.4 + 0.5 * r()], seen: 5 });
+    const g = buildRoomGeometry(pts, { floorY: 0 });
+    expect(g.walls.every((w) => Math.abs(w.normal[0]) < 0.2 || Math.abs(w.normal[1]) < 0.2)).toBe(true);
+    expect(g.obstacles.some((o) => o.min[0] < 1.9 && o.max[0] > 1.9 && o.min[2] < -3.1 && o.max[2] > -3.1)).toBe(true);
+  });
+});
+
 describe('buildRoomGeometry', () => {
   const g = buildRoomGeometry(roomCloud(), { floorY: 0 });
 

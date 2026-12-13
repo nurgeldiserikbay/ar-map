@@ -1,0 +1,16 @@
+name: Staging resource evidence
+on:
+  pull_request:
+    paths: ['infra/resource-evidence/**', 'server/src/metrics.mjs', '.github/workflows/staging-resource-evidence.yml']
+  push:
+    branches: [main]
+    paths: ['infra/resource-evidence/**', 'server/src/metrics.mjs', '.github/workflows/staging-resource-evidence.yml']
+permissions:
+  contents: read
+jobs:
+  extractor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test infra/resource-evidence/collect.test.mjs

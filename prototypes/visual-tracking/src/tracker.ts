@@ -778,6 +778,11 @@ export class VisualTracker {
    * ids, so call it from one consumer only.
    */
   /** Map point positions and how often each was seen (room geometry); cheap, no descriptors. */
+  /** Current keyframe poses (camFromMap), for scan coverage (scan-coverage.ts); cheap, no landmarks. */
+  keyframePoses(): Rt[] {
+    return this.keyframes.map((k) => rtCopy(k.T));
+  }
+
   mapPoints(): { X: Vec3; seen: number }[] {
     return [...this.landmarks.values()].map((l) => ({ X: [l.X[0], l.X[1], l.X[2]] as Vec3, seen: l.seen }));
   }
@@ -998,6 +1003,7 @@ export class VisualTracker {
             events.push('marker-reacquired');
             if (this.ref) this.applyCorrection(this.ref, vo.T, T, true);
             else this.correctDriftingLandmarks(vo.T, T, f.tMs);
+            this.anchorVerifiedLandmarks();
             this.startSmoothing(vo.T, T, f.tMs);
           }
           this.lastMarkerMs = f.tMs;
@@ -1411,6 +1417,20 @@ export class VisualTracker {
    * Spread the observed correction over the landmarks created since the marker
    * was last seen, linearly in creation time (drift grows with time/path).
    */
+  /**
+   * The marker came back within the drift gate: the whole trip is now checked
+   * against it. Points made on the trip before the correction's reference
+   * keyframe (already moved by a markerless loop closure, so applyCorrection
+   * does not touch them) count as anchored too, with the drift-level σ.
+   */
+  private anchorVerifiedLandmarks(): void {
+    for (const l of this.landmarks.values()) {
+      if (l.prior || l.anchored || l.createdMs <= this.lastMarkerMs) continue;
+      l.anchored = true;
+      l.driftM = Math.max(l.driftM ?? 0, DRIFT_FLOOR_M);
+    }
+  }
+
   private correctDriftingLandmarks(voT: Rt, trueT: Rt, tMs: number): void {
     // X_true = inv(T_true) · T_vo · X_drift
     const full = rtCompose(rtInverse(trueT), voT);

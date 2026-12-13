@@ -8,7 +8,7 @@ import { cameraCenter, mapFromCameraGL, rtDistance, vnorm, vsub } from '../src/g
 import { decodeRecording, Recorder } from '../src/recording.ts';
 import { sceneSegments } from '../src/overlay.ts';
 import { VisualTracker } from '../src/tracker.ts';
-import { WorkerCore, type FrameReply, type GeometryReply } from '../src/protocol.ts';
+import { WorkerCore, type FrameReply, type GeometryReply, type CoverageReply } from '../src/protocol.ts';
 import { makeGray } from '../src/image.ts';
 import { runScenario } from '../sim/runner.ts';
 import { MARKER_ID, MARKER_SIZE_M, scenario } from '../sim/scenarios.ts';
@@ -127,11 +127,19 @@ describe('worker core, recording, overlay', () => {
     expect(g.id).toBe(1);
     expect(Math.abs(g.geometry!.floor!.y)).toBeLessThan(0.02);
     expect(g.geometry!.grid!.cells.length).toBeGreaterThan(0);
+    // Scan coverage: walk-1m looks mostly one way (−Z / +X side), so the hint asks for more.
+    const c = core.handle({ type: 'coverage', id: 2 }).reply as CoverageReply;
+    expect(c.id).toBe(2);
+    expect(c.coverage!.score).toBeGreaterThan(0);
+    expect(c.coverage!.score).toBeLessThan(0.6);
+    expect(c.hint).not.toBeNull();
+    expect(c.hint!.kind).not.toBe('done');
   }, 120_000);
 
   it('worker: geometry before any map is null', () => {
     const core = new WorkerCore(() => 0);
     expect((core.handle({ type: 'geometry', id: 2 }).reply as GeometryReply).geometry).toBeNull();
+    expect(core.handle({ type: 'coverage', id: 3 }).reply).toMatchObject({ type: 'coverage', id: 3, coverage: null, hint: null });
   });
 
   it('recording round trip', () => {

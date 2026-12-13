@@ -239,7 +239,7 @@ function resetStats(): void {
   sentTimes.clear();
   sent = dropped = 0;
   heapMaxMB = landmarksMax = 0;
-  drift.length = loops.length = recoveries.length = relocTimes.length = marks.length = roomScans.length = 0;
+  drift.length = loops.length = recoveries.length = relocTimes.length = marks.length = roomScans.length = scanChecks.length = 0;
   $('plan').style.display = "none";
   for (const k of Object.keys(eventCounts)) delete eventCounts[k];
   lostAt = null;
@@ -349,6 +349,14 @@ function onReply(r: FromWorker): void {
   if (r.type === 'snapshot') {
     savedMap = r.landmarks;
     log(`карта запомнена: ${r.landmarks.length} точек (≈${((r.landmarks.length * 56) / 1024).toFixed(0)} КБ: позиция + дескриптор)`);
+    return;
+  }
+  if (r.type === 'coverage') {
+    if (!r.coverage) return log('скан: карты ещё нет');
+    const said = { 'turn-left': 'повернитесь влево', 'turn-right': 'повернитесь вправо', 'step-back': 'отойдите назад', 'step-closer': 'подойдите ближе', 'keep-looking': 'смотрите сюда ещё', done: 'готово, комната снята со всех сторон' } as const;
+    const h = r.hint ? said[r.hint.kind] + (r.hint.turnDeg ? ` (${Math.abs(r.hint.turnDeg).toFixed(0)}°)` : '') : 'нет позы';
+    scanChecks.push({ t: Math.round((last?.out.tMs ?? t0) - t0), score: +r.coverage.score.toFixed(2), hint: r.hint?.kind ?? null });
+    log(`скан: покрыто ${(r.coverage.score * 100).toFixed(0)}%, ${h}`);
     return;
   }
   if (r.type === 'geometry') {
@@ -511,6 +519,7 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
 }
 
 const roomScans: { t: number; summary: RoomSummary }[] = [];
+const scanChecks: { t: number; score: number; hint: string | null }[] = [];
 let geoId = 0;
 
 /** Top view of the room geometry, map x right, map −z up (as the phone looks from the marker). */
@@ -569,6 +578,7 @@ function report() {
     processing: { width: W, height: H },
     intrinsics,
     summary: summary(),
+    scan: scanChecks.length ? scanChecks : null,
     room: roomScans.length ? { tape: $<HTMLInputElement>('roomTape').value.trim() || null, scans: roomScans } : null,
     timeline: samples,
   };
@@ -667,6 +677,7 @@ $('mark').addEventListener('click', () => {
 });
 $('saveMap').addEventListener('click', () => post({ type: 'snapshot' }));
 $('room').addEventListener('click', () => post({ type: 'geometry', id: ++geoId, floorY: 0 }));
+$('scan').addEventListener('click', () => post({ type: 'coverage', id: ++geoId }));
 $('reloc').addEventListener('click', () => {
   if (!savedMap?.length) return log('сначала «Запомнить карту»');
   post({ type: 'prior', landmarks: savedMap });

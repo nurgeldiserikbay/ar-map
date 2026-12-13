@@ -1,6 +1,6 @@
 {
   "kind": "SYNTHETIC place print vs map relocalisation",
-  "draftBytes": 74952,
+  "draftBytes": 83142,
   "printBytes": 31072,
   "rows": [
     {
@@ -10,13 +10,13 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 0.9816392377024242
+        "medianErrCm": 1.049737435178399
       },
       "a2": {
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 0.4727629546912921
+        "medianErrCm": 0.5192492386900894
       },
       "b": {
         "firstS": 1,
@@ -24,7 +24,7 @@
         "frames": 41,
         "medianErrCm": 1.3066119237968556,
         "yawErrDeg": 0.645625986580626,
-        "ms": 342.61043000000063
+        "ms": 275.55159399999684
       }
     },
     {
@@ -40,7 +40,7 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 0.9635942357233082
+        "medianErrCm": 0.9635928438371218
       },
       "b": {
         "firstS": 1.8,
@@ -48,7 +48,7 @@
         "frames": 41,
         "medianErrCm": 5.794203751137449,
         "yawErrDeg": 1.8929543408423797,
-        "ms": 611.1612929999974
+        "ms": 487.84333600001264
       }
     },
     {
@@ -64,7 +64,7 @@
         "firstS": 0.8,
         "posed": 33,
         "frames": 41,
-        "medianErrCm": 1.9614120139435376
+        "medianErrCm": 1.9614120139435172
       },
       "b": {
         "firstS": 1.8,
@@ -72,7 +72,7 @@
         "frames": 41,
         "medianErrCm": 5.689830625044932,
         "yawErrDeg": 0.9357375279804501,
-        "ms": 610.07560500002
+        "ms": 482.4661039999919
       }
     },
     {
@@ -88,7 +88,7 @@
         "firstS": 0.2,
         "posed": 39,
         "frames": 41,
-        "medianErrCm": 4.422246667036228
+        "medianErrCm": 3.6783696532364574
       },
       "b": {
         "firstS": null,
@@ -96,7 +96,7 @@
         "frames": 41,
         "medianErrCm": null,
         "yawErrDeg": null,
-        "ms": 1303.7268719999993
+        "ms": 1087.8070600000356
       }
     },
     {
@@ -120,7 +120,7 @@
         "frames": 41,
         "medianErrCm": null,
         "yawErrDeg": null,
-        "ms": 1174.685374000066
+        "ms": 1079.2249909999518
       }
     }
   ]

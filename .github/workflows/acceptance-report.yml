@@ -1,0 +1,16 @@
+name: Acceptance report validator
+on:
+  pull_request:
+    paths: ['infra/acceptance/**', '.github/workflows/acceptance-report.yml']
+  push:
+    branches: [main]
+    paths: ['infra/acceptance/**', '.github/workflows/acceptance-report.yml']
+permissions:
+  contents: read
+jobs:
+  validator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test infra/acceptance/validate.test.mjs

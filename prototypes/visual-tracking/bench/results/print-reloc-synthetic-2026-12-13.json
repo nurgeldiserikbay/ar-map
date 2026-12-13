@@ -1,6 +1,6 @@
 {
   "kind": "SYNTHETIC place print vs map relocalisation",
-  "draftBytes": 29593,
+  "draftBytes": 74952,
   "printBytes": 31072,
   "rows": [
     {
@@ -10,13 +10,13 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 0.9392054805053298
+        "medianErrCm": 0.9816392377024242
       },
       "a2": {
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 0.7365450703661096
+        "medianErrCm": 0.4727629546912921
       },
       "b": {
         "firstS": 1,
@@ -24,7 +24,7 @@
         "frames": 41,
         "medianErrCm": 1.3066119237968556,
         "yawErrDeg": 0.645625986580626,
-        "ms": 414.913321
+        "ms": 342.61043000000063
       }
     },
     {
@@ -40,7 +40,7 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 1.1361504779170024
+        "medianErrCm": 0.9635942357233082
       },
       "b": {
         "firstS": 1.8,
@@ -48,7 +48,7 @@
         "frames": 41,
         "medianErrCm": 5.794203751137449,
         "yawErrDeg": 1.8929543408423797,
-        "ms": 685.5273630000302
+        "ms": 611.1612929999974
       }
     },
     {
@@ -61,10 +61,10 @@
         "medianErrCm": null
       },
       "a2": {
-        "firstS": null,
-        "posed": 0,
+        "firstS": 0.8,
+        "posed": 33,
         "frames": 41,
-        "medianErrCm": null
+        "medianErrCm": 1.9614120139435376
       },
       "b": {
         "firstS": 1.8,
@@ -72,7 +72,7 @@
         "frames": 41,
         "medianErrCm": 5.689830625044932,
         "yawErrDeg": 0.9357375279804501,
-        "ms": 718.5945160000119
+        "ms": 610.07560500002
       }
     },
     {
@@ -85,10 +85,10 @@
         "medianErrCm": null
       },
       "a2": {
-        "firstS": null,
-        "posed": 0,
+        "firstS": 0.2,
+        "posed": 39,
         "frames": 41,
-        "medianErrCm": null
+        "medianErrCm": 4.422246667036228
       },
       "b": {
         "firstS": null,
@@ -96,7 +96,7 @@
         "frames": 41,
         "medianErrCm": null,
         "yawErrDeg": null,
-        "ms": 1482.4556050000538
+        "ms": 1303.7268719999993
       }
     },
     {
@@ -120,7 +120,7 @@
         "frames": 41,
         "medianErrCm": null,
         "yawErrDeg": null,
-        "ms": 1323.0708899999445
+        "ms": 1174.685374000066
       }
     }
   ]

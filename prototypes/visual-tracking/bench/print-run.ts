@@ -14,13 +14,17 @@
  * map frame over posed frames. NOT phones.
  *
  *   npm run printbench
+ *   npm run printbench -- --cache /tmp/pb   # keep the first visit, re-measure second visits quickly
+ *   npm run printbench -- --visits 3,4      # only some second visits (indexes)
+ *   npm run printbench -- --scales 0.5,0.64,0.8,1,1.25   # scales of variant A2
+ *   npm run printbench -- --map-all          # also export points never anchored by the marker
  */
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { scenario, type Scenario } from '../sim/scenarios.ts';
 import { Trajectory } from '../sim/trajectory.ts';
 import { renderGray } from '../sim/scene.ts';
-import { relocalizeFromDraft, runAndBuild, SYNTHETIC_DRAFT } from './map-metrics.ts';
+import { landmarkErrors, relocalizeFromDraft, runAndBuild, SYNTHETIC_DRAFT } from './map-metrics.ts';
 import { scaleIntrinsics, type Intrinsics } from '../src/camera.ts';
 import { downsample, makeGray } from '../src/image.ts';
 import { cameraCenter, expSO3, mmul, rtCompose, rtInverse, vnorm, vsub, type Rt, type Vec3 } from '../src/geometry.ts';
@@ -33,7 +37,8 @@ const Kfull: Intrinsics = { fx: f, fy: f, cx: (W - 1) / 2, cy: (H - 1) / 2, widt
 const K = scaleIntrinsics(Kfull, W / 2, H / 2);
 const FPS = 10;
 /** Scales for the multi-scale variant of map relocalisation (A2). */
-const MULTI = [0.64, 0.8, 1, 1.25, 1.56];
+const scalesAt = process.argv.indexOf('--scales');
+const MULTI = scalesAt >= 0 ? process.argv[scalesAt + 1]!.split(',').map(Number) : [0.64, 0.8, 1, 1.25, 1.56];
 
 function rng(seed: number) {
   let a = seed >>> 0;
@@ -81,21 +86,42 @@ function visit(v: (typeof VISITS)[number]): Scenario {
 
 // First visit: map draft (method A) and one print at t = 1 s (method B).
 const t0 = performance.now();
-let printPose: Rt | null = null;
-let printGt: Rt | null = null;
 const PRINT_T_MS = 1000;
-const { builder } = runAndBuild(base, {
-  fps: 15,
-  onFrame: (fr) => {
-    if (!printPose && fr.tMs >= PRINT_T_MS && fr.out.camFromMap) {
-      printPose = fr.out.camFromMap; // the tracker's own pose (marker in view), not ground truth
-      printGt = fr.gt;
-    }
-  },
-});
-const { draft } = builder.toDraft(SYNTHETIC_DRAFT);
+// --cache <dir>: keep the first visit (draft + print), so second visits can be re-measured quickly.
+const cacheAt = process.argv.indexOf('--cache');
+const cacheFile = cacheAt >= 0 ? join(process.argv[cacheAt + 1]!, 'first-visit.json') : null;
+let draft: ReturnType<ReturnType<typeof runAndBuild>['builder']['toDraft']>['draft'];
+let print: PlacePrint;
+let printGt: Rt;
+if (cacheFile && existsSync(cacheFile)) {
+  const c = JSON.parse(readFileSync(cacheFile, 'utf8'));
+  draft = c.draft;
+  printGt = c.printGt;
+  print = { ...c.print, pts: new Float32Array(c.print.pts), desc: new Uint32Array(c.print.desc) };
+} else {
+  let printPose: Rt | null = null;
+  let gt0: Rt | null = null;
+  const { builder, run } = runAndBuild(base, {
+    fps: 15,
+    onFrame: (fr) => {
+      if (!printPose && fr.tMs >= PRINT_T_MS && fr.out.camFromMap) {
+        printPose = fr.out.camFromMap; // the tracker's own pose (marker in view), not ground truth
+        gt0 = fr.gt;
+      }
+    },
+  }, { anchoredOnly: !process.argv.includes('--map-all') });
+  const built = builder.toDraft(SYNTHETIC_DRAFT);
+  draft = built.draft;
+  const le = landmarkErrors(built.local, run, base);
+  console.error(`map: ${built.local.stats.exported} landmarks (filtered ${JSON.stringify(built.local.stats.filtered)}), error median ${(le.medianM * 1000).toFixed(1)} mm, p90 ${(le.p90M * 1000).toFixed(1)} mm`);
+  printGt = gt0!;
+  print = makePlacePrint(halfImage(printGt, base, PRINT_T_MS / 1000), K, printPose!);
+  if (cacheFile) {
+    mkdirSync(dirname(cacheFile), { recursive: true });
+    writeFileSync(cacheFile, JSON.stringify({ draft, printGt, print: { ...print, pts: Array.from(print.pts), desc: Array.from(print.desc) } }));
+  }
+}
 const draftBytes = Buffer.byteLength(JSON.stringify(draft));
-const print: PlacePrint = makePlacePrint(halfImage(printGt!, base, PRINT_T_MS / 1000), K, printPose!);
 console.error(`first visit: ${((performance.now() - t0) / 1000).toFixed(0)} s, draft ${(draftBytes / 1024).toFixed(0)} KB, print ${(placePrintBytes(print) / 1024).toFixed(1)} KB (${print.pts.length / 2} corners)`);
 
 // The live world of method B: unknown heading and origin.
@@ -111,9 +137,11 @@ interface Row {
 }
 const rows: Row[] = [];
 const quantile = (xs: number[], q: number) => (xs.length ? [...xs].sort((x, y) => x - y)[Math.min(xs.length - 1, Math.floor(q * xs.length))]! : NaN);
-for (const v of VISITS) {
+const vAt = process.argv.indexOf('--visits');
+const chosen = vAt >= 0 ? process.argv[vAt + 1]!.split(',').map(Number) : VISITS.map((_, i) => i);
+for (const v of VISITS.filter((_, i) => chosen.includes(i))) {
   const s = visit(v);
-  const startDistM = vnorm(vsub(cameraCenter(s.traj.at(0)), cameraCenter(printGt!)));
+  const startDistM = vnorm(vsub(cameraCenter(s.traj.at(0)), cameraCenter(printGt)));
   const ra = relocalizeFromDraft(draft, s, { fps: FPS, tracker: { priorRelocScales: [1] } });
   const rm = relocalizeFromDraft(draft, s, { fps: FPS, tracker: { priorRelocScales: MULTI } });
   // B

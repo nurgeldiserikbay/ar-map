@@ -31,8 +31,12 @@ for (const name of list) {
   const { draft, local } = builder.toDraft(SYNTHETIC_DRAFT);
   const valid = validateMapDraft(draft);
   const bytes = Buffer.byteLength(JSON.stringify(draft));
-  const { errors: _e, ...err } = landmarkErrors(local, run, s);
-  void _e;
+  const { errors, ...err } = landmarkErrors(local, run, s);
+  // Points made with the marker in view vs points moved by a drift correction
+  // (honest larger σ, see Landmark.driftM): the accuracy gate is on the first.
+  const med = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[xs.length >> 1]! : NaN);
+  const markerErr = med(errors.filter((_, i) => local.landmarks[i]!.driftM === 0));
+  const driftErrs = errors.filter((_, i) => local.landmarks[i]!.driftM > 0);
   const reloc = relocalizeFromDraft(draft, revisitScenario(s), { fps: 10, maxSeconds: quick ? 2 : 3 });
   const sig = local.landmarks.map((l) => l.sigmaM!).sort((a, b) => a - b);
   const row = {
@@ -45,12 +49,14 @@ for (const name of list) {
     draftValid: valid.ok,
     sigmaMedianM: sig[sig.length >> 1] ?? NaN,
     landmarkError: err,
+    markerPoints: { n: errors.length - driftErrs.length, medianErrM: markerErr },
+    driftPoints: { n: driftErrs.length, medianErrM: med(driftErrs) },
     relocalization: reloc,
     seconds: (performance.now() - t0) / 1000,
   };
-  const ok = valid.ok && err.medianM < 0.015 && err.within95 > 0.85 && reloc.firstPoseFrame !== null && reloc.medianPosErrM < 0.02;
+  const ok = valid.ok && markerErr < 0.015 && err.within95 > 0.85 && reloc.firstPoseFrame !== null && reloc.medianPosErrM < 0.02;
   failed ||= !ok;
-  console.error(`${name}: ${ok ? 'ok' : 'FAIL'} — ${local.stats.exported} landmarks, median err ${(err.medianM * 1000).toFixed(1)} mm, reloc ${reloc.firstPoseFrame === null ? 'none' : (reloc.medianPosErrM * 1000).toFixed(1) + ' mm'} (${row.seconds.toFixed(0)} s)`);
+  console.error(`${name}: ${ok ? 'ok' : 'FAIL'} — ${local.stats.exported} landmarks, median err ${(markerErr * 1000).toFixed(1)} mm (marker) / ${(med(driftErrs) * 1000).toFixed(1)} mm (${driftErrs.length} after drift correction), reloc ${reloc.firstPoseFrame === null ? 'none' : (reloc.medianPosErrM * 1000).toFixed(1) + ' mm'} (${row.seconds.toFixed(0)} s)`);
   rows.push(row);
 }
 
@@ -60,11 +66,13 @@ const md = [
   '',
   'Отрендеренные сцены с точной геометрией, не телефон. fps ' + fps + (quick ? ', --quick' : '') + '.',
   '',
-  '| сценарий | кадров | ключевых кадров | точек в карте (из увиденных) | отброшено: σ неизвестна / σ велика / мало наблюдений / не заякорены | ошибка точек медиана / p90 / max, мм | доля в 95% эллипсе | ошибка/σ (медиана) | размер черновика, КБ | релокализация: первый кадр (время, вычисления), медиана ошибки, мм |',
-  '|---|---|---|---|---|---|---|---|---|---|',
+  'Точки, сдвинутые поправкой дрейфа (возврат к маркеру, замыкание петли), идут в карту с честной увеличенной σ (не меньше 4 см): они нужны, чтобы узнать комнату с других сторон. Порог точности (медиана < 15 мм) — на точках, сделанных при маркере; σ проверяется по всем (доля в 95% эллипсе > 85%).',
+  '',
+  '| сценарий | кадров | ключевых кадров | точек в карте (из увиденных) | отброшено: σ неизвестна / σ велика / мало наблюдений / не заякорены | ошибка точек медиана / p90 / max, мм | медиана: точки при маркере / после поправки дрейфа (их число), мм | доля в 95% эллипсе | ошибка/σ (медиана) | размер черновика, КБ | релокализация: первый кадр (время, вычисления), медиана ошибки, мм |',
+  '|---|---|---|---|---|---|---|---|---|---|---|',
   ...rows.map(
     (r) =>
-      `| ${r.scenario} | ${r.frames} | ${r.keyframes} | ${r.stats.exported} (${r.stats.seen}) | ${r.stats.filtered.sigmaUnknown} / ${r.stats.filtered.sigmaTooLarge} / ${r.stats.filtered.fewObservations} / ${r.stats.filtered.notAnchored} | ${mm(r.landmarkError.medianM)} / ${mm(r.landmarkError.p90M)} / ${mm(r.landmarkError.maxM)} | ${(r.landmarkError.within95 * 100).toFixed(0)}% | ${r.landmarkError.medianErrOverSigma.toFixed(2)} | ${(r.draftBytes / 1024).toFixed(0)} | ${r.relocalization.firstPoseFrame ?? "—"} (${r.relocalization.firstPoseMs ?? "—"} мс, вычисления ${r.relocalization.computeToFirstPoseMs?.toFixed(0) ?? "—"} мс), ${mm(r.relocalization.medianPosErrM)} |`,
+      `| ${r.scenario} | ${r.frames} | ${r.keyframes} | ${r.stats.exported} (${r.stats.seen}) | ${r.stats.filtered.sigmaUnknown} / ${r.stats.filtered.sigmaTooLarge} / ${r.stats.filtered.fewObservations} / ${r.stats.filtered.notAnchored} | ${mm(r.landmarkError.medianM)} / ${mm(r.landmarkError.p90M)} / ${mm(r.landmarkError.maxM)} | ${mm(r.markerPoints.medianErrM)} / ${mm(r.driftPoints.medianErrM)} (${r.driftPoints.n}) | ${(r.landmarkError.within95 * 100).toFixed(0)}% | ${r.landmarkError.medianErrOverSigma.toFixed(2)} | ${(r.draftBytes / 1024).toFixed(0)} | ${r.relocalization.firstPoseFrame ?? "—"} (${r.relocalization.firstPoseMs ?? "—"} мс, вычисления ${r.relocalization.computeToFirstPoseMs?.toFixed(0) ?? "—"} мс), ${mm(r.relocalization.medianPosErrM)} |`,
   ),
   '',
 ];

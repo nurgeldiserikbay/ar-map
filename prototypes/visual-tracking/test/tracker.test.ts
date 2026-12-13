@@ -8,7 +8,7 @@ import { cameraCenter, mapFromCameraGL, rtDistance, vnorm, vsub } from '../src/g
 import { decodeRecording, Recorder } from '../src/recording.ts';
 import { sceneSegments } from '../src/overlay.ts';
 import { VisualTracker } from '../src/tracker.ts';
-import { WorkerCore, type FrameReply } from '../src/protocol.ts';
+import { WorkerCore, type FrameReply, type GeometryReply } from '../src/protocol.ts';
 import { makeGray } from '../src/image.ts';
 import { runScenario } from '../sim/runner.ts';
 import { MARKER_ID, MARKER_SIZE_M, scenario } from '../sim/scenarios.ts';
@@ -121,7 +121,18 @@ describe('worker core, recording, overlay', () => {
     expect(out.some((r) => r.out.source === 'marker+map')).toBe(true);
     expect(out.filter((r) => !r.detectorRan).length).toBeGreaterThan(20);
     expect(out.at(-1)!.out.stats.landmarks).toBeGreaterThan(150);
+    // Room geometry from the worker's map: the floor under the marker at y = 0.
+    const g = core.handle({ type: 'geometry', id: 1 }).reply as GeometryReply;
+    expect(g.type).toBe('geometry');
+    expect(g.id).toBe(1);
+    expect(Math.abs(g.geometry!.floor!.y)).toBeLessThan(0.02);
+    expect(g.geometry!.grid!.cells.length).toBeGreaterThan(0);
   }, 120_000);
+
+  it('worker: geometry before any map is null', () => {
+    const core = new WorkerCore(() => 0);
+    expect((core.handle({ type: 'geometry', id: 2 }).reply as GeometryReply).geometry).toBeNull();
+  });
 
   it('recording round trip', () => {
     const r = new Recorder(3);

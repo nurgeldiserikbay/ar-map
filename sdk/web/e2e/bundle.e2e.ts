@@ -71,11 +71,15 @@ describe('ar-map-web bundle in Chromium with a fake camera', () => {
       page.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
       await page.goto(`${base}/e2e/bundle.html?id=${MARKER_ID}&size=${MARKER_SIZE_M}&hfov=${FAKE.hfovDeg}`);
       await page.waitForFunction(() => (window as unknown as { result?: { sources: Record<string, number> } }).result?.sources?.map > 0, null, { timeout: 120_000 });
-      const r = await page.evaluate(() => {
-        const w = window as unknown as { result: Record<string, unknown>; tracking: { stats(): unknown; stop(): void } };
+      const r = await page.evaluate(async () => {
+        const w = window as unknown as {
+          result: Record<string, unknown>;
+          tracking: { stats(): unknown; stop(): void; roomGeometry(): Promise<{ floor: { y: number } | null; points: { used: number } } | null> };
+        };
+        const g = await w.tracking.roomGeometry();
         const stats = w.tracking.stats();
         w.tracking.stop();
-        return { ...w.result, stats };
+        return { ...w.result, stats, geometry: g ? { floorY: g.floor?.y ?? null, points: g.points.used } : null };
       });
       console.log(JSON.stringify(r));
       const res = r as {
@@ -89,6 +93,7 @@ describe('ar-map-web bundle in Chromium with a fake camera', () => {
         markerSvg: number;
         stats: { done: number; workerMsP95: number };
         errors: string[];
+        geometry: { floorY: number | null; points: number } | null;
       };
       expect(res.states.tracking).toBeGreaterThan(0);
       expect(res.sources.marker ?? res.sources['marker+map']).toBeGreaterThan(0);
@@ -100,6 +105,9 @@ describe('ar-map-web bundle in Chromium with a fake camera', () => {
       expect(res.markerSvg).toBeGreaterThan(100);
       expect(res.stats.done).toBe(res.frames);
       expect(res.errors).toEqual([]);
+      // Room geometry from the worker's map: the floor (the marker lies on it) at y ≈ 0.
+      expect(res.geometry!.points).toBeGreaterThan(20);
+      expect(Math.abs(res.geometry!.floorY!)).toBeLessThan(0.03);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

@@ -13,6 +13,19 @@ export {
   type VoTrackingInfo,
   type VoTrackingOptions,
 } from '../../../prototypes/visual-tracking/src/runtime.ts';
+export {
+  buildRoomGeometry,
+  floorSpot,
+  FREE,
+  OBSTACLE,
+  OUTSIDE,
+  type FloorGrid,
+  type MapPoint,
+  type Obstacle,
+  type RoomGeometry,
+  type RoomGeometryOptions,
+  type Wall,
+} from '../../../prototypes/visual-tracking/src/room-geometry.ts';
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
 

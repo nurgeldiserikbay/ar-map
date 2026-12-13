@@ -1,0 +1,113 @@
+{
+  "kind": "SYNTHETIC room-geometry bench",
+  "rows": [
+    {
+      "scenario": "walk-3m",
+      "points": {
+        "used": 1177,
+        "total": 1189
+      },
+      "floorErrCm": 0.18054837610360094,
+      "ceilingErrCm": null,
+      "walls": [
+        {
+          "wall": "x=+3",
+          "found": true,
+          "offsetCm": 9.962637610459568,
+          "angleDeg": 1.639639665155276,
+          "points": 41
+        },
+        {
+          "wall": "x=-3",
+          "found": true,
+          "offsetCm": 1.2948457028509885,
+          "angleDeg": 0.5100213490508956,
+          "points": 157
+        },
+        {
+          "wall": "z=-4",
+          "found": true,
+          "offsetCm": 3.214070707062966,
+          "angleDeg": 0.14715102040106315,
+          "points": 165
+        },
+        {
+          "wall": "z=+3",
+          "found": true,
+          "offsetCm": 1.6028031422888667,
+          "angleDeg": 1.4526715264426182,
+          "points": 18
+        }
+      ],
+      "falseWalls": 0,
+      "obstacles": [],
+      "falseObstacles": 0,
+      "spots": {
+        "freePrecision": 1,
+        "blockedRecall": 1,
+        "unknownShare": 0.15618661257606492,
+        "freeShare": 0.755578093306288
+      },
+      "buildMs": 47.63048700000218
+    },
+    {
+      "scenario": "furnished",
+      "points": {
+        "used": 1140,
+        "total": 1237
+      },
+      "floorErrCm": 0.5952122669844938,
+      "ceilingErrCm": null,
+      "walls": [
+        {
+          "wall": "x=+3",
+          "found": true,
+          "offsetCm": 6.286769390325553,
+          "angleDeg": 2.8676559431904467,
+          "points": 34
+        },
+        {
+          "wall": "x=-3",
+          "found": true,
+          "offsetCm": 1.930146939594346,
+          "angleDeg": 4.2315141918238535,
+          "points": 104
+        },
+        {
+          "wall": "z=-4",
+          "found": true,
+          "offsetCm": 4.36785944916358,
+          "angleDeg": 0.5944259018636655,
+          "points": 121
+        },
+        {
+          "wall": "z=+3",
+          "found": false
+        }
+      ],
+      "falseWalls": 0,
+      "obstacles": [
+        {
+          "box": "sofa",
+          "found": true,
+          "iou": 0.6292617639480236,
+          "heightErrCm": 29.820332593589143
+        },
+        {
+          "box": "table",
+          "found": true,
+          "iou": 0.33003884440361614,
+          "heightErrCm": 16.87811898292051
+        }
+      ],
+      "falseObstacles": 0,
+      "spots": {
+        "freePrecision": 1,
+        "blockedRecall": 0.9659863945578231,
+        "unknownShare": 0.2799188640973631,
+        "freeShare": 0.5060851926977687
+      },
+      "buildMs": 115.81735999998637
+    }
+  ]
+}

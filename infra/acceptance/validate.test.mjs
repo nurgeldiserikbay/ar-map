@@ -1,0 +1,7 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {validateReport,gates} from './validate.mjs';
+const fixture=()=>({schema:1,environment:'staging',commit:'a'.repeat(40),imageDigest:'sha256:'+'b'.repeat(64),startedAt:'2026-12-13T00:00:00.000Z',endedAt:'2026-12-13T01:00:00.000Z',reviewerRef:'review-1',gates:gates.map(id=>({id,status:'PASS',evidenceRefs:['artifact-'+id],reasonCode:null}))});
+test('complete claims still require manual verification',()=>assert.deepEqual(validateReport(fixture()),{structurallyComplete:true,pending:[],manualVerificationRequired:true}));
+test('nonpassing gates block completeness',()=>{for(const status of ['FAIL','BLOCKED','NOT_RUN']){const r=fixture();Object.assign(r.gates[3],{status,reasonCode:'missing-test',evidenceRefs:[]});assert.deepEqual(validateReport(r).pending,['A4']);}});
+test('reject missing and duplicate gates, absent evidence, invalid dates and unsafe input',()=>{for(const mutate of [r=>r.gates.pop(),r=>r.gates[1].id='A1',r=>r.gates[0].evidenceRefs=[],r=>r.gates[0].evidenceRefs=['https://secret.example'],r=>r.environment='production',r=>r.startedAt='2026-02-30T00:00:00.000Z',r=>r.endedAt='2026-12-12T00:00:00.000Z',r=>r.commit='main',r=>r.extra='secret',r=>r.gates[0].status='UNKNOWN',r=>r.gates[0].reasonCode='x',r=>{r.gates[0].status='BLOCKED';}]){const r=fixture();mutate(r);assert.throws(()=>validateReport(r),/^Error: INVALID_REPORT$/);}});

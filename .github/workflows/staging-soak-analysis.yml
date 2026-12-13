@@ -1,0 +1,16 @@
+name: Staging soak analysis
+on:
+  pull_request:
+    paths: ['infra/soak/**', '.github/workflows/staging-soak-analysis.yml']
+  push:
+    branches: [main]
+    paths: ['infra/soak/**', '.github/workflows/staging-soak-analysis.yml']
+permissions:
+  contents: read
+jobs:
+  analyzer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test infra/soak/analyze.test.mjs

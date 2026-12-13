@@ -1,0 +1,16 @@
+name: Staging evidence summary
+on:
+  pull_request:
+    paths: ['infra/evidence-summary/**', '.github/workflows/staging-evidence-summary.yml']
+  push:
+    branches: [main]
+    paths: ['infra/evidence-summary/**', '.github/workflows/staging-evidence-summary.yml']
+permissions:
+  contents: read
+jobs:
+  summary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test infra/evidence-summary/summarize.test.mjs

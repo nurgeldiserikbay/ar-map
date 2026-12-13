@@ -81,6 +81,19 @@ describe('MapBuilder bookkeeping', () => {
     expect(m.landmarks[0]!.sigmaM).toBeGreaterThan(0);
   });
 
+  it('adds the drift-correction error to σ: exported when it fits, dropped when it does not', () => {
+    const b = new MapBuilder({ focalPx: 250, maxSigmaM: 0.05 });
+    b.ingest({ landmarks: [snap(1), snap(2, { driftM: 0.04 }), snap(3, { driftM: 0.06 })], keyframes: [], rejected: [] });
+    const m = b.build();
+    expect(m.landmarks.map((l) => l.localId)).toEqual([1, 2]);
+    const [p1, p2] = m.landmarks;
+    expect(p1!.driftM).toBe(0);
+    expect(p2!.driftM).toBe(0.04);
+    expect(p2!.sigmaM!).toBeGreaterThanOrEqual(0.04);
+    expect(p2!.sigmaM! ** 2).toBeCloseTo(p1!.sigmaM! ** 2 + 0.04 ** 2, 10);
+    expect(m.stats.filtered.sigmaTooLarge).toBe(1);
+  });
+
   it('refuses an empty map and invalid session namespaces', () => {
     const b = new MapBuilder();
     expect(() => b.toDraft(SYNTHETIC_DRAFT)).toThrow(/no landmark/);

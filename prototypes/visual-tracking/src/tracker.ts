@@ -412,6 +412,15 @@ interface Landmark {
   A: Float64Array;
   b: Float64Array;
   nObs: number;
+  /**
+   * Position error a drift correction may have left (metres, 1σ, isotropic):
+   * the correction is spread linearly over time, the true drift is not.
+   * Not part of the ray covariance; the map builder adds it.
+   */
+  driftM?: number;
+  /** Ray geometry from before the last corrections (see freezeRays); export only. */
+  frozenA?: Float64Array;
+  frozenN?: number;
 }
 
 interface Track {
@@ -462,6 +471,8 @@ export interface LandmarkSnapshot {
   /** Σ w (I − d dᵀ), row-major 3×3, w = 1/range². */
   A: Float64Array;
   nObs: number;
+  /** Extra isotropic 1σ (metres) left by a drift correction; 0 or absent for points made with the marker in view. */
+  driftM?: number;
 }
 
 export interface KeyframeSnapshot {
@@ -482,6 +493,29 @@ export interface MapSnapshot {
 export interface PriorLandmark {
   X: Vec3;
   desc: Uint32Array;
+}
+
+/** Smallest 1σ given to a point moved by a drift correction (see Landmark.driftM). */
+const DRIFT_FLOOR_M = 0.04;
+
+/**
+ * A correction (marker return, loop closure, BA) moved the point: tracking
+ * starts its ray accumulator again (old rays were taken from the old poses),
+ * but the geometry of those rays still tells how well the point is pinned down
+ * in each direction. Keep it, turned by the correction's rotation when rigid,
+ * for the map export only (LandmarkSnapshot.A), so corrected points are not
+ * dropped from the map as "σ unknown".
+ */
+function freezeRays(lm: Landmark, R: Mat3 | null): void {
+  if (lm.nObs > 0 || lm.frozenN) {
+    const sum = Array.from(lm.A, (v, k) => v + (lm.frozenA?.[k] ?? 0));
+    const out = R ? mmul(mmul(R, sum), mT(R)) : sum;
+    lm.frozenA = Float64Array.from(out);
+    lm.frozenN = (lm.frozenN ?? 0) + lm.nObs;
+  }
+  lm.A.fill(0);
+  lm.b.fill(0);
+  lm.nObs = 0;
 }
 
 /** Add one viewing ray (camera centre, bearing through pixel p) to a landmark's accumulator. */
@@ -760,8 +794,9 @@ export class VisualTracker {
       lastPx: { ...l.lastPx },
       seen: l.seen,
       outliers: l.outliers,
-      A: l.A.slice(),
-      nObs: l.nObs,
+      A: l.frozenA ? l.A.map((v, k) => v + l.frozenA![k]!) : l.A.slice(),
+      nObs: l.nObs + (l.frozenN ?? 0),
+      driftM: l.driftM ?? 0,
     }));
     const keyframes = this.keyframes.map((k) => ({ tMs: k.tMs, camFromMap: rtCopy(k.T), created: k.landmarks }));
     const rejected = this.rejected;
@@ -1384,12 +1419,14 @@ export class VisualTracker {
     for (const l of this.landmarks.values()) {
       if (l.anchored || l.createdMs <= t0) continue;
       const s = Math.min(1, Math.max(0, (l.createdMs - t0) / span));
-      l.X = rtApply(rtInterpolate(rtIdentity(), full, s), l.X);
+      const D = rtInterpolate(rtIdentity(), full, s);
+      // The linear spread is a guess about when the drift happened, and the
+      // poses in between drifted too: such points are about as good as the
+      // trajectory without the marker (synthetic walk-3m: 3–6 cm).
+      l.driftM = Math.max(l.driftM ?? 0, DRIFT_FLOOR_M, 0.5 * vnorm(vsub(rtApply(full, l.X), l.X)));
+      l.X = rtApply(D, l.X);
       l.anchored = true;
-      // Old rays were measured with drifting poses: start the accumulator again.
-      l.A.fill(0);
-      l.b.fill(0);
-      l.nObs = 0;
+      freezeRays(l, D.R);
     }
     this.trainCache = null;
   }
@@ -1430,11 +1467,11 @@ export class VisualTracker {
     for (const l of this.landmarks.values()) {
       if (l.prior || l.createdMs <= ref.tMs) continue;
       const D = byKf.get(l.kf) ?? Dcur;
-      l.X = rtApply(D, l.X);
+      const Xn = rtApply(D, l.X);
+      l.driftM = Math.max(l.driftM ?? 0, DRIFT_FLOOR_M, 0.5 * vnorm(vsub(Xn, l.X)));
+      l.X = Xn;
       if (markAnchored) l.anchored = true;
-      l.A.fill(0);
-      l.b.fill(0);
-      l.nObs = 0;
+      freezeRays(l, D.R);
     }
     const Dinv = rtInverse(Dcur);
     for (const t of this.tracks) if (t.birth) t.birth.T = rtCompose(t.birth.T, Dinv);
@@ -1534,9 +1571,7 @@ export class VisualTracker {
       if (pointFixed[j]) return;
       lm.X = res.points[j]!;
       // The ray accumulator holds rays from the old poses.
-      lm.A.fill(0);
-      lm.b.fill(0);
-      lm.nObs = 0;
+      freezeRays(lm, null);
     });
     this.trainCache = null;
     return res.poses[res.poses.length - 1]!;

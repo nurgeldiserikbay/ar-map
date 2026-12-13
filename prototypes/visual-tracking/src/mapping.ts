@@ -56,7 +56,9 @@ export interface BuiltLandmark {
   createdMs: number;
   lastSeenMs: number;
   lastPx: Px;
-  /** Position covariance (row-major 3×3, m²) from the ray accumulator; null when not observable yet. */
+  /** Extra 1σ (m) left by a drift correction, already included in cov; 0 = made with the marker in view. */
+  driftM: number;
+  /** Position covariance (row-major 3×3, m²) from the ray accumulator (+ driftM²); null when not observable yet. */
   cov: number[] | null;
   /** √ of the largest eigenvalue of cov, metres; null = unknown (never 0). */
   sigmaM: number | null;
@@ -198,6 +200,7 @@ export class MapBuilder {
         lastPx: l.lastPx,
         A: l.A,
         nObs: l.nObs,
+        driftM: l.driftM ?? 0,
       });
     }
     for (const k of s.keyframes) {
@@ -229,7 +232,10 @@ export class MapBuilder {
     const sigmaRad = this.cfg.sigmaPx / this.cfg.focalPx;
     for (const r of [...this.lms.values()].sort((a, b) => a.localId - b.localId)) {
       const { A, nObs, ...rest } = r;
-      const cov = landmarkCovariance(A, nObs, sigmaRad);
+      const { driftM } = rest;
+      const ray = landmarkCovariance(A, nObs, sigmaRad);
+      // A drift correction may have left an error the rays do not know about.
+      const cov = ray && driftM > 0 ? ray.map((v, k) => (k % 4 === 0 ? v + driftM * driftM : v)) : ray;
       const l: BuiltLandmark = { ...rest, cov, sigmaM: sigmaOf(cov) };
       const why = this.reject(l);
       if (why) filtered[why]++;

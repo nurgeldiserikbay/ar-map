@@ -126,3 +126,18 @@ cd sdk/web && npm ci && npm run typecheck && npm test        # 45 тестов
 cd sdk/unity/CoreTests && dotnet test                         # 43 теста + 1 против живого сервера (ARMAP_LIVE_SERVER)
 ```
 Сквозные цепочки с сервером и Postgres: `tests/integration`, см. `docs/testing/cross-module.md`.
+
+## Плавная поза на частоте рендера: RenderPoseFilter
+
+Трекинг даёт позу 15–24 раза в секунду с задержкой ~40 мс, а игра рисует 60 кадров. `RenderPoseFilter` (`sdk/web/src/render-pose.ts`) убирает рывки между кадрами трекинга без кода в игре:
+
+```ts
+const filter = new RenderPoseFilter();            // mode 'predict' по умолчанию
+vo.onFrame((f) => filter.push(f.out.tMs, voCameraPose(f.out), performance.now()));
+scene.onBeforeRenderObservable.add(() => {
+  const p = filter.at(performance.now());          // null — позы нет
+  if (p) applyCamera(poseToEngine(p));
+});
+```
+
+С гироскопом добавьте `vo.onGyro((t, w) => filter.pushGyro(t, w))`: поворот прогнозируется по гироскопу, на быстрых разворотах это убирает «занос». Режимы: `predict` (скорость + плавное гашение поправок, по умолчанию), `interpolate` (между двумя последними позами, на один кадр позже), `hold` (как раньше). Поправки больше 25 см или 15° применяются сразу. Параметры подобраны на синтетике: `npm run renderbench` в prototypes/visual-tracking (`--grid` — перебор). Результаты: `prototypes/visual-tracking/bench/results/render-synthetic-*.md`. На телефонах не мерилось.

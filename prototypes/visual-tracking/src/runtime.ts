@@ -14,7 +14,8 @@
  */
 import type { Intrinsics } from './camera.ts';
 import type { FrameReply, FromWorker, LiteOutput, StartMsg, ToWorker } from './protocol.ts';
-import type { ImuSample } from './imu.ts';
+import { cameraFromDevice, type ImuSample } from './imu.ts';
+import { mvec, type Mat3, type Vec3 } from './geometry.ts';
 import { startImu, type ImuSource } from './sensors.ts';
 import { FrameLoop, type FrameLoopStats } from './frame-loop.ts';
 
@@ -62,6 +63,14 @@ export interface VoTracking {
   readonly info: VoTrackingInfo;
   /** Subscribe to processed frames; returns the unsubscribe function. */
   onFrame(cb: (f: VoFrame) => void): () => void;
+  /**
+   * Gyroscope readings for render-rate prediction (RenderPoseFilter.pushGyro):
+   * time on the camera clock (ms, the tracker's IMU time offset applied),
+   * angular velocity in rad/s in the camera's graphics frame (the frame of
+   * voCameraPose), gyroscope bias removed. Silent until the tracker has
+   * measured the IMU time offset, and without a gyroscope.
+   */
+  onGyro(cb: (tMs: number, omega: Vec3) => void): () => void;
   /** Worker errors (the loop keeps running). */
   onError(cb: (message: string) => void): () => void;
   /** Frame timing and drop counters since start. */
@@ -72,6 +81,18 @@ export interface VoTracking {
   stop(): void;
 }
 
+/**
+ * One gyroscope reading as the render filter wants it: camera clock and
+ * camera graphics axes (x right, y up, z back), bias removed.
+ * `Rcd` = cameraFromDevice(screen angle); offsetMs = IMU − camera clock;
+ * biasDevice in rad/s, device frame.
+ */
+export function cameraGyro(x: ImuSample, Rcd: Mat3, offsetMs: number, biasDevice: Vec3 | null): { tMs: number; omega: Vec3 } {
+  const b = biasDevice ?? [0, 0, 0];
+  const w = mvec(Rcd, [x.gyro[0] - b[0], x.gyro[1] - b[1], x.gyro[2] - b[2]]);
+  return { tMs: x.tMs - offsetMs, omega: [w[0], -w[1], -w[2]] };
+}
+
 export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking> {
   const { id, sizeM } = o.marker;
   if (!(Number.isInteger(id) && id >= 0 && id < 250)) throw new RangeError('marker id must be 0..249');
@@ -79,12 +100,20 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
   if (!o.stream && !navigator.mediaDevices?.getUserMedia) throw new Error('camera API unavailable (https or localhost needed)');
 
   let pendingImu: ImuSample[] = [];
+  const gyros = new Set<(tMs: number, omega: Vec3) => void>();
+  const Rcd = cameraFromDevice(screen.orientation?.angle ?? 0);
+  // From the tracker's latest frame: IMU − camera clock and gyroscope bias.
+  let imuOffsetMs: number | null = null;
+  let gyroBias: Vec3 | null = null;
   const imu: ImuSource | null =
     o.imu === false
       ? null
       : await startImu((x) => {
           pendingImu.push(x);
           if (pendingImu.length > 600) pendingImu.shift();
+          if (imuOffsetMs === null || !gyros.size) return;
+          const g = cameraGyro(x, Rcd, imuOffsetMs, gyroBias);
+          for (const cb of gyros) cb(g.tMs, g.omega);
         });
   const ownStream = !o.stream;
   let stream: MediaStream;
@@ -143,6 +172,8 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       return;
     }
     loop.done(r.workerMs);
+    imuOffsetMs = r.out.imu?.offsetMs ?? imuOffsetMs;
+    gyroBias = r.out.imu?.gyroBias ?? gyroBias;
     const f: VoFrame = { out: r.out, K: r.K, intrinsics: r.intrinsics, workerMs: r.workerMs, perf: r.perf, core: { ba: r.ba.impl, vision: r.vision.impl } };
     for (const cb of frames) cb(f);
   };
@@ -183,6 +214,10 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       frames.add(cb);
       return () => frames.delete(cb);
     },
+    onGyro(cb) {
+      gyros.add(cb);
+      return () => gyros.delete(cb);
+    },
     onError(cb) {
       errors.add(cb);
       return () => errors.delete(cb);
@@ -193,6 +228,7 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       if (!running) return;
       running = false;
       frames.clear();
+      gyros.clear();
       errors.clear();
       worker.terminate();
       imu?.stop();

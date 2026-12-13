@@ -30,6 +30,7 @@
       #cam canvas { pointer-events: none; }
       #hud { position: absolute; top: 0; left: 0; right: 0; padding: 6px 8px; background: rgba(0,0,0,.6); font-size: 12px; white-space: pre-line; pointer-events: none; font-variant-numeric: tabular-nums; }
       #hint { position: absolute; left: 0; right: 0; bottom: 64px; padding: 6px 10px; background: rgba(37,99,235,.75); font-size: 14px; display: none; }
+      #plan { position: absolute; right: 6px; top: 6px; width: 38vmin; height: 38vmin; background: rgba(0,0,0,.55); border-radius: 6px; display: none; }
       #panel { position: absolute; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,.65); padding: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
       #panel button { padding: 8px 9px; font-size: 13px; margin: 0; }
       small { color: #999; }
@@ -62,6 +63,9 @@
       <select id="test"></select>
       <div id="testNote" class="card"></div>
 
+      <label for="roomTape">Для теста «Геометрия комнаты»: рулеткой от стены до стены и высота, м (например 3.42 × 4.10 × 2.65), и размеры одного предмета мебели</label>
+      <input id="roomTape" type="text" placeholder="3.42 × 4.10 × 2.65; диван 2.00 × 0.90 × 0.85" />
+
       <h3>4. Что включено (сравнение «до / после» на телефоне)</h3>
       <select id="variant">
         <option value="after">После: VIO + loop closure + адаптивная производительность</option>
@@ -87,11 +91,13 @@
       <canvas id="overlay"></canvas>
       <div id="hud">…</div>
       <div id="hint"></div>
+      <canvas id="plan"></canvas>
       <div id="panel">
         <button id="stop">Стоп и итог</button>
         <button id="mark">Метка</button>
         <button id="saveMap">Запомнить карту</button>
         <button id="reloc">Релокализация</button>
+        <button id="room">Комната</button>
         <button id="report">Отчёт JSON</button>
       </div>
     </div>

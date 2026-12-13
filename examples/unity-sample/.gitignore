@@ -1,0 +1,10 @@
+/Library/
+/Temp/
+/Obj/
+/Logs/
+/UserSettings/
+/Build/
+/artifacts/
+*.csproj
+*.sln
+Packages/packages-lock.json

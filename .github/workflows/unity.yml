@@ -1,0 +1,39 @@
+name: Unity SDK in a real Unity project
+
+on:
+  pull_request:
+    paths: ['sdk/unity/**', 'examples/unity-sample/**', '.github/workflows/unity.yml']
+  push:
+    branches: [main]
+    paths: ['sdk/unity/**', 'examples/unity-sample/**', '.github/workflows/unity.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  editmode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+    steps:
+      - name: Unity licence present?
+        id: lic
+        run: |
+          if [ -z "$UNITY_LICENSE" ]; then
+            echo "::warning::No UNITY_LICENSE secret: Unity was NOT run, the SDK is NOT checked in Unity (see examples/unity-sample/README.md)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.lic.outputs.ok == 'true'
+      - uses: game-ci/unity-test-runner@v4
+        if: steps.lic.outputs.ok == 'true'
+        with:
+          unityVersion: 6000.0.86f1
+          projectPath: examples/unity-sample
+          testMode: editmode

@@ -6,3 +6,7 @@ Unity-обёртка контракта SDK v1 ar-map, одна для всех 
 ```json
 "com.armap.sdk": "https://github.com/nurgeldiserikbay/ar-map.git?path=/sdk/unity/com.armap.sdk"
 ```
+
+## Проверка в Unity
+
+Тесты EditMode пакета (`Tests/Editor`) запускаются в настоящем Unity через пример `examples/unity-sample` (Unity 6000.0.86f1) и workflow `.github/workflows/unity.yml`. Для CI нужна лицензия Unity Personal в секретах репозитория (`UNITY_LICENSE`, `UNITY_EMAIL`, `UNITY_PASSWORD`).

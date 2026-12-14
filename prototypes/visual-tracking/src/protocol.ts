@@ -153,7 +153,6 @@ export class WorkerCore {
   private wasmBa: BaSolve | null = null;
   private wasmVision: { make: () => VisionKernels; maxPixels: number } | null = null;
   /** Source of the last pose: the detector may be skipped only while the map carries the pose. */
-  private lastSource: FrameOutput['source'] = null;
   /** camFromMap of the last processed frame (null when not posed), for the scan hint. */
   private lastT: Rt | null = null;
 
@@ -232,7 +231,6 @@ export class WorkerCore {
     this.Ksource = 'calibrating';
     this.firstMs = -1;
     this.n = 0;
-    this.lastSource = null;
     this.lastT = null;
   }
 
@@ -264,12 +262,9 @@ export class WorkerCore {
     if (this.tracker.visionImpl === 'wasm' && m.width * m.height > (this.wasmVision?.maxPixels ?? 0)) this.tracker.setVision(null);
     const rgba = new Uint8ClampedArray(m.buffer);
     this.gray = rgbaToGray(rgba, m.width, m.height, this.gray ?? undefined);
-    // Skip the detector only while the map itself carries the pose ('map' / 'marker+map'). Right
-    // after initialisation the pose is the marker's alone: a frame without it would be lost and
-    // the map would never be built (every other frame lost at detectEvery 2).
-    const fromMap = this.lastSource === 'map' || this.lastSource === 'marker+map';
-    const tracking = this.tracker.trackingState === 'tracking' && fromMap;
-    const runDet = !tracking || this.n % Math.max(1, this.detectEvery) === 0;
+    // Skip the detector only while the map itself carries a well-supported pose (see
+    // Tracker.detectorSkippable).
+    const runDet = !this.tracker.detectorSkippable || this.n % Math.max(1, this.detectEvery) === 0;
     this.n++;
     let markers: MarkerInput[] | null = null;
     let detectMs = 0;
@@ -289,7 +284,6 @@ export class WorkerCore {
       out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K: intrinsicsFromHfov(m.width, m.height), markers: null });
       out = { ...out, state: 'initializing', reasons: ['calibrating-focal'] };
     } else out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K, markers });
-    this.lastSource = out.state === 'tracking' || out.state === 'limited' ? out.source : null;
     const { camFromMap: _c, ...lite } = out;
     this.lastT = _c;
     const workerMs = this.now() - t0;

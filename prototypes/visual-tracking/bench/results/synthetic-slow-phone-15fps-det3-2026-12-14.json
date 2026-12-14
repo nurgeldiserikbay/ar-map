@@ -1,0 +1,5332 @@
+{
+ "synthetic": true,
+ "label": "",
+ "fps": 15,
+ "detectEvery": 3,
+ "trackerConfig": {},
+ "imu": null,
+ "node": "v22.23.5",
+ "ba": "ts",
+ "vision": "ts",
+ "results": [
+  {
+   "metrics": {
+    "scenario": "walk-1m",
+    "frames": 271,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.009563582489447355,
+    "ateMaxM": 0.026900627945116502,
+    "rotErrMeanDeg": 0.11481866726395627,
+    "rotErrP95Deg": 0.4021402727945161,
+    "rpeTransM": 0.005613940108126187,
+    "rpeRotDeg": 0.13713285299922323,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016079057817690954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019059990711587687,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.0253004389452572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.020851938889977602,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.006184922165892103,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005637777751509321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014825250066920425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0011374201146315324,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.0006207632150493705,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0002715787046108355,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0005866706927910969,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0015835202789100027,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 11.266666,
+      "trackedPathM": 2.2557650179399404,
+      "endErrM": 0.01043310097736248,
+      "scaleDrift": 0.0008895529453438744,
+      "errPerM": 0.004625083239782851,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.007883325445916098,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.008801821625964183,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.009239735262744303,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.007519789612349113,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.004807209204882387,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.010309150618790154,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.0053513498848110404,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.0056477237703953746,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.008760982924970477,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.0042342029263403745,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.0025540242990504717,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.0022520776399511076,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.0009263941917986801,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0014562393225080693,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.019043556442449133,
+      "driftDeg": 0.3614026068431882,
+      "pathM": 2.258526753235831,
+      "gapMs": 11400,
+      "accepted": true,
+      "trueErrBeforeM": 0.01043310097736248
+     }
+    ],
+    "frameMsP50": 14.985641999999643,
+    "frameMsP95": 38.15570899999875,
+    "frameMsMax": 80.938895,
+    "baRuns": 30,
+    "baMsP50": 8.485173000000941,
+    "baMsP95": 37.20667400000093,
+    "baMsMax": 56.510448999999426,
+    "kltMsP95": 18.36727400000018,
+    "poseMsP95": 1.3184280000004946,
+    "mapMsP95": 14.819671000000199,
+    "relocMsP95": 0.9184299999997165,
+    "throughputFps": 53.99778939147393,
+    "heapMaxMB": 122.93168640136719,
+    "noMarkerAteRmsM": 0.00961391320160055,
+    "noMarkerErrMaxM": 0.0253004389452572,
+    "noMarkerRotMeanDeg": 0.09342279936623152,
+    "recoveryMs": [],
+    "landmarksMax": 595,
+    "keyframesMax": 160,
+    "mapKBEst": 125.5078125,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 17.853359672,
+   "detectS": 1.963467776000013
+  },
+  {
+   "metrics": {
+    "scenario": "walk-3m",
+    "frames": 571,
+    "coverage": 0.9859894921190894,
+    "initialized": true,
+    "ateRmsM": 0.021639555299831813,
+    "ateMaxM": 0.10378043257248878,
+    "rotErrMeanDeg": 0.2936221694687543,
+    "rotErrP95Deg": 0.6807769715351037,
+    "rpeTransM": 0.007141608079494068,
+    "rpeRotDeg": 0.1548116441201204,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016079057817690954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019059990711587687,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.0253004389452572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.020851938889977602,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.006184922165892103,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005637777751509321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014825250066920425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0011374201146315324,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009994224523398279,
+      "endErrM": 0.0007291857389619499,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.00829003462757494,
+      "endErrM": 0.0009318680088502664,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008008168316416594,
+      "endErrM": 0.0009922308039848106,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008611541239843088,
+      "endErrM": 0.0019338092360435388,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 28,
+      "trackedPathM": 6.734766822951413,
+      "endErrM": 0.05859642751204398,
+      "scaleDrift": 0.014805186867417275,
+      "errPerM": 0.008700587422322211,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.01859469551661915,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.010028859409536857,
+      "endErrM": 0.01877398572604584,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008716396389651434,
+      "endErrM": 0.018034197829249112,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007979357909512935,
+      "endErrM": 0.018051002550743912,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007798464367691135,
+      "endErrM": 0.015637739457022713,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008075639408195855,
+      "endErrM": 0.015591328180511304,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008785709820719757,
+      "endErrM": 0.014304895313053945,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.012009666819257327,
+      "endErrM": 0.0017702469000574021,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.014419262716813853,
+      "endErrM": 0.0024407767373450335,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.015402178150345362,
+      "endErrM": 0.0043870679572006735,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.014823517963859528,
+      "endErrM": 0.004827119988307344,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.012633913419755253,
+      "endErrM": 0.0013605424178892496,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008811317813926774,
+      "endErrM": 0.0012312302554045398,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.003344465843912853,
+      "endErrM": 0.0017024171086412376,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 533.3329999999987,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.07166853050878477,
+      "driftDeg": 1.4816008593410963,
+      "pathM": 6.6336991135456875,
+      "gapMs": 28133.333,
+      "accepted": true,
+      "trueErrBeforeM": 0.05859642751204398
+     },
+     {
+      "driftM": 0.03729200425467218,
+      "driftDeg": 0.8172978488008694,
+      "pathM": 1.0555007209221783,
+      "gapMs": 3000,
+      "accepted": true,
+      "trueErrBeforeM": 0.02876441164071118
+     }
+    ],
+    "frameMsP50": 17.232940999994753,
+    "frameMsP95": 32.063233000000764,
+    "frameMsMax": 67.34616400000232,
+    "baRuns": 68,
+    "baMsP50": 5.654377999999269,
+    "baMsP95": 13.105391999997664,
+    "baMsMax": 39.947683999998844,
+    "kltMsP95": 18.221120999995037,
+    "poseMsP95": 1.4532360000011977,
+    "mapMsP95": 11.27445699999953,
+    "relocMsP95": 9.593542000002344,
+    "throughputFps": 51.185765815894705,
+    "heapMaxMB": 127.15061950683594,
+    "noMarkerAteRmsM": 0.021816118306166164,
+    "noMarkerErrMaxM": 0.05859642751204398,
+    "noMarkerRotMeanDeg": 0.28351620761961116,
+    "recoveryMs": [
+     533.3329999999987
+    ],
+    "landmarksMax": 1171,
+    "keyframesMax": 410,
+    "mapKBEst": 247.0078125,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 2,
+     "lost": 1,
+     "relocalized": 1,
+     "loop-closed": 1
+    },
+    "loops": [
+     {
+      "tS": 36.666667000000004,
+      "correctionM": 0.012349394096724971,
+      "correctionDeg": 0.29349080083200485,
+      "inliers": 74,
+      "pathM": 8.89240831884308,
+      "trueErrBeforeM": 0.015092328278134566,
+      "trueErrAfterM": 0.001845801702486635
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 44.61510810500008,
+   "detectS": 3.6293802189999225
+  },
+  {
+   "metrics": {
+    "scenario": "pure-rotation",
+    "frames": 233,
+    "coverage": 0.5536480686695279,
+    "initialized": true,
+    "ateRmsM": 0.012494294832013102,
+    "ateMaxM": 0.03551005141448705,
+    "rotErrMeanDeg": 0.2963497882635978,
+    "rotErrP95Deg": 0.5547057922871221,
+    "rpeTransM": 0.009436873474946237,
+    "rpeRotDeg": 0.26354728853026155,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01589355281207149,
+      "endErrM": 0.01622009730632444,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.018929022234561017,
+      "endErrM": 0.019691705141087115,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749394,
+      "endErrM": 0.011697487162752578,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020773259995940114,
+      "endErrM": 0.012000269318745182,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.019155645700305018,
+      "endErrM": 0.011819329275048423,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01582727164996346,
+      "endErrM": 0.01060696231843547,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.010782795621509418,
+      "endErrM": 0.00630970332509995,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.004019154313653063,
+      "endErrM": 0.0051883549010885285,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 4.440892098500626e-16,
+      "endErrM": 0.0034364744651644162,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 6.684427777288334e-16,
+      "endErrM": 0.003638511539695765,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 4.996003610813204e-16,
+      "endErrM": 0.005379500083423618,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 2.220446049250313e-16,
+      "endErrM": 0.006119285382842326,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 7.021666937153402e-16,
+      "endErrM": 0.0084781391153252,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 2.0666659999999997,
+      "trackedPathM": 1.726631776986643e-14,
+      "endErrM": 0.03551005141448705,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "lost"
+     }
+    ],
+    "losses": 2,
+    "recoveries": 2,
+    "meanRecoveryMs": 3466.6665000000003,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 12.652846999990288,
+    "frameMsP95": 21.87303500001144,
+    "frameMsMax": 42.791675000000396,
+    "baRuns": 5,
+    "baMsP50": 8.943125000005239,
+    "baMsP95": 29.292889999996987,
+    "baMsMax": 29.292889999996987,
+    "kltMsP95": 16.42054300000018,
+    "poseMsP95": 0.4466030000039609,
+    "mapMsP95": 4.553687000006903,
+    "relocMsP95": 13.24858200000017,
+    "throughputFps": 86.58927373371846,
+    "heapMaxMB": 148.36528778076172,
+    "noMarkerAteRmsM": 0.014767841992802065,
+    "noMarkerErrMaxM": 0.03551005141448705,
+    "noMarkerRotMeanDeg": 0.3228524882172814,
+    "recoveryMs": [
+     2000,
+     4933.3330000000005
+    ],
+    "landmarksMax": 173,
+    "keyframesMax": 26,
+    "mapKBEst": 36.4921875,
+    "events": {
+     "initialized": 1,
+     "lost": 2,
+     "relocalized": 2,
+     "marker-reacquired": 1
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 16.694770573999936,
+   "detectS": 2.942690514999995
+  },
+  {
+   "metrics": {
+    "scenario": "floor-only",
+    "frames": 271,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.024455603250806725,
+    "ateMaxM": 0.04233421338303956,
+    "rotErrMeanDeg": 0.371972838994592,
+    "rotErrP95Deg": 0.6902592526578505,
+    "rpeTransM": 0.008870872877929181,
+    "rpeRotDeg": 0.18858188264754347,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0021782302646688218,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007681709415230335,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01245784775109499,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016874952369294507,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019948052010439636,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.027201121552095354,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.022232835593618817,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.0066922829609910445,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005808067622986651,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0007318986742301382,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0014034860640169376,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.0009837049238748856,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0009678079936755471,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0014760988126247953,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0018503152362085264,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 11.266666,
+      "trackedPathM": 2.2557650179399404,
+      "endErrM": 0.015010111437833732,
+      "scaleDrift": 0.019658396464351413,
+      "errPerM": 0.006654111274206033,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.010531832398108629,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.01001529764016764,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.009604972839846314,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.00750621640698229,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.004386039436800944,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.0076628768581487134,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.0029498709142872443,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.004395954483616268,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.006933020210181208,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.003934869927215111,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.001919694532244752,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.0006656958409121099,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.0009685549067748695,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0021371153278405674,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.01620152785657254,
+      "driftDeg": 0.300045952093866,
+      "pathM": 2.2196778502819443,
+      "gapMs": 11400,
+      "accepted": true,
+      "trueErrBeforeM": 0.015010111437833732
+     }
+    ],
+    "frameMsP50": 14.375460000010207,
+    "frameMsP95": 25.59456599999976,
+    "frameMsMax": 40.18405799999891,
+    "baRuns": 26,
+    "baMsP50": 4.823596999995061,
+    "baMsP95": 8.765897999997833,
+    "baMsMax": 14.686955000011949,
+    "kltMsP95": 14.185310999993817,
+    "poseMsP95": 0.87794199999189,
+    "mapMsP95": 8.484045000004699,
+    "relocMsP95": 5.209056000006967,
+    "throughputFps": 62.968190131684445,
+    "heapMaxMB": 117.76456451416016,
+    "noMarkerAteRmsM": 0.026381881159347212,
+    "noMarkerErrMaxM": 0.04233421338303956,
+    "noMarkerRotMeanDeg": 0.40038912505234964,
+    "recoveryMs": [],
+    "landmarksMax": 598,
+    "keyframesMax": 166,
+    "mapKBEst": 126.140625,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1,
+     "loop-rejected": 1
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 18.275716141000217,
+   "detectS": 1.2256795459999847
+  },
+  {
+   "metrics": {
+    "scenario": "low-texture",
+    "frames": 271,
+    "coverage": 0.3874538745387454,
+    "initialized": true,
+    "ateRmsM": 0.019021866146936454,
+    "ateMaxM": 0.08545556185330869,
+    "rotErrMeanDeg": 0.4323592927857312,
+    "rotErrP95Deg": 1.276892984128855,
+    "rpeTransM": 0.02205257060901366,
+    "rpeRotDeg": 0.7684452045114084,
+    "excursions": [],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 11066.667,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 0.18763400000170805,
+    "frameMsP95": 4.773832999984734,
+    "frameMsMax": 6.9921720000274945,
+    "baRuns": 0,
+    "baMsP50": null,
+    "baMsP95": null,
+    "baMsMax": null,
+    "kltMsP95": 0.9529850000108127,
+    "poseMsP95": 0.13321599998744205,
+    "mapMsP95": 3.499333999992814,
+    "relocMsP95": 0,
+    "throughputFps": 632.2545080562401,
+    "heapMaxMB": 107.904052734375,
+    "noMarkerAteRmsM": null,
+    "noMarkerErrMaxM": null,
+    "noMarkerRotMeanDeg": null,
+    "recoveryMs": [
+     11066.667
+    ],
+    "landmarksMax": 26,
+    "keyframesMax": 17,
+    "mapKBEst": 5.484375,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 16.148473297000077,
+   "detectS": 2.03842122499994
+  },
+  {
+   "metrics": {
+    "scenario": "motion-blur",
+    "frames": 271,
+    "coverage": 0.948339483394834,
+    "initialized": true,
+    "ateRmsM": 0.015916613321603254,
+    "ateMaxM": 0.053997631045554134,
+    "rotErrMeanDeg": 0.22043832166550914,
+    "rotErrP95Deg": 0.5561356516190303,
+    "rpeTransM": 0.009091275511355296,
+    "rpeRotDeg": 0.19185035577017365,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016079057817690954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019059990711587687,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.0253004389452572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.020851938889977602,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.006184922165892103,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005637777751509321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014825250066920425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0011374201146315324,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.0006207632150493705,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0002715787046108355,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0005866706927910969,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0015835202789100027,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 4.866666000000001,
+      "trackedPathM": 1.1868265134203555,
+      "endErrM": 0.007643530491728171,
+      "scaleDrift": 0.002532144194800856,
+      "errPerM": 0.0064403098559873105,
+      "endedBy": "lost"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.005919708083421198,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.0069317228353247065,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.0029361619402050653,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.003858988947853855,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.0010811568279562303,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.008849511452704843,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.004823537145594719,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.005185264224632932,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.008269736005254557,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.004500660940762934,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.0029712233548992153,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.0008492168929640078,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.0010533476040531912,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0017377722954218437,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 933.3330000000005,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.01914896060077518,
+      "driftDeg": 0.3763815700376112,
+      "pathM": 2.3320657928001722,
+      "gapMs": 11400,
+      "accepted": true,
+      "trueErrBeforeM": 0.010075921504917408
+     }
+    ],
+    "frameMsP50": 14.58337800001027,
+    "frameMsP95": 24.453665999986697,
+    "frameMsMax": 35.278206999995746,
+    "baRuns": 24,
+    "baMsP50": 3.5529260000039358,
+    "baMsP95": 8.093636999983573,
+    "baMsMax": 9.846970999991754,
+    "kltMsP95": 15.59497599999304,
+    "poseMsP95": 0.8586099999956787,
+    "mapMsP95": 8.033780000027036,
+    "relocMsP95": 3.2369239999970887,
+    "throughputFps": 65.81719369654762,
+    "heapMaxMB": 128.94573974609375,
+    "noMarkerAteRmsM": 0.017001127547134166,
+    "noMarkerErrMaxM": 0.053997631045554134,
+    "noMarkerRotMeanDeg": 0.22357904006739976,
+    "recoveryMs": [
+     933.3330000000005
+    ],
+    "landmarksMax": 617,
+    "keyframesMax": 150,
+    "mapKBEst": 130.1484375,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 2,
+     "loop-closed": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [
+     {
+      "tS": 14.866667,
+      "correctionM": 0.017113734492234883,
+      "correctionDeg": 0.2663793997524903,
+      "inliers": 52,
+      "pathM": 2.8712974935067526,
+      "trueErrBeforeM": 0.023711666580795064,
+      "trueErrAfterM": 0.00839716996937314
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 21.1921694030003,
+   "detectS": 2.2649242690001263
+  },
+  {
+   "metrics": {
+    "scenario": "dynamic-object",
+    "frames": 271,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.010391625387436404,
+    "ateMaxM": 0.02576228735285554,
+    "rotErrMeanDeg": 0.12778465451905938,
+    "rotErrP95Deg": 0.37589655272907124,
+    "rpeTransM": 0.005988591014368517,
+    "rpeRotDeg": 0.13901907448508127,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0015812168513467356,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.0075579874398239745,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.010638938147455231,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.014290967543863284,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.01756590061661651,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.024171110883865605,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.018745276213438734,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.0047066007161290675,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.004515866333873359,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014840551803037587,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0012115734169129396,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.0008990928670366146,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0007622987666688316,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0014777988609427464,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0016514377375872148,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 11.266666,
+      "trackedPathM": 2.2557650179399404,
+      "endErrM": 0.004326648213506234,
+      "scaleDrift": 0.0026308728070598697,
+      "errPerM": 0.0019180403007834172,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.008057750789213128,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.008046226374404206,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.00876421336184871,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.0037927781160126367,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.001770661860800829,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.009562638176555893,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.005178779623327404,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.004979934024492194,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.008236479043731997,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.004565089281175976,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.0027231313911015497,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.0018497455357449459,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.001062090227567282,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0009155324546666904,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.01427370503100585,
+      "driftDeg": 0.33831841956452424,
+      "pathM": 2.2664651773962983,
+      "gapMs": 11400,
+      "accepted": true,
+      "trueErrBeforeM": 0.004326648213506234
+     }
+    ],
+    "frameMsP50": 15.052590999985114,
+    "frameMsP95": 27.693906000000425,
+    "frameMsMax": 46.54322600000887,
+    "baRuns": 30,
+    "baMsP50": 4.6941830000141636,
+    "baMsP95": 12.661435999994865,
+    "baMsMax": 13.052274999994552,
+    "kltMsP95": 14.049873000010848,
+    "poseMsP95": 1.2269450000021607,
+    "mapMsP95": 9.038243999995757,
+    "relocMsP95": 0.3033280000090599,
+    "throughputFps": 61.364466316504966,
+    "heapMaxMB": 116.54292297363281,
+    "noMarkerAteRmsM": 0.010693852407238925,
+    "noMarkerErrMaxM": 0.024171110883865605,
+    "noMarkerRotMeanDeg": 0.11192040976288382,
+    "recoveryMs": [],
+    "landmarksMax": 610,
+    "keyframesMax": 153,
+    "mapKBEst": 128.671875,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 24.270466257999942,
+   "detectS": 2.1604839539998792
+  },
+  {
+   "metrics": {
+    "scenario": "interruption",
+    "frames": 248,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.027420100787965005,
+    "ateMaxM": 0.05629734595780122,
+    "rotErrMeanDeg": 0.3320255769909778,
+    "rotErrP95Deg": 0.8125375845153576,
+    "rpeTransM": 0.010549057137872108,
+    "rpeRotDeg": 0.21274371055942548,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016079057817690954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019059990711587687,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.0253004389452572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.020851938889977602,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.006184922165892103,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005637777751509321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014825250066920425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0011374201146315324,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.0006207632150493705,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0002715787046108355,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0005866706927910969,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0015835202789100027,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 11.133333,
+      "trackedPathM": 2.2098990803243455,
+      "endErrM": 0.010198272123761343,
+      "scaleDrift": 0.07266600023370917,
+      "errPerM": 0.004614813506445077,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.022471618434793283,
+      "endErrM": 0.012656325258013445,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.008539864105308492,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.0025038005543967967,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.006020568099592481,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.0021162918122434753,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.0065033665803223345,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.0028771744203986193,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.003874800107776654,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.008013977324091053,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.004676979827134185,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.0016103556883616213,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.000797880871035539,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.0009120015349949372,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0013359234301842846,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.025835598297793378,
+      "driftDeg": 0.4324812605268196,
+      "pathM": 2.1091701714178583,
+      "gapMs": 11266.667,
+      "accepted": true,
+      "trueErrBeforeM": 0.010198272123761343
+     }
+    ],
+    "frameMsP50": 14.153772999998182,
+    "frameMsP95": 20.823627000005217,
+    "frameMsMax": 43.49851099998341,
+    "baRuns": 17,
+    "baMsP50": 3.7712400000018533,
+    "baMsP95": 7.596003999991808,
+    "baMsMax": 7.596003999991808,
+    "kltMsP95": 14.773362000007182,
+    "poseMsP95": 0.7207770000095479,
+    "mapMsP95": 6.7180609999923036,
+    "relocMsP95": 0.18210899998666719,
+    "throughputFps": 69.01775262499343,
+    "heapMaxMB": 131.36145782470703,
+    "noMarkerAteRmsM": 0.029984503015141696,
+    "noMarkerErrMaxM": 0.05629734595780122,
+    "noMarkerRotMeanDeg": 0.35742159583129973,
+    "recoveryMs": [],
+    "landmarksMax": 539,
+    "keyframesMax": 108,
+    "mapKBEst": 113.6953125,
+    "events": {
+     "initialized": 1,
+     "frame-gap": 1,
+     "relocalized": 1,
+     "loop-rejected": 1,
+     "loop-closed": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [
+     {
+      "tS": 14.866667,
+      "correctionM": 0.0447040716354633,
+      "correctionDeg": 0.527214612901524,
+      "inliers": 53,
+      "pathM": 2.689919070869575,
+      "trueErrBeforeM": 0.030877166497864126,
+      "trueErrAfterM": 0.005115303071548367
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 17.417283932999677,
+   "detectS": 2.38883573800014
+  },
+  {
+   "metrics": {
+    "scenario": "repeated-frames",
+    "frames": 271,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.03077716793829763,
+    "ateMaxM": 0.06132155841395185,
+    "rotErrMeanDeg": 0.576122605630386,
+    "rotErrP95Deg": 1.0370751891446641,
+    "rpeTransM": 0.012869463863901889,
+    "rpeRotDeg": 0.3529940839062184,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.002379507595997044,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.00742367748680899,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01095562330628344,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.015135129590947692,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.01865586095167776,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.02633363677893751,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.02130337558988966,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.0027762000911739845,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.0029768298340254224,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0016942718902799197,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.012307131690785244,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.001060692084044487,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0010397743894200676,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0007991092093430345,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0030252491769935095,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 11.133333,
+      "trackedPathM": 2.2359103015080826,
+      "endErrM": 0.026960348520875203,
+      "scaleDrift": 0.0035522099190128387,
+      "errPerM": 0.012057884657846478,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.011573216445620173,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.010520367569626727,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.00603535504538441,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.001653319847554041,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.01541764848538361,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.007489582282781856,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.0027803603198750574,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.0033685810762450036,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.006630335253960972,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.0031972345844371425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.0019163822818208268,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.002277901165162596,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.0028475273540727788,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0015283628377676486,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.029595472330354068,
+      "driftDeg": 0.5292421593565223,
+      "pathM": 2.242676532890273,
+      "gapMs": 11266.667,
+      "accepted": true,
+      "trueErrBeforeM": 0.026960348520875203
+     }
+    ],
+    "frameMsP50": 15.27217599999858,
+    "frameMsP95": 30.418080999981612,
+    "frameMsMax": 41.529827999998815,
+    "baRuns": 26,
+    "baMsP50": 4.437188999989303,
+    "baMsP95": 11.563762000005227,
+    "baMsMax": 15.29991699999664,
+    "kltMsP95": 17.18631099999766,
+    "poseMsP95": 1.071250000008149,
+    "mapMsP95": 8.777367000002414,
+    "relocMsP95": 9.897437000006903,
+    "throughputFps": 59.47963050828697,
+    "heapMaxMB": 133.30845642089844,
+    "noMarkerAteRmsM": 0.03336791576030304,
+    "noMarkerErrMaxM": 0.06132155841395185,
+    "noMarkerRotMeanDeg": 0.6382950181257935,
+    "recoveryMs": [],
+    "landmarksMax": 629,
+    "keyframesMax": 149,
+    "mapKBEst": 132.6796875,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 17.783842916999884,
+   "detectS": 2.1364485409999907
+  },
+  {
+   "metrics": {
+    "scenario": "room-loop",
+    "frames": 535,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.06793920352200655,
+    "ateMaxM": 0.1437581783431966,
+    "rotErrMeanDeg": 1.6020787006171096,
+    "rotErrP95Deg": 3.020106364624488,
+    "rpeTransM": 0.013777803620056631,
+    "rpeRotDeg": 0.23695970983273612,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015760842139835984,
+      "endErrM": 0.01608127929416552,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016275812124830605,
+      "endErrM": 0.019049546870791897,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01666277932616264,
+      "endErrM": 0.013266091971461195,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01671538347679671,
+      "endErrM": 0.010610525990933272,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016436835158713282,
+      "endErrM": 0.002744307026735431,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583361137472888,
+      "endErrM": 0.0017326978676836353,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014917177320360988,
+      "endErrM": 0.0055499210934948666,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01370773123874724,
+      "endErrM": 0.00610191369017572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012850149540238583,
+      "endErrM": 0.006373368670842823,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012562578718317403,
+      "endErrM": 0.004977733139791121,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012226885366688126,
+      "endErrM": 0.00476117107612912,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.011769363260812746,
+      "endErrM": 0.0061738708358924635,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.011135394163066225,
+      "endErrM": 0.005416737110804699,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999971,
+      "trackedPathM": 0.01028628119500477,
+      "endErrM": 0.005305805388534303,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999925,
+      "trackedPathM": 0.009196833329899312,
+      "endErrM": 0.006982215659163888,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999925,
+      "trackedPathM": 0.007908154792503657,
+      "endErrM": 0.005433840618406836,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 27.666665999999996,
+      "trackedPathM": 10.637955333629076,
+      "endErrM": 0.04894874074604426,
+      "scaleDrift": 0.0023392314323371632,
+      "errPerM": 0.004601329786684269,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.04957580799896394,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.05007867806679934,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0058895209149920115,
+      "endErrM": 0.0433128913040556,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.004830702679826085,
+      "endErrM": 0.03160674500613956,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.013276859571638551,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.003966722317398195,
+      "endErrM": 0.012914958134414086,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0040266138321353945,
+      "endErrM": 0.009202801526865364,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.004539033768278057,
+      "endErrM": 0.008758273044985547,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.00569571435757221,
+      "endErrM": 0.008248012014129039,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.00752951312273846,
+      "endErrM": 0.008627329683546913,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008634744465516228,
+      "endErrM": 0.00593673630202683,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008930479677546418,
+      "endErrM": 0.005603973925745053,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008401900797826534,
+      "endErrM": 0.0076508757000133985,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007042912485818124,
+      "endErrM": 0.007278089982619037,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.004850555834278748,
+      "endErrM": 0.008926232649022635,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0018232231001749546,
+      "endErrM": 0.009143580257627092,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.054308839502870694,
+      "driftDeg": 0.871781459877599,
+      "pathM": 10.57177321877682,
+      "gapMs": 27800,
+      "accepted": true,
+      "trueErrBeforeM": 0.04894874074604426
+     }
+    ],
+    "frameMsP50": 17.90752700000303,
+    "frameMsP95": 39.28230300004361,
+    "frameMsMax": 62.06729000003543,
+    "baRuns": 94,
+    "baMsP50": 5.728110000025481,
+    "baMsP95": 11.68276599998353,
+    "baMsMax": 13.691255999961868,
+    "kltMsP95": 18.94650699995691,
+    "poseMsP95": 2.3334020000183955,
+    "mapMsP95": 12.735358999983873,
+    "relocMsP95": 9.706034999981057,
+    "throughputFps": 47.875570195368496,
+    "heapMaxMB": 149.20194244384766,
+    "noMarkerAteRmsM": 0.07142716223517952,
+    "noMarkerErrMaxM": 0.1437581783431966,
+    "noMarkerRotMeanDeg": 1.7461591515843191,
+    "recoveryMs": [],
+    "landmarksMax": 1185,
+    "keyframesMax": 367,
+    "mapKBEst": 249.9609375,
+    "events": {
+     "initialized": 1,
+     "loop-closed": 2,
+     "marker-reacquired": 1
+    },
+    "loops": [
+     {
+      "tS": 28.733333,
+      "correctionM": 0.1270375754640541,
+      "correctionDeg": 2.688298712417183,
+      "inliers": 85,
+      "pathM": 9.623829661743482,
+      "trueErrBeforeM": 0.14236373582160053,
+      "trueErrAfterM": 0.02184402162637127
+     },
+     {
+      "tS": 34.866667,
+      "correctionM": 0.01003371020895297,
+      "correctionDeg": 0.30745278528392267,
+      "inliers": 94,
+      "pathM": 11.887003262671387,
+      "trueErrBeforeM": 0.004428757554315889,
+      "trueErrAfterM": 0.007585332757951796
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 42.07397134700115,
+   "detectS": 8.022647833000287
+  },
+  {
+   "metrics": {
+    "scenario": "room-scan",
+    "frames": 916,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.03651136374350303,
+    "ateMaxM": 0.09857371900886999,
+    "rotErrMeanDeg": 0.21841025025556393,
+    "rotErrP95Deg": 0.52124660983619,
+    "rpeTransM": 0.010871650911767616,
+    "rpeRotDeg": 0.11545227010460483,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016079057817690954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019059990711587687,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.0253004389452572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.020851938889977602,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.006184922165892103,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005637777751509321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014825250066920425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0011374201146315324,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009994224523398279,
+      "endErrM": 0.0007291857389619499,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.00829003462757494,
+      "endErrM": 0.0009318680088502664,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008008168316416594,
+      "endErrM": 0.0009922308039848106,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008611541239843088,
+      "endErrM": 0.0019338092360435388,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 53.266666,
+      "trackedPathM": 10.79666790844214,
+      "endErrM": 0.06792826187078167,
+      "scaleDrift": 0.013656945453455083,
+      "errPerM": 0.006291595003831427,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.06572277178846336,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.010573275903548422,
+      "endErrM": 0.08201925738038426,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009934619608315915,
+      "endErrM": 0.08736098917565233,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009376379647505474,
+      "endErrM": 0.08940433437843694,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.00888552405984948,
+      "endErrM": 0.0943821633809301,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008460812602197448,
+      "endErrM": 0.012326681448345075,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008116474217933196,
+      "endErrM": 0.011006583450483724,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007884912062267711,
+      "endErrM": 0.011448763977912944,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007816326435288616,
+      "endErrM": 0.014881744743753488,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.00823189834589946,
+      "endErrM": 0.02172688945181128,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008824503749594982,
+      "endErrM": 0.02817794849561638,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009142592076834261,
+      "endErrM": 0.03922709911473551,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009135618246599805,
+      "endErrM": 0.05429104547323279,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008775788227800134,
+      "endErrM": 0.05761292090840032,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008046850607424529,
+      "endErrM": 0.06606007862278482,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0069387720660532065,
+      "endErrM": 0.06935025582336944,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.005445063661561847,
+      "endErrM": 0.06953576988818959,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0035613601586612234,
+      "endErrM": 0.07450010314637827,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0012846250380326265,
+      "endErrM": 0.07556871010034218,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.07756178863868982,
+      "driftDeg": 0.4923527894636078,
+      "pathM": 10.530561282408291,
+      "gapMs": 53400,
+      "accepted": true,
+      "trueErrBeforeM": 0.06792826187078167
+     }
+    ],
+    "frameMsP50": 15.324609000002965,
+    "frameMsP95": 34.686800999974366,
+    "frameMsMax": 58.73697899997933,
+    "baRuns": 100,
+    "baMsP50": 5.067871999985073,
+    "baMsP95": 10.339617000019643,
+    "baMsMax": 14.0886429999955,
+    "kltMsP95": 16.589982000004966,
+    "poseMsP95": 1.1218380000209436,
+    "mapMsP95": 8.836484999977984,
+    "relocMsP95": 18.919280000030994,
+    "throughputFps": 55.37606206056839,
+    "heapMaxMB": 138.18605041503906,
+    "noMarkerAteRmsM": 0.03626998812768007,
+    "noMarkerErrMaxM": 0.0943821633809301,
+    "noMarkerRotMeanDeg": 0.19853692979931267,
+    "recoveryMs": [],
+    "landmarksMax": 1485,
+    "keyframesMax": 590,
+    "mapKBEst": 313.2421875,
+    "events": {
+     "initialized": 1,
+     "loop-rejected": 4,
+     "loop-closed": 3,
+     "marker-reacquired": 1
+    },
+    "loops": [
+     {
+      "tS": 38.333332999999996,
+      "correctionM": 0.054893279264244595,
+      "correctionDeg": 0.28725800874713786,
+      "inliers": 43,
+      "pathM": 6.474918549835029,
+      "trueErrBeforeM": 0.06941282455931723,
+      "trueErrAfterM": 0.0368555330818527
+     },
+     {
+      "tS": 52.066667,
+      "correctionM": 0.0671015860568575,
+      "correctionDeg": 0.12934180185866362,
+      "inliers": 33,
+      "pathM": 10.19402706483486,
+      "trueErrBeforeM": 0.0646230731931611,
+      "trueErrAfterM": 0.013534549745113764
+     },
+     {
+      "tS": 58.266667,
+      "correctionM": 0.1057973706460333,
+      "correctionDeg": 0.8163169777505437,
+      "inliers": 78,
+      "pathM": 12.132292916540647,
+      "trueErrBeforeM": 0.09857371900886999,
+      "trueErrAfterM": 0.007991536474912764
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 65.82650488800037,
+   "detectS": 5.108684902000706
+  },
+  {
+   "metrics": {
+    "scenario": "large-area",
+    "frames": 728,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.07799706588087794,
+    "ateMaxM": 0.14752776587321226,
+    "rotErrMeanDeg": 0.35224283090796416,
+    "rotErrP95Deg": 1.4833116028258309,
+    "rpeTransM": 0.016859519534518867,
+    "rpeRotDeg": 0.18005024015212207,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0027223678258126035,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.006843722397657342,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.011533187841634106,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015773065847246692,
+      "endErrM": 0.015176923776421804,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016501922787358254,
+      "endErrM": 0.01872360050643864,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016976008288085653,
+      "endErrM": 0.024718328473289294,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016990539741055303,
+      "endErrM": 0.0206046846923242,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016584884777907982,
+      "endErrM": 0.005050335607555795,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.0158333804989681,
+      "endErrM": 0.004783234066154321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014868397182569638,
+      "endErrM": 0.001547680058963948,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.0139198950621871,
+      "endErrM": 0.0011573490600007227,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01255239164594371,
+      "endErrM": 0.0009795045620868865,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.011410574811768735,
+      "endErrM": 0.0020293864314091473,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.011475735375132756,
+      "endErrM": 0.0019189447896415445,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012636652373990672,
+      "endErrM": 0.003985798092302025,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 32.4,
+      "trackedPathM": 13.92503859617935,
+      "endErrM": 0.05249733978165086,
+      "scaleDrift": 0.02154035195833337,
+      "errPerM": 0.0037699959981478755,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.03835413687944615,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.036579152877420036,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.03484974108987327,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.03226746330195175,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 8.066665999999998,
+      "trackedPathM": 3.2928188281056268,
+      "endErrM": 0.14752776587321226,
+      "scaleDrift": 0.043161781387818454,
+      "errPerM": 0.04480287971327157,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007522875601712702,
+      "endErrM": 0.040980491611723485,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.04615725454066314,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0070634861361548295,
+      "endErrM": 0.07000529177309082,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008883245261961409,
+      "endErrM": 0.06664703457040783,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009562917366779382,
+      "endErrM": 0.06744745281387976,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009031088225935313,
+      "endErrM": 0.0714149908086906,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007264638837074024,
+      "endErrM": 0.057619481140487545,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0042539195846308005,
+      "endErrM": 0.04212053979871857,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.03946005406449143,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "end"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.09419412632574033,
+      "driftDeg": 0.5248190351267482,
+      "pathM": 13.630902637644152,
+      "gapMs": 32533.333,
+      "accepted": true,
+      "trueErrBeforeM": 0.05249733978165086
+     },
+     {
+      "driftM": 0.15890053418396063,
+      "driftDeg": 1.6129969684144865,
+      "pathM": 3.177249554634711,
+      "gapMs": 8200,
+      "accepted": true,
+      "trueErrBeforeM": 0.14752776587321226
+     }
+    ],
+    "frameMsP50": 19.52295499999309,
+    "frameMsP95": 40.76013100001728,
+    "frameMsMax": 66.06164400000125,
+    "baRuns": 149,
+    "baMsP50": 5.228690000018105,
+    "baMsP95": 13.675281999981962,
+    "baMsMax": 34.47428000002401,
+    "kltMsP95": 20.32303500000853,
+    "poseMsP95": 1.8088409999618307,
+    "mapMsP95": 13.595295999955852,
+    "relocMsP95": 15.648741999990307,
+    "throughputFps": 45.43880360716842,
+    "heapMaxMB": 167.92420196533203,
+    "noMarkerAteRmsM": 0.08095066071244267,
+    "noMarkerErrMaxM": 0.14752776587321226,
+    "noMarkerRotMeanDeg": 0.2829524424247091,
+    "recoveryMs": [],
+    "landmarksMax": 1433,
+    "keyframesMax": 522,
+    "mapKBEst": 302.2734375,
+    "events": {
+     "initialized": 1,
+     "marker-reacquired": 2,
+     "loop-rejected": 2
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 58.70668236600072,
+   "detectS": 10.545483662999002
+  },
+  {
+   "metrics": {
+    "scenario": "street",
+    "frames": 698,
+    "coverage": 0.5415472779369628,
+    "initialized": true,
+    "ateRmsM": 0.11229161927253416,
+    "ateMaxM": 0.3634946052655731,
+    "rotErrMeanDeg": 0.5467126950796506,
+    "rotErrP95Deg": 1.3332369259596752,
+    "rpeTransM": 0.022539730985793795,
+    "rpeRotDeg": 0.177075678766869,
+    "excursions": [
+     {
+      "trackedS": 0.06666600000000006,
+      "trackedPathM": 0.01078279562150955,
+      "endErrM": 0.001017639198169313,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.066666,
+      "trackedPathM": 0.015827271649963674,
+      "endErrM": 0.0008684703611386284,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.019155645700305018,
+      "endErrM": 0.0014536179085125698,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0009666283606104304,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.003867065849439122,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.007047043721058737,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015773213660072272,
+      "endErrM": 0.00855433752878492,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016512047676958578,
+      "endErrM": 0.009217880554449597,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016985827617002475,
+      "endErrM": 0.011514788508649995,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016975583212089782,
+      "endErrM": 0.007419910654256215,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016544212614661234,
+      "endErrM": 0.0057207917466014,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583358600936349,
+      "endErrM": 0.005671842325741948,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015105058503951874,
+      "endErrM": 0.003616315495109954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014783958406078549,
+      "endErrM": 0.0032405696482764672,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.013830068006632527,
+      "endErrM": 0.0032629780143657574,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012536267492764916,
+      "endErrM": 0.005130791181556661,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01270779529577902,
+      "endErrM": 0.003863924433027582,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 17.6,
+      "trackedPathM": 13.97232934144594,
+      "endErrM": 0.3634946052655731,
+      "scaleDrift": 0.04786680822892264,
+      "errPerM": 0.02601531901966723,
+      "endedBy": "lost"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.019035809920457943,
+      "endErrM": 0.01123523197076024,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.015526000475882793,
+      "endErrM": 0.009190287470361378,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.011706132316468446,
+      "endErrM": 0.011156215539467242,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.008537784436698852,
+      "endErrM": 0.006258586766281907,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.006014559803363069,
+      "endErrM": 0.0025281306605492966,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.004110178103800401,
+      "endErrM": 0.0009427444767831564,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0027468484744904787,
+      "endErrM": 0.0020867311755827654,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0017618901539821889,
+      "endErrM": 0.002036817277963074,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0010120644996166326,
+      "endErrM": 0.002096795380224444,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0011125099691483243,
+      "endErrM": 0.0031893816127853214,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0024811080440676225,
+      "endErrM": 0.0028120076439115665,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.004450821102323942,
+      "endErrM": 0.0026213978459691347,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007063486136154968,
+      "endErrM": 0.0034906706260313452,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.00888324526196152,
+      "endErrM": 0.002711465252668735,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0095629173667792,
+      "endErrM": 0.0029307006309274458,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009031088225935235,
+      "endErrM": 0.0026748854617318686,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007264638837074135,
+      "endErrM": 0.003583100585881054,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.004253919584630877,
+      "endErrM": 0.0035040473534618095,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.003316630092628938,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "end"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 21333.334000000003,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 13.606330000038724,
+    "frameMsP95": 30.090291000029538,
+    "frameMsMax": 47.45460399996955,
+    "baRuns": 107,
+    "baMsP50": 4.622051000013016,
+    "baMsP95": 10.766177000012249,
+    "baMsMax": 24.55175500002224,
+    "kltMsP95": 18.67354200000409,
+    "poseMsP95": 1.4136150000849739,
+    "mapMsP95": 10.978280999930575,
+    "relocMsP95": 11.723534999997355,
+    "throughputFps": 74.97846473745916,
+    "heapMaxMB": 169.61962127685547,
+    "noMarkerAteRmsM": 0.11908646291136211,
+    "noMarkerErrMaxM": 0.3634946052655731,
+    "noMarkerRotMeanDeg": 0.5967184656984594,
+    "recoveryMs": [
+     21333.334000000003
+    ],
+    "landmarksMax": 720,
+    "keyframesMax": 261,
+    "mapKBEst": 151.875,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 1,
+     "drifting-map-dropped": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "renderS": 77.38194907099759,
+   "detectS": 9.912063190999673
+  },
+  {
+   "metrics": {
+    "scenario": "fast-turn",
+    "frames": 271,
+    "coverage": 0.955719557195572,
+    "initialized": true,
+    "ateRmsM": 0.010412436251900647,
+    "ateMaxM": 0.02881454581957081,
+    "rotErrMeanDeg": 0.18113110676970956,
+    "rotErrP95Deg": 0.4592070510849481,
+    "rpeTransM": 0.007828598223104524,
+    "rpeRotDeg": 0.18079225844550834,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016079057817690954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019059990711587687,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.0253004389452572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.020851938889977602,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.006184922165892103,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005637777751509321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014825250066920425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0011374201146315324,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.0006207632150493705,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0002715787046108355,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0005866706927910969,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0015835202789100027,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 4.733333000000001,
+      "trackedPathM": 1.1427856954683935,
+      "endErrM": 0.009885402754248375,
+      "scaleDrift": 0.004228500171830185,
+      "errPerM": 0.008650268194157476,
+      "endedBy": "lost"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.002904992507393196,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.003603481111087868,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.002716349656704588,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.0033289010888959895,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.0011774972669511175,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.00990902950725771,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.006058618418690553,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.005225683643128784,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.008102335403442969,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.0035221547987644847,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.0021279592985778556,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.001535240962282555,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.00042489699686583865,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0009800668571739992,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 2,
+    "recoveries": 2,
+    "meanRecoveryMs": 399.9995000000008,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.015885010566922812,
+      "driftDeg": 0.38112129438275405,
+      "pathM": 2.040935027022558,
+      "gapMs": 11400,
+      "accepted": true,
+      "trueErrBeforeM": 0.005888063744270482
+     }
+    ],
+    "frameMsP50": 15.135104999993928,
+    "frameMsP95": 28.01035600004252,
+    "frameMsMax": 41.15285300009418,
+    "baRuns": 23,
+    "baMsP50": 4.176181999966502,
+    "baMsP95": 12.920106000034139,
+    "baMsMax": 15.037186000030488,
+    "kltMsP95": 18.066452999948524,
+    "poseMsP95": 0.6865550000220537,
+    "mapMsP95": 8.37676100002136,
+    "relocMsP95": 8.898209000006318,
+    "throughputFps": 61.48046515016637,
+    "heapMaxMB": 130.0118865966797,
+    "noMarkerAteRmsM": 0.010694859078159102,
+    "noMarkerErrMaxM": 0.02881454581957081,
+    "noMarkerRotMeanDeg": 0.17697610506279363,
+    "recoveryMs": [
+     533.3330000000005,
+     266.6660000000011
+    ],
+    "landmarksMax": 606,
+    "keyframesMax": 134,
+    "mapKBEst": 127.828125,
+    "events": {
+     "initialized": 1,
+     "lost": 2,
+     "relocalized": 7,
+     "loop-closed": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [
+     {
+      "tS": 14.8,
+      "correctionM": 0.016360758477387095,
+      "correctionDeg": 0.32221230992584265,
+      "inliers": 58,
+      "pathM": 2.5547064525871024,
+      "trueErrBeforeM": 0.014830908705296894,
+      "trueErrAfterM": 0.007561654834393842
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 20.39851165299979,
+   "detectS": 2.5342001490007386
+  },
+  {
+   "metrics": {
+    "scenario": "occlusion",
+    "frames": 271,
+    "coverage": 0.933579335793358,
+    "initialized": true,
+    "ateRmsM": 0.013224250022154351,
+    "ateMaxM": 0.03772577773360884,
+    "rotErrMeanDeg": 0.20629232850218887,
+    "rotErrP95Deg": 0.5561356516190303,
+    "rpeTransM": 0.0085908932643222,
+    "rpeRotDeg": 0.1896537435762073,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016079057817690954,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.019059990711587687,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.0253004389452572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.020851938889977602,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.006184922165892103,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005637777751509321,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0014825250066920425,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0011374201146315324,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.0006207632150493705,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0002715787046108355,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0005866706927910969,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0015835202789100027,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 4.666666000000001,
+      "trackedPathM": 1.1472340003192327,
+      "endErrM": 0.010278962197985336,
+      "scaleDrift": 0.006855673641675719,
+      "errPerM": 0.008959778210134184,
+      "endedBy": "lost"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.005845554594455587,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.006780486900129058,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.0033226192605807616,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.0023610815253815648,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.0017042557966670412,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.009511906696500592,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.005509329577792428,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.004974780634211283,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.00823110937300086,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.0041830771063797855,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.003251762350126251,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.0011067842567622581,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.000797906675957316,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0012064731732634119,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 1,
+    "recoveries": 1,
+    "meanRecoveryMs": 1200,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.0038998838597174533,
+      "driftDeg": 0.19409651825353966,
+      "pathM": 2.328030116164242,
+      "gapMs": 11400,
+      "accepted": true,
+      "trueErrBeforeM": 0.00856727420959004
+     }
+    ],
+    "frameMsP50": 14.473842000006698,
+    "frameMsP95": 24.90311300009489,
+    "frameMsMax": 36.140872000018135,
+    "baRuns": 23,
+    "baMsP50": 3.4876210000365973,
+    "baMsP95": 11.564073999994434,
+    "baMsMax": 13.73496199992951,
+    "kltMsP95": 16.8153610000154,
+    "poseMsP95": 0.6977290000068024,
+    "mapMsP95": 7.070149999926798,
+    "relocMsP95": 3.1739679999882355,
+    "throughputFps": 67.32861074375883,
+    "heapMaxMB": 133.7165985107422,
+    "noMarkerAteRmsM": 0.013958459618019364,
+    "noMarkerErrMaxM": 0.03772577773360884,
+    "noMarkerRotMeanDeg": 0.2059179951214492,
+    "recoveryMs": [
+     1200
+    ],
+    "landmarksMax": 607,
+    "keyframesMax": 146,
+    "mapKBEst": 128.0390625,
+    "events": {
+     "initialized": 1,
+     "lost": 1,
+     "relocalized": 2,
+     "loop-closed": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [
+     {
+      "tS": 14.6,
+      "correctionM": 0.033213639829263605,
+      "correctionDeg": 0.4778684934607475,
+      "inliers": 50,
+      "pathM": 1.9030825478473445,
+      "trueErrBeforeM": 0.027182175049338494,
+      "trueErrAfterM": 0.01100486135560434
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 17.881170863999404,
+   "detectS": 2.175920595000498
+  },
+  {
+   "metrics": {
+    "scenario": "twin-walls",
+    "frames": 443,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.11178372671962557,
+    "ateMaxM": 0.1784396274082935,
+    "rotErrMeanDeg": 0.6169991560832582,
+    "rotErrP95Deg": 1.3056321701522475,
+    "rpeTransM": 0.02595072901521728,
+    "rpeRotDeg": 0.2428863682084872,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013598262682907403,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007871416874707108,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.01170274720798132,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015760842139835984,
+      "endErrM": 0.01608127929416552,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016275812124830605,
+      "endErrM": 0.019049546870791897,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01666277932616264,
+      "endErrM": 0.013266091971461195,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01671538347679671,
+      "endErrM": 0.010610525990933272,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.016436835158713282,
+      "endErrM": 0.002744307026735431,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583361137472888,
+      "endErrM": 0.0017326978676836353,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014917177320360988,
+      "endErrM": 0.0055499210934948666,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01370773123874724,
+      "endErrM": 0.00610191369017572,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012553648259030657,
+      "endErrM": 0.00590951706934452,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.011869395553294422,
+      "endErrM": 0.003688798459807422,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.011409821167427453,
+      "endErrM": 0.0036764259168581073,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.011092987613870101,
+      "endErrM": 0.004227229211361039,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01085005712628798,
+      "endErrM": 0.003745091558250995,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999971,
+      "trackedPathM": 0.010634682766278443,
+      "endErrM": 0.001947003987350609,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999925,
+      "trackedPathM": 0.010428383801502126,
+      "endErrM": 0.004971190333421935,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999925,
+      "trackedPathM": 0.010234406860627638,
+      "endErrM": 0.005408035776085804,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 21.533333,
+      "trackedPathM": 5.177861058751136,
+      "endErrM": 0.07335772494852556,
+      "scaleDrift": 0.03351205759673381,
+      "errPerM": 0.014167573080112532,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.08911568365742878,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.09111324997275094,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.011832644001911283,
+      "endErrM": 0.055641323427414895,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.011408039922000233,
+      "endErrM": 0.05701453016060638,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.010661161243574505,
+      "endErrM": 0.0584400096933443,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009600194453608197,
+      "endErrM": 0.05964829958605529,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009273087474277237,
+      "endErrM": 0.06019936471703113,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009571079116874555,
+      "endErrM": 0.05970636476926183,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009367108928198115,
+      "endErrM": 0.059535661721614376,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.00862564049444133,
+      "endErrM": 0.05792801708199789,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.007327304016220593,
+      "endErrM": 0.05832232561267421,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.005460755631100868,
+      "endErrM": 0.058373357644073934,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0030189510335703737,
+      "endErrM": 0.05833772012060371,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.05926862303900853,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "end"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [
+     {
+      "driftM": 0.0803578169582494,
+      "driftDeg": 1.6925807817566392,
+      "pathM": 4.788282241866416,
+      "gapMs": 21666.667,
+      "accepted": true,
+      "trueErrBeforeM": 0.07335772494852556
+     }
+    ],
+    "frameMsP50": 15.09250799997244,
+    "frameMsP95": 25.849923999980092,
+    "frameMsMax": 41.63099200010765,
+    "baRuns": 52,
+    "baMsP50": 6.5351340000052005,
+    "baMsP95": 12.675944000016898,
+    "baMsMax": 15.865739999921061,
+    "kltMsP95": 15.987155000097118,
+    "poseMsP95": 1.4008629999589175,
+    "mapMsP95": 11.60502599994652,
+    "relocMsP95": 0.27503999997861683,
+    "throughputFps": 60.945178631857885,
+    "heapMaxMB": 129.7677230834961,
+    "noMarkerAteRmsM": 0.11855410141465153,
+    "noMarkerErrMaxM": 0.1784396274082935,
+    "noMarkerRotMeanDeg": 0.6001180430676623,
+    "recoveryMs": [],
+    "landmarksMax": 1096,
+    "keyframesMax": 306,
+    "mapKBEst": 231.1875,
+    "events": {
+     "initialized": 1,
+     "loop-rejected": 1,
+     "loop-closed": 1,
+     "marker-reacquired": 1
+    },
+    "loops": [
+     {
+      "tS": 25.533333,
+      "correctionM": 0.20167303499429057,
+      "correctionDeg": 2.2978528780685656,
+      "inliers": 53,
+      "pathM": 5.489934911581685,
+      "trueErrBeforeM": 0.15053233759794635,
+      "trueErrAfterM": 0.0610210207088004
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 30.387519384000566,
+   "detectS": 3.3693414099991785
+  },
+  {
+   "metrics": {
+    "scenario": "wrong-marker",
+    "frames": 98,
+    "coverage": 0,
+    "initialized": false,
+    "ateRmsM": null,
+    "ateMaxM": null,
+    "rotErrMeanDeg": null,
+    "rotErrP95Deg": null,
+    "rpeTransM": null,
+    "rpeRotDeg": null,
+    "excursions": [],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 0,
+    "driftEvents": [],
+    "frameMsP50": 0.14754599996376783,
+    "frameMsP95": 0.242964000091888,
+    "frameMsMax": 0.29256099998019636,
+    "baRuns": 0,
+    "baMsP50": null,
+    "baMsP95": null,
+    "baMsMax": null,
+    "kltMsP95": 0,
+    "poseMsP95": 0,
+    "mapMsP95": 0,
+    "relocMsP95": 0,
+    "throughputFps": 6130.276635247994,
+    "heapMaxMB": 128.751953125,
+    "noMarkerAteRmsM": null,
+    "noMarkerErrMaxM": null,
+    "noMarkerRotMeanDeg": null,
+    "recoveryMs": [],
+    "landmarksMax": 0,
+    "keyframesMax": 0,
+    "mapKBEst": 0,
+    "events": {},
+    "loops": [],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 6.793954040999175,
+   "detectS": 1.4255058090001111
+  },
+  {
+   "metrics": {
+    "scenario": "moved-marker",
+    "frames": 271,
+    "coverage": 1,
+    "initialized": true,
+    "ateRmsM": 0.01063786681255563,
+    "ateMaxM": 0.02615256188892448,
+    "rotErrMeanDeg": 0.18608403434294954,
+    "rotErrP95Deg": 0.42643957511774694,
+    "rpeTransM": 0.005712119431407575,
+    "rpeRotDeg": 0.13423715541498016,
+    "excursions": [
+     {
+      "trackedS": 0.06666599999999993,
+      "trackedPathM": 0.02077325999594017,
+      "endErrM": 0.0013583866857440068,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.020690323957749324,
+      "endErrM": 0.007932282316405657,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01892902223456115,
+      "endErrM": 0.012297412251906661,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.015785026228996527,
+      "endErrM": 0.016816079872126105,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01674178492269291,
+      "endErrM": 0.01903578106185113,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017350462258158044,
+      "endErrM": 0.024766393028690197,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.017388893628007492,
+      "endErrM": 0.019572235858195678,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01687347043965308,
+      "endErrM": 0.0059347159457820795,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.01583263606238518,
+      "endErrM": 0.005529230832469079,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.014319659641267067,
+      "endErrM": 0.0013620245717291624,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.012443877759310707,
+      "endErrM": 0.0010200949096068385,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.009888405385166213,
+      "endErrM": 0.00046359456849322245,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008212826383976038,
+      "endErrM": 0.0003965203334084228,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008101010135814294,
+      "endErrM": 0.0005561893232107017,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000017,
+      "trackedPathM": 0.008765166017676185,
+      "endErrM": 0.0018406684620954589,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 11.266666,
+      "trackedPathM": 2.2557650179399404,
+      "endErrM": 0.008215220063666368,
+      "scaleDrift": 0.003275854961169,
+      "errPerM": 0.0036418775884594808,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0,
+      "trackedPathM": 0,
+      "endErrM": 0.012197140912888664,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.02192607892475616,
+      "endErrM": 0.0119344403241149,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.021172236082126747,
+      "endErrM": 0.011578182165895566,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.020223265396724577,
+      "endErrM": 0.00824671216628763,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.019110763466041354,
+      "endErrM": 0.0053226717484846885,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666600000000107,
+      "trackedPathM": 0.01789263886044771,
+      "endErrM": 0.005028070259331251,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016787488474124666,
+      "endErrM": 0.004051059526019783,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018168641125870733,
+      "endErrM": 0.004811922835688732,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018819612140279714,
+      "endErrM": 0.006825518185053802,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.018345952702292424,
+      "endErrM": 0.004030703156860993,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.016620305675614514,
+      "endErrM": 0.0021742785944732015,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.013576693997001352,
+      "endErrM": 0.003037924149943855,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.009178115944338686,
+      "endErrM": 0.0009427306714714147,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     },
+     {
+      "trackedS": 0.06666599999999744,
+      "trackedPathM": 0.0034024062664732664,
+      "endErrM": 0.0014799920529782083,
+      "scaleDrift": null,
+      "errPerM": null,
+      "endedBy": "reacquired"
+     }
+    ],
+    "losses": 0,
+    "recoveries": 0,
+    "meanRecoveryMs": null,
+    "grossErrors": 0,
+    "conflicts": 23,
+    "driftEvents": [
+     {
+      "driftM": 2.2748122457496125,
+      "driftDeg": 22.854041919057956,
+      "pathM": 0.2074647708370133,
+      "gapMs": 1066.6670000000004,
+      "accepted": false,
+      "trueErrBeforeM": 0.0008314641918646034
+     },
+     {
+      "driftM": 2.249731518258411,
+      "driftDeg": 22.64029465292215,
+      "pathM": 0.24850779627898698,
+      "gapMs": 1200,
+      "accepted": false,
+      "trueErrBeforeM": 0.0005468350628484609
+     },
+     {
+      "driftM": 2.248958434598155,
+      "driftDeg": 22.607168533735994,
+      "pathM": 0.3137905941797655,
+      "gapMs": 1400,
+      "accepted": false,
+      "trueErrBeforeM": 0.0017893235938334694
+     },
+     {
+      "driftM": 2.245471400837521,
+      "driftDeg": 22.71456002804568,
+      "pathM": 0.3828945874764038,
+      "gapMs": 1600,
+      "accepted": false,
+      "trueErrBeforeM": 0.008267807218219124
+     },
+     {
+      "driftM": 2.2454177876138663,
+      "driftDeg": 23.261929286038026,
+      "pathM": 0.45152292502495434,
+      "gapMs": 1800,
+      "accepted": false,
+      "trueErrBeforeM": 0.007688715115223233
+     },
+     {
+      "driftM": 2.2256779478058215,
+      "driftDeg": 22.549801412045767,
+      "pathM": 0.5219565068583705,
+      "gapMs": 2000,
+      "accepted": false,
+      "trueErrBeforeM": 0.008349147454884326
+     },
+     {
+      "driftM": 2.226916771333273,
+      "driftDeg": 22.983755028364342,
+      "pathM": 0.5903947745282078,
+      "gapMs": 2200,
+      "accepted": false,
+      "trueErrBeforeM": 0.007876807246257621
+     },
+     {
+      "driftM": 2.2242884599893684,
+      "driftDeg": 23.092715578772886,
+      "pathM": 0.654504233768486,
+      "gapMs": 2400,
+      "accepted": false,
+      "trueErrBeforeM": 0.006988259341526095
+     },
+     {
+      "driftM": 2.2173736022848862,
+      "driftDeg": 22.941338569121886,
+      "pathM": 0.714196585364354,
+      "gapMs": 2600,
+      "accepted": false,
+      "trueErrBeforeM": 0.007425087963650925
+     },
+     {
+      "driftM": 2.2141895420765514,
+      "driftDeg": 22.904070973870162,
+      "pathM": 0.7672533295230886,
+      "gapMs": 2800,
+      "accepted": false,
+      "trueErrBeforeM": 0.006955187956750284
+     },
+     {
+      "driftM": 2.210564063207883,
+      "driftDeg": 22.735083270823893,
+      "pathM": 0.8159109737453598,
+      "gapMs": 3000,
+      "accepted": false,
+      "trueErrBeforeM": 0.008706686202788605
+     },
+     {
+      "driftM": 2.201947708991326,
+      "driftDeg": 22.65050600580251,
+      "pathM": 0.8627145760879761,
+      "gapMs": 3200,
+      "accepted": false,
+      "trueErrBeforeM": 0.009097530519164298
+     },
+     {
+      "driftM": 2.2110735221986393,
+      "driftDeg": 22.88846515245478,
+      "pathM": 0.9068660061810122,
+      "gapMs": 3400,
+      "accepted": false,
+      "trueErrBeforeM": 0.008416918055423982
+     },
+     {
+      "driftM": 2.2056469666313165,
+      "driftDeg": 22.99244732920977,
+      "pathM": 0.9478690297951557,
+      "gapMs": 3600,
+      "accepted": false,
+      "trueErrBeforeM": 0.009209462189725915
+     },
+     {
+      "driftM": 2.203734816775408,
+      "driftDeg": 22.85834383470413,
+      "pathM": 0.9880265918974376,
+      "gapMs": 3800,
+      "accepted": false,
+      "trueErrBeforeM": 0.009573121651030164
+     },
+     {
+      "driftM": 2.2148678626541085,
+      "driftDeg": 23.019859203741312,
+      "pathM": 1.6487692981537643,
+      "gapMs": 9800,
+      "accepted": false,
+      "trueErrBeforeM": 0.013280372040717518
+     },
+     {
+      "driftM": 2.2177575922933968,
+      "driftDeg": 23.115177008055028,
+      "pathM": 1.7020130212036295,
+      "gapMs": 10000,
+      "accepted": false,
+      "trueErrBeforeM": 0.01177063797832774
+     },
+     {
+      "driftM": 2.2281362444404604,
+      "driftDeg": 23.204163984372226,
+      "pathM": 1.7709434986682375,
+      "gapMs": 10200,
+      "accepted": false,
+      "trueErrBeforeM": 0.010471074849541904
+     },
+     {
+      "driftM": 2.240502872098765,
+      "driftDeg": 23.153171835763608,
+      "pathM": 1.8495360279316793,
+      "gapMs": 10400,
+      "accepted": false,
+      "trueErrBeforeM": 0.010997878739579447
+     },
+     {
+      "driftM": 2.241369184057035,
+      "driftDeg": 22.943227763116603,
+      "pathM": 1.9339984078571437,
+      "gapMs": 10600,
+      "accepted": false,
+      "trueErrBeforeM": 0.010708665860363531
+     },
+     {
+      "driftM": 2.271132936849731,
+      "driftDeg": 23.4673481587521,
+      "pathM": 2.02041086223218,
+      "gapMs": 10800,
+      "accepted": false,
+      "trueErrBeforeM": 0.008685013400940973
+     },
+     {
+      "driftM": 2.274108051050014,
+      "driftDeg": 22.964344684046623,
+      "pathM": 2.1043008527179676,
+      "gapMs": 11000,
+      "accepted": false,
+      "trueErrBeforeM": 0.00822509372789383
+     },
+     {
+      "driftM": 2.292629480516368,
+      "driftDeg": 23.421980330640544,
+      "pathM": 2.1815082788281415,
+      "gapMs": 11200,
+      "accepted": false,
+      "trueErrBeforeM": 0.008822515549787543
+     },
+     {
+      "driftM": 0.006243362679565691,
+      "driftDeg": 0.17439088933197117,
+      "pathM": 2.2507600366673013,
+      "gapMs": 11400,
+      "accepted": true,
+      "trueErrBeforeM": 0.008215220063666368
+     }
+    ],
+    "frameMsP50": 14.669005000032485,
+    "frameMsP95": 22.76223300001584,
+    "frameMsMax": 36.90387699997518,
+    "baRuns": 26,
+    "baMsP50": 4.891761000035331,
+    "baMsP95": 9.581644999911077,
+    "baMsMax": 10.151155999978073,
+    "kltMsP95": 14.63174700003583,
+    "poseMsP95": 1.137847000034526,
+    "mapMsP95": 8.313273999956436,
+    "relocMsP95": 0.12495899992063642,
+    "throughputFps": 63.5106244264871,
+    "heapMaxMB": 125.61978149414062,
+    "noMarkerAteRmsM": 0.010908116408768716,
+    "noMarkerErrMaxM": 0.024766393028690197,
+    "noMarkerRotMeanDeg": 0.179779813445023,
+    "recoveryMs": [],
+    "landmarksMax": 597,
+    "keyframesMax": 160,
+    "mapKBEst": 125.9296875,
+    "events": {
+     "initialized": 1,
+     "marker-conflict": 23,
+     "marker-reacquired": 1,
+     "loop-closed": 1
+    },
+    "loops": [
+     {
+      "tS": 16.333333,
+      "correctionM": 0.012626429909834406,
+      "correctionDeg": 0.27195008714164537,
+      "inliers": 73,
+      "pathM": 3.306528607446599,
+      "trueErrBeforeM": 0.01040532153870094,
+      "trueErrAfterM": 0.005028070259331251
+     }
+    ],
+    "falseLoops": 0
+   },
+   "failures": [],
+   "renderS": 19.994390007000067,
+   "detectS": 1.7387812870005146
+  }
+ ]
+}

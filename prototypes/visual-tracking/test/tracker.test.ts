@@ -38,6 +38,23 @@ describe('tracker on synthetic sequences', () => {
     expect(Math.max(...fr.map((f) => f.out.stats.landmarks))).toBeGreaterThan(100);
   }, 120_000);
 
+  it('the detector is skipped only while the map carries a well-supported pose', () => {
+    // Regression (walk-3m at 15 fps, detector every 3rd frame): skipping the detector while the
+    // map support thins out let the marker frame arrive after the map pose had failed, and the
+    // whole map made since the marker was dropped.
+    const run = runScenario(scenario('walk-1m'), { fps: 15, maxSeconds: 8, detectEvery: 3 });
+    const fr = run.frames;
+    const skipped = fr.map((f, i) => ({ f, prev: fr[i - 1] })).filter(({ f }) => !f.detectorRan);
+    expect(skipped.length).toBeGreaterThan(20);
+    for (const { prev } of skipped) {
+      expect(prev).toBeDefined();
+      expect(prev!.out.state).toBe('tracking');
+      expect(['map', 'marker+map']).toContain(prev!.out.source);
+      expect(prev!.out.stats.inliers).toBeGreaterThanOrEqual(40);
+    }
+    expect(fr[0]!.detectorRan).toBe(true);
+  }, 120_000);
+
   it('never initialises on a marker with another id (negative fixture)', () => {
     const run = runScenario(scenario('wrong-marker'), { fps: 10, maxSeconds: 3 });
     expect(run.frames.every((f) => f.out.state === 'initializing' && f.out.camFromMap === null)).toBe(true);

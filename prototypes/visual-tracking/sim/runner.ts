@@ -98,7 +98,6 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
   let imuK = 0;
   const n = Math.floor(dur * fps) + 1;
   let lastImg: Uint8ClampedArray | null = null;
-  let lastSource: FrameOutput['source'] = null;
   for (let i = 0; i < n; i++) {
     const t = i / fps;
     if (s.gaps?.some(([a, b]) => t >= a && t < b)) continue;
@@ -123,12 +122,9 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
     for (let k = 0; k < img.length; k++) full.d[k] = img[k]!;
     half = downsample(full, half);
 
-    // As the phone pipeline (src/protocol.ts): skip the detector only while the map carries the
-    // pose. Right after initialisation the pose is the marker's alone, and a frame without it is
-    // lost: with detectEvery > 1 the map was never built (0 landmarks, then lost).
-    const fromMap = lastSource === 'map' || lastSource === 'marker+map';
-    const tracking = tracker.trackingState === 'tracking' && fromMap;
-    const runDet = !tracking || i % (o.detectEvery ?? 1) === 0;
+    // As the phone pipeline (src/protocol.ts): skip the detector only while the map carries a
+    // well-supported pose (Tracker.detectorSkippable).
+    const runDet = !tracker.detectorSkippable || i % (o.detectEvery ?? 1) === 0;
     let markers: MarkerInput[] | null = null;
     t0 = performance.now();
     if (runDet) {
@@ -142,7 +138,6 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
     while (imuK < imu.length && imu[imuK]!.tMs <= tMs) tracker.addImu(imu[imuK++]!);
     const deliver = (ts: number) => {
       const out = tracker.process({ tMs: ts, gray: half!, K, markers });
-      lastSource = out.source;
       const { tracks: _drop, ...rest } = out;
       void _drop;
       const rec: FrameRecord = { tMs: ts, gt, out: rest, detectorRan: runDet, markerDetected: !!markers?.some((m) => m.id === MARKER_ID) };

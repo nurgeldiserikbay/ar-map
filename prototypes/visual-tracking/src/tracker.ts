@@ -93,6 +93,8 @@ export interface TrackerConfig {
   maxRelStd: number;
   /** Mapping continues in `limited` while the predicted std is within this factor of maxRelStd. */
   limitedMapFactor: number;
+  /** Map inliers needed to skip the marker detector on a frame (see detectorSkippable). */
+  detectSkipMinInliers: number;
   /** Inlier reprojection threshold, pixels (at the tracking resolution). */
   reprojPx: number;
   /** Rotation-compensated ray angle needed to triangulate, degrees. */
@@ -261,7 +263,8 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   limitedInliers: 8,
   assumedSigmaPx: 0.5,
   maxRelStd: 0.02,
-  limitedMapFactor: 2.5,
+  limitedMapFactor: 3.5,
+  detectSkipMinInliers: 40,
   reprojPx: 2,
   minParallaxDeg: 3,
   maxTriDepthM: 20,
@@ -731,6 +734,21 @@ export class VisualTracker {
 
   get trackingState(): TrackingState {
     return this.state;
+  }
+
+  /**
+   * Whether the caller may skip the marker detector on the next frame (detectEvery > 1).
+   * Only while the map itself carries a well-supported pose: right after initialisation the
+   * pose is the marker's alone (a frame without it is lost), and while the map support is
+   * thinning out (e.g. walking back onto the marker, old landmarks leaving the view) the
+   * marker frame must not come one or two frames late, after the map pose has failed: the
+   * drift could then not be measured and the whole map made since the marker would be
+   * dropped (walk-3m at 15 fps, detector every 3rd frame).
+   */
+  get detectorSkippable(): boolean {
+    const o = this.lastOut;
+    if (this.state !== 'tracking' || !o || (o.source !== 'map' && o.source !== 'marker+map')) return false;
+    return o.stats.inliers >= this.cfg.detectSkipMinInliers;
   }
 
   /** Change run-time knobs (adaptive performance); only settings that are safe mid-session. */

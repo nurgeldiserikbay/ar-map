@@ -23,6 +23,13 @@ export function validateEnvironment(e){
  port(e.MAP_PEER_LIMIT??'600','MAP_PEER_LIMIT',1,10000);port(e.IDENTITY_PEER_LIMIT??'60','IDENTITY_PEER_LIMIT',1,10000);
  // Use the runtime parser to avoid accepting configuration the service rejects.
  try{const origins=parseCorsOrigins(e.MAP_CORS_ORIGINS);if(e.AR_MAP_ENV!=='development'&&[...origins].some(o=>!o.startsWith('https://')))invalid('MAP_CORS_ORIGINS')}catch{invalid('MAP_CORS_ORIGINS')}
+ // Explicit exact socket peers only, matching runtime grammar; trust remains disabled by default.
+ for(const name of ['MAP_TRUSTED_PROXIES','IDENTITY_TRUSTED_PROXIES']){
+  const value=e[name];if(value===undefined||value==='')continue;
+  if(typeof value!=='string')invalid(name);
+  const peers=value.split(',').map(x=>x.trim());
+  if(peers.length>32||peers.some(x=>!isIP(x)))invalid(name);
+ }
  let entries;try{if(typeof e.IDENTITY_ISSUERS_JSON!=='string'||e.IDENTITY_ISSUERS_JSON.length>262144)invalid('IDENTITY_ISSUERS_JSON');entries=JSON.parse(e.IDENTITY_ISSUERS_JSON)}catch{invalid('IDENTITY_ISSUERS_JSON')}
  if(!Array.isArray(entries)||entries.length<1||entries.length>1000)invalid('IDENTITY_ISSUERS_JSON');
  const seen=new Set();for(const x of entries){

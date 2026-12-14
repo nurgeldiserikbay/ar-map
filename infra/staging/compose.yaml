@@ -29,6 +29,7 @@ services:
       MAP_FORBID_DIRECT_ISSUANCE: "1"
       DATABASE_URL: "${DATABASE_URL:?restricted API database URL required}"
       MAP_PEER_LIMIT: "${MAP_PEER_LIMIT:-600}"
+      MAP_TRUSTED_PROXIES: "${MAP_TRUSTED_PROXIES:-}"
       MAP_CORS_ORIGINS: "${MAP_CORS_ORIGINS:-}"
     ports:
       - "127.0.0.1:${API_LOOPBACK_PORT:?set port}:8080"
@@ -50,6 +51,7 @@ services:
       IDENTITY_DATABASE_URL: "${IDENTITY_DATABASE_URL:?restricted exchange database URL required}"
       IDENTITY_ISSUERS_JSON: "${IDENTITY_ISSUERS_JSON:?public issuer configuration required}"
       IDENTITY_PEER_LIMIT: "${IDENTITY_PEER_LIMIT:-60}"
+      IDENTITY_TRUSTED_PROXIES: "${IDENTITY_TRUSTED_PROXIES:-}"
     ports:
       - "127.0.0.1:${IDENTITY_LOOPBACK_PORT:?set port}:8081"
     healthcheck:

@@ -14,3 +14,10 @@ test('optional browser origins use exact HTTPS staging origins',()=>{
  for(const origins of ['', 'https://game.example.com, https://other.example.com'])assert.doesNotThrow(()=>validateEnvironment({...env,MAP_CORS_ORIGINS:origins}));
  for(const origins of ['*','https://game.example.com/path','http://localhost:5173','https://*.example.com'])assert.throws(()=>validateEnvironment({...env,MAP_CORS_ORIGINS:origins}),/INVALID_MAP_CORS_ORIGINS/);
 });
+
+test('optional trusted peers reject ranges, names and wildcard addresses',()=>{
+ for(const name of ['MAP_TRUSTED_PROXIES','IDENTITY_TRUSTED_PROXIES']){
+  for(const value of ['', '172.20.0.1, ::1'])assert.doesNotThrow(()=>validateEnvironment({...env,[name]:value}));
+  for(const value of ['*','172.20.0.0/16','proxy.local','172.20.0.1,',Array(33).fill('127.0.0.1').join(',')])assert.throws(()=>validateEnvironment({...env,[name]:value}),new RegExp('INVALID_'+name));
+ }
+});

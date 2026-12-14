@@ -28,6 +28,7 @@ import {
   cameraCenter,
   logSO3,
   mT,
+  vunit,
   mmul,
   expSO3,
   orthonormalize,
@@ -56,7 +57,7 @@ import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from '.
 import { ransacPnP, type Corr, type RefineResult } from './pnp.ts';
 import { tsVision, type PatchTemplate, type VisionKernels } from './vision.ts';
 import { rayParallaxDeg, triangulate } from './triangulate.ts';
-import { localBundleAdjust, type BaRotationPrior } from './ba.ts';
+import { localBundleAdjust, type BaPlanePrior, type BaRotationPrior } from './ba.ts';
 import type { BaSolve } from './ba-wasm.ts';
 import { GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro, type ImuSample } from './imu.ts';
 import { InertialFilter, type VioConfig } from './vio.ts';
@@ -211,6 +212,32 @@ export interface TrackerConfig {
   /** Reject an adjustment that moves the current pose more than this. */
   baMaxStepM: number;
   baMaxStepDeg: number;
+  /**
+   * Outdoor mode, set by the app (e.g. a street game, or when GPS anchoring is on): the
+   * floor (map y = 0, where the marker lies) holds the metric scale where monocular VO
+   * loses it over long walks with far points, and keeps tracking through a turn on the
+   * spot. Off indoors: there the established map already holds the scale and the floor
+   * prior made rooms worse in the bench (walk-3m 4 → 27 cm max). Not detected
+   * automatically: a long hall looks like a street to the depth statistics.
+   */
+  outdoor: boolean;
+  /**
+   * Floor prior in BA (outdoor): free points within ±`floorBandM` of y = 0 and at least
+   * `floorMinBelowM` under the camera are pulled to y = 0 with 1σ `floorPriorSigmaM`.
+   */
+  floorPriorSigmaM: number;
+  floorBandM: number;
+  floorMinBelowM: number;
+  /**
+   * Floor seeding (outdoor): an unmapped track whose ray goes down to the floor within
+   * `floorSeedMaxM` of the camera becomes a landmark at once, at the ray's floor point,
+   * without waiting for parallax (0 = off). While the map runs out (a turn at the end of
+   * a street) unmapped tracks that cannot be seeded give their slots to new corners on
+   * the paving. A seed that is not on the floor stops reprojecting once the camera moves
+   * and is dropped as an outlier. (Seeding farther, 10 m, while the map runs out bridged
+   * the turn too but made the walk back 2.5× worse.)
+   */
+  floorSeedMaxM: number;
   /** A weak visual pose confirmed by the inertial prediction counts as tracking (mapping goes on). */
   imuVerify: boolean;
   gyroClosure: boolean;
@@ -294,6 +321,11 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   baGyro: true,
   baMaxStepM: 0.05,
   baMaxStepDeg: 2,
+  outdoor: false,
+  floorPriorSigmaM: 0.05,
+  floorBandM: 0.3,
+  floorMinBelowM: 0.8,
+  floorSeedMaxM: 6,
   imuVerify: true,
   gyroClosure: false,
   gyroClosureEvery: 10,
@@ -462,6 +494,8 @@ interface Landmark {
   /** Ray geometry from before the last corrections (see freezeRays); export only. */
   frozenA?: Float64Array;
   frozenN?: number;
+  /** Placed on the floor from one ray (floorSeedMaxM), not triangulated yet. */
+  floorSeed?: boolean;
 }
 
 interface Track {
@@ -1243,12 +1277,26 @@ export class VisualTracker {
         if (d.dt < 0.05 && d.dr < (2 * Math.PI) / 180) mapT = mk.T;
       }
       newLandmarks = this.extendMap(level0, K, mapT, f.tMs, !!mk && mapT === mk.T);
+      if (this.floorSeedOk(mapT)) this.freeSlotsForSeeding(K, mapT);
       this.spawnTracks(level0, mapT);
       timings.mapMs = performance.now() - tm;
     } else if (T && !inertial && this.farScene) {
       // Far scene, not mappable (e.g. turning round at the end of a street): keep new KLT
       // tracks coming, so there is something to triangulate once the pose is good again.
       // Indoors the room rule (no new tracks from a poor pose) stays as it was.
+      // Tracks going down to the paving can be placed at once (floor seeding).
+      if (this.floorSeedOk(T)) {
+        this.freeSlotsForSeeding(K, T);
+        const kfId = this.nextId++;
+        let n = 0;
+        for (const t of this.tracks) if (!t.lm && this.seedOnFloor(level0, K, T, f.tMs, t, kfId, false)) n++;
+        if (n) {
+          newLandmarks += n;
+          this.trainCache = null;
+          this.keyframes.push({ id: kfId, tMs: f.tMs, T: rtCopy(T), landmarks: n, odo: this.odometer, sinceMarkerM: this.pathSinceMarker });
+          if (this.keyframes.length > c.maxKeyframes) this.keyframes.shift();
+        }
+      }
       this.spawnTracks(level0, T);
     } else if (!T || inertial) {
       // Lost: the KLT tracks keep following the image; unmapped tracks lose their (unknown) birth pose.
@@ -1427,6 +1475,66 @@ export class VisualTracker {
     else if (this.farScene && this.sceneDepthM < 0.7 * c.farSceneDepthM) this.farScene = false;
   }
 
+  /** Floor seeding allowed from this pose: outdoor mode, camera well above the floor. */
+  private floorSeedOk(T: Rt): boolean {
+    const c = this.cfg;
+    return c.outdoor && c.floorSeedMaxM > 0 && cameraCenter(T)[1] >= c.floorMinBelowM;
+  }
+
+  /**
+   * Map running out while floor seeding is on (a turn at the end of a street): free the
+   * track slots held by unmapped tracks that cannot be seeded (above the floor band), so
+   * new corners on the paving get tracks and seeds on the next frames.
+   */
+  private freeSlotsForSeeding(K: Intrinsics, T: Rt): void {
+    const c = this.cfg;
+    let mapped = 0;
+    for (const t of this.tracks) if (t.lm) mapped++;
+    if (mapped >= 2 * c.minInliers || this.tracks.length < c.maxTracks) return;
+    const Rt_ = mT(T.R);
+    const C = cameraCenter(T);
+    this.tracks = this.tracks.filter((t) => {
+      if (t.lm) return true;
+      const d = vunit(mvec(Rt_, bearing(K, t)));
+      return d[1] <= -0.14 && Math.hypot(d[0], d[2]) * (C[1] / -d[1]) <= c.floorSeedMaxM;
+    });
+  }
+
+  /** Place an unmapped track on the floor (y = 0) where its ray meets it; true when made. */
+  private seedOnFloor(g: Gray, K: Intrinsics, T: Rt, tMs: number, t: Track, kfId: number, markerVisible: boolean): boolean {
+    const c = this.cfg;
+    const p = { x: t.x, y: t.y };
+    const C = cameraCenter(T);
+    const d = vunit(mvec(mT(T.R), bearing(K, p)));
+    // At least ~8° below the horizon, so the floor point is not a grazing guess.
+    if (d[1] > -0.14) return false;
+    const s = -C[1] / d[1];
+    const X: Vec3 = [C[0] + s * d[0], 0, C[2] + s * d[2]];
+    if (Math.hypot(X[0] - C[0], X[2] - C[2]) > c.floorSeedMaxM) return false;
+    if (!canDescribe(g, t.x, t.y)) return false;
+    const lm: Landmark = {
+      id: this.nextId++,
+      X,
+      desc: describe(this.blurredImage(g, tMs), t.x, t.y),
+      createdMs: tMs,
+      anchored: markerVisible,
+      sinceMarkerM: markerVisible ? 0 : this.pathSinceMarker,
+      kf: kfId,
+      lastSeenMs: tMs,
+      lastPx: p,
+      seen: 1,
+      outliers: 0,
+      A: new Float64Array(9),
+      b: new Float64Array(3),
+      nObs: 0,
+      floorSeed: true,
+    };
+    addRay(lm, K, T, p);
+    this.landmarks.set(lm.id, lm);
+    t.lm = lm;
+    return true;
+  }
+
   /** Triangulate unmapped tracks with enough parallax; returns the number of new landmarks. */
   private extendMap(g: Gray, K: Intrinsics, T: Rt, tMs: number, markerVisible: boolean): number {
     const c = this.cfg;
@@ -1437,6 +1545,7 @@ export class VisualTracker {
     const minPar = farOk ? Math.min(c.minParallaxDeg, c.farMinParallaxDeg) : c.minParallaxDeg;
     let created = 0;
     const kfId = this.nextId++;
+    const seed = this.floorSeedOk(T);
     for (const t of this.tracks) {
       if (t.lm) {
         this.refineLandmark(K, t, T, markerVisible);
@@ -1453,7 +1562,10 @@ export class VisualTracker {
       if (!t.birth) continue;
       const p = { x: t.x, y: t.y };
       const par = rayParallaxDeg(K, t.birth.T, t.birth, T, p);
-      if (par < minPar) continue;
+      if (par < minPar) {
+        if (seed && this.seedOnFloor(g, K, T, tMs, t, kfId, markerVisible)) created++;
+        continue;
+      }
       const tri = triangulate(K, t.birth.T, t.birth, T, p);
       // Not triangulable well (e.g. moving object, bad track): forget the birth, re-born now.
       const far = farOk && !!tri && tri.depth >= c.farPointDepthM;
@@ -1700,7 +1812,14 @@ export class VisualTracker {
         rotPriors.push({ i, j: i + 1, rel: mmul(Rb, mT(a.T.R)), sigma: Math.sqrt((sb * dt) ** 2 + n2 * dt + 1e-6) });
       }
     }
-    const res = this.baSolve({ K, poses: W.map((fr) => fr.T), poseFixed, points, pointFixed, obs: obsAll, rotPriors, sigmaPx: c.assumedSigmaPx, huberPx: c.reprojPx, iterations: 5 });
+    const planePriors: BaPlanePrior[] = [];
+    if (c.outdoor && c.floorPriorSigmaM > 0) {
+      const camY = -(T.R[1]! * T.t[0] + T.R[4]! * T.t[1] + T.R[7]! * T.t[2]);
+      points.forEach((X, j) => {
+        if (!pointFixed[j] && Math.abs(X[1]) < c.floorBandM && camY - X[1] > c.floorMinBelowM) planePriors.push({ point: j, n: [0, 1, 0], d: 0, sigma: c.floorPriorSigmaM });
+      });
+    }
+    const res = this.baSolve({ K, poses: W.map((fr) => fr.T), poseFixed, points, pointFixed, obs: obsAll, rotPriors, planePriors, sigmaPx: c.assumedSigmaPx, huberPx: c.reprojPx, iterations: 5 });
     const ms = performance.now() - t0;
     this.baStats.runs++;
     this.baStats.ms += ms;

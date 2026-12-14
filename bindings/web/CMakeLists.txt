@@ -21,7 +21,7 @@ set(AR_EXPORTS
   _ar_abi_version _ar_apply _ar_compose _ar_inverse _ar_convert_point _ar_convert_pose
   _ar_lla_to_ecef _ar_ecef_to_enu
   _ar_cov_validate _ar_cov_transform _ar_cov_compose_independent _ar_cov_point _ar_cov_mahalanobis6
-  _ar_ba_solve
+  _ar_ba_solve _ar_ba_solve_planes
   _ar_klt_track _ar_tpl_record_size _ar_tpl_init _ar_tpl_align _ar_corners_detect _ar_pnp_refine
   _malloc _free)
 list(JOIN AR_EXPORTS "," AR_EXPORTS_CSV)

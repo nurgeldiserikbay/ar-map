@@ -291,6 +291,8 @@ async function start(): Promise<void> {
       screenAngleDeg: screen.orientation?.angle ?? 0,
       loopClosure: variant === 'after',
       bridgeMs: useImu ? 600 : 0,
+      // ?outdoor=1: street mode (floor holds the scale; docs/outdoor.md).
+      outdoor: qs.get('outdoor') === '1',
     },
     hfovDeg: hfovStr ? parseFloat(hfovStr) : null,
     focalTimeoutMs: 8000,

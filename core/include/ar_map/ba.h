@@ -30,6 +30,19 @@ ar_status ar_ba_solve(const double* K, uint32_t n_poses, double* poses, const ui
                       uint32_t n_obs, const int32_t* obs_idx, const double* obs_xy,
                       uint32_t n_priors, const int32_t* prior_idx, const double* prior_rel,
                       double sigma_px, double huber_px, uint32_t iterations, double* stats);
+
+/* ar_ba_solve with soft plane priors on points (additive, 2026-12-14): residual
+   n·X + d in metres with 1σ, on free points only (fixed points ignore theirs).
+     plane_idx[l]    point index per prior
+     plane_nd[5*l]   nx, ny, nz, d, sigma (sigma > 0)
+   Used for the floor (y = 0) prior that holds the metric scale. ar_ba_solve is
+   this function with no planes. */
+ar_status ar_ba_solve_planes(const double* K, uint32_t n_poses, double* poses, const uint8_t* pose_fixed,
+                             uint32_t n_points, double* points, const uint8_t* point_fixed,
+                             uint32_t n_obs, const int32_t* obs_idx, const double* obs_xy,
+                             uint32_t n_priors, const int32_t* prior_idx, const double* prior_rel,
+                             uint32_t n_planes, const int32_t* plane_idx, const double* plane_nd,
+                             double sigma_px, double huber_px, uint32_t iterations, double* stats);
 #ifdef __cplusplus
 }
 #endif

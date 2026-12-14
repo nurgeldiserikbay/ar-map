@@ -62,7 +62,8 @@ export interface ArMapCore {
   /**
    * Local bundle adjustment (core/include/ar_map/ba.h), one call for the whole window.
    * Flat layout: poses 12 per pose (R row-major, then t), points 3 per point, obsIdx/obsXy
-   * 2 per observation, priorIdx 2 and priorRel 10 (rel row-major, then σ rad) per gyro prior.
+   * 2 per observation, priorIdx 2 and priorRel 10 (rel row-major, then σ rad) per gyro prior,
+   * optional planeIdx 1 and planeNd 5 (nx, ny, nz, d, σ m) per plane prior on a point.
    * Returns new arrays; the inputs are not modified.
    */
   bundleAdjust(p: BaFlatProblem): BaFlatResult;
@@ -86,6 +87,9 @@ export interface BaFlatProblem {
   obsXy: Float64Array;
   priorIdx: Int32Array;
   priorRel: Float64Array;
+  /** Plane priors (ar_ba_solve_planes): point index, and nx, ny, nz, d, σ per prior. */
+  planeIdx?: Int32Array;
+  planeNd?: Float64Array;
   sigmaPx: number;
   huberPx: number;
   iterations: number;
@@ -291,11 +295,14 @@ function makeCore(m: ArMapCoreModule, abiVersion: number): ArMapCore {
       const nX = p.pointFixed.length;
       const nO = p.obsIdx.length / 2;
       const nQ = p.priorIdx.length / 2;
-      if (p.K.length !== 4 || p.poses.length !== 12 * nP || p.points.length !== 3 * nX || p.obsXy.length !== 2 * nO || p.priorRel.length !== 10 * nQ || !Number.isInteger(nO) || !Number.isInteger(nQ))
+      const planeIdx = p.planeIdx ?? new Int32Array(0);
+      const planeNd = p.planeNd ?? new Float64Array(0);
+      const nL = planeIdx.length;
+      if (p.K.length !== 4 || p.poses.length !== 12 * nP || p.points.length !== 3 * nX || p.obsXy.length !== 2 * nO || p.priorRel.length !== 10 * nQ || planeNd.length !== 5 * nL || !Number.isInteger(nO) || !Number.isInteger(nQ))
         throw new ArCoreError('bundleAdjust', 'INVALID', 1);
       // One block per call: doubles first (8-byte aligned), then int32, then bytes.
-      const nd = 4 + 12 * nP + 3 * nX + 2 * nO + 10 * nQ + 4;
-      const ni = 2 * nO + 2 * nQ;
+      const nd = 4 + 12 * nP + 3 * nX + 2 * nO + 10 * nQ + 5 * nL + 4;
+      const ni = 2 * nO + 2 * nQ + nL;
       const bytes = nd * 8 + ni * 4 + nP + nX + 8;
       const block = m._malloc(bytes);
       if (!block) throw new ArCoreError('bundleAdjust', 'RANGE', 2);
@@ -313,6 +320,7 @@ function makeCore(m: ArMapCoreModule, abiVersion: number): ArMapCore {
         const pPoints = at(p.points);
         const pXy = at(p.obsXy);
         const pRel = at(p.priorRel);
+        const pPlaneNd = at(planeNd);
         const pStats = d << 3;
         d += 4;
         const i32 = new Int32Array(m.HEAPU8.buffer);
@@ -323,13 +331,16 @@ function makeCore(m: ArMapCoreModule, abiVersion: number): ArMapCore {
         const pPriorIdx = ii << 2;
         i32.set(p.priorIdx, ii);
         ii += p.priorIdx.length;
+        const pPlaneIdx = ii << 2;
+        i32.set(planeIdx, ii);
+        ii += nL;
         const pPoseFixed = ii << 2;
         m.HEAPU8.set(p.poseFixed, pPoseFixed);
         const pPointFixed = pPoseFixed + nP;
         m.HEAPU8.set(p.pointFixed, pPointFixed);
         check(
           'bundleAdjust',
-          m._ar_ba_solve(pK, nP, pPoses, pPoseFixed, nX, pPoints, pPointFixed, nO, pObsIdx, pXy, nQ, pPriorIdx, pRel, p.sigmaPx, p.huberPx, p.iterations, pStats),
+          m._ar_ba_solve_planes(pK, nP, pPoses, pPoseFixed, nX, pPoints, pPointFixed, nO, pObsIdx, pXy, nQ, pPriorIdx, pRel, nL, pPlaneIdx, pPlaneNd, p.sigmaPx, p.huberPx, p.iterations, pStats),
         );
         const h = heap();
         const s = pStats >> 3;

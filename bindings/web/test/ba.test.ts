@@ -67,18 +67,21 @@ function randomProblem(seed: number): BaProblem {
     r() < 0.6
       ? truth.slice(0, -1).map((T, i) => ({ i, j: i + 1, rel: mmul(mmul(expSO3([(r() - 0.5) * 0.004, (r() - 0.5) * 0.004, (r() - 0.5) * 0.004]), truth[i + 1]!.R), mT(T.R)) as Mat3, sigma: 0.002 + r() * 0.01 }))
       : [];
-  return {
-    K,
-    poses,
-    poseFixed: poses.map((_, i) => i < nFixed),
-    points,
-    pointFixed: points.map(() => r() < 0.3),
-    obs,
-    rotPriors,
-    sigmaPx: 0.5 + r(),
-    huberPx: 1.5 + 2 * r(),
-    iterations: 3 + Math.floor(r() * 8),
-  };
+  const pointFixed = points.map(() => r() < 0.3);
+  const sigmaPx = 0.5 + r();
+  const huberPx = 1.5 + 2 * r();
+  const iterations = 3 + Math.floor(r() * 8);
+  // Plane priors (ar_ba_solve_planes) on some windows: a random plane through each chosen true point.
+  const planePriors: BaProblem['planePriors'] = [];
+  if (r() < 0.5)
+    pts.forEach((X, j) => {
+      if (r() > 0.3) return;
+      const n0: Vec3 = [r() - 0.5, r() - 0.5 + 1, r() - 0.5];
+      const l = Math.hypot(...n0);
+      const n = n0.map((v) => v / l) as Vec3;
+      planePriors.push({ point: j, n, d: -(n[0] * X[0] + n[1] * X[1] + n[2] * X[2]) + (r() - 0.5) * 0.02, sigma: 0.01 + r() * 0.1 });
+    });
+  return { K, poses, poseFixed: poses.map((_, i) => i < nFixed), points, pointFixed, obs, rotPriors, planePriors, sigmaPx, huberPx, iterations };
 }
 
 describe('local BA: C++/WASM vs TypeScript reference', () => {
@@ -124,5 +127,7 @@ describe('local BA: C++/WASM vs TypeScript reference', () => {
     const p = randomProblem(5);
     expect(() => solve({ ...p, obs: [{ pose: 99, point: 0, x: 0, y: 0 }] })).toThrow(ArCoreError);
     expect(() => solve({ ...p, sigmaPx: 0 })).toThrow(ArCoreError);
+    expect(() => solve({ ...p, planePriors: [{ point: 1e6, n: [0, 1, 0], d: 0, sigma: 0.05 }] })).toThrow(ArCoreError);
+    expect(() => solve({ ...p, planePriors: [{ point: 0, n: [0, 1, 0], d: 0, sigma: 0 }] })).toThrow(ArCoreError);
   });
 });

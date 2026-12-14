@@ -176,7 +176,13 @@ struct Problem {
   const int32_t* qi;
   const double* qrel;
   double huber, invS2;
+  int nL;
+  const int32_t* li;
+  const double* lnd;
 };
+
+// Plane prior residual n·X + d (metres).
+inline double planeE(const double* nd, const double* X) { return nd[0] * X[0] + nd[1] * X[1] + nd[2] * X[2] + nd[3]; }
 
 double cost(const Problem& p, const double* P, const double* X) {
   double c = 0;
@@ -191,6 +197,12 @@ double cost(const Problem& p, const double* P, const double* X) {
     rotResidual(P + 12 * p.qi[2 * q], P + 12 * p.qi[2 * q + 1], p.qrel + 10 * q, e);
     const double s = p.qrel[10 * q + 9];
     c += (0.5 * (e[0] * e[0] + e[1] * e[1] + e[2] * e[2])) / (s * s);
+  }
+  for (int q = 0; q < p.nL; q++) {
+    if (p.pointFixed[p.li[q]]) continue;
+    const double* nd = p.lnd + 5 * q;
+    const double e = planeE(nd, X + 3 * p.li[q]);
+    c += (0.5 * e * e) / (nd[4] * nd[4]);
   }
   return c;
 }
@@ -215,10 +227,29 @@ extern "C" ar_status ar_ba_solve(const double* K, uint32_t n_poses, double* pose
                                  uint32_t n_obs, const int32_t* obs_idx, const double* obs_xy,
                                  uint32_t n_priors, const int32_t* prior_idx, const double* prior_rel,
                                  double sigma_px, double huber_px, uint32_t iterations, double* stats) {
+  return ar_ba_solve_planes(K, n_poses, poses_io, pose_fixed, n_points, points_io, point_fixed, n_obs, obs_idx, obs_xy,
+                            n_priors, prior_idx, prior_rel, 0, nullptr, nullptr, sigma_px, huber_px, iterations, stats);
+}
+
+extern "C" ar_status ar_ba_solve_planes(const double* K, uint32_t n_poses, double* poses_io, const uint8_t* pose_fixed,
+                                        uint32_t n_points, double* points_io, const uint8_t* point_fixed,
+                                        uint32_t n_obs, const int32_t* obs_idx, const double* obs_xy,
+                                        uint32_t n_priors, const int32_t* prior_idx, const double* prior_rel,
+                                        uint32_t n_planes, const int32_t* plane_idx, const double* plane_nd,
+                                        double sigma_px, double huber_px, uint32_t iterations, double* stats) {
   if (!K || !stats || (n_poses && (!poses_io || !pose_fixed)) || (n_points && (!points_io || !point_fixed)) ||
-      (n_obs && (!obs_idx || !obs_xy)) || (n_priors && (!prior_idx || !prior_rel)))
+      (n_obs && (!obs_idx || !obs_xy)) || (n_priors && (!prior_idx || !prior_rel)) ||
+      (n_planes && (!plane_idx || !plane_nd)))
     return AR_INVALID;
-  if (n_poses > 4096 || n_points > (1u << 20) || n_obs > (1u << 22) || n_priors > 4096) return AR_INVALID;
+  if (n_poses > 4096 || n_points > (1u << 20) || n_obs > (1u << 22) || n_priors > 4096 || n_planes > (1u << 20))
+    return AR_INVALID;
+  for (uint32_t q = 0; q < n_planes; q++) {
+    if (plane_idx[q] < 0 || uint32_t(plane_idx[q]) >= n_points) return AR_INVALID;
+    const double* nd = plane_nd + 5 * q;
+    for (int k = 0; k < 5; k++)
+      if (!std::isfinite(nd[k])) return AR_INVALID;
+    if (!(nd[4] > 0)) return AR_INVALID;
+  }
   if (!(sigma_px > 0) || !(huber_px > 0) || !std::isfinite(sigma_px) || !std::isfinite(huber_px)) return AR_INVALID;
   for (uint32_t k = 0; k < n_obs; k++)
     if (obs_idx[2 * k] < 0 || uint32_t(obs_idx[2 * k]) >= n_poses || obs_idx[2 * k + 1] < 0 ||
@@ -279,7 +310,7 @@ extern "C" ar_status ar_ba_solve(const double* K, uint32_t n_poses, double* pose
   double* Y = ar.take<double>(18 * size_t(nP));
 
   Problem p{K, nP, nX, nO, int(n_priors), pose_fixed, point_fixed, obs_idx, obs_xy, prior_idx, prior_rel,
-            huber_px, 1 / (sigma_px * sigma_px)};
+            huber_px, 1 / (sigma_px * sigma_px), int(n_planes), plane_idx, plane_nd};
 
   const double cost0 = cost(p, poses, points);
   double cur = cost0;
@@ -349,6 +380,20 @@ extern "C" ar_status ar_ba_solve(const double* K, uint32_t n_poses, double* pose
       }
     }
     wStart[nX] = wN;
+    // Plane priors on free points (after the observations, in input order, as in ba.ts).
+    for (uint32_t q = 0; q < n_planes; q++) {
+      const int j = plane_idx[q];
+      if (point_fixed[j]) continue;
+      const double* nd = plane_nd + 5 * q;
+      const double e = planeE(nd, points + 3 * j);
+      const double s2 = 1 / (nd[4] * nd[4]);
+      double* Vj = V + 9 * j;
+      double* wj = w + 3 * j;
+      for (int a = 0; a < 3; a++) {
+        wj[a] = wj[a] + s2 * nd[a] * e;
+        for (int c = 0; c < 3; c++) Vj[a * 3 + c] = Vj[a * 3 + c] + s2 * nd[a] * nd[c];
+      }
+    }
     // Gyroscope priors.
     for (int q = 0; q < p.nQ; q++) {
       const int qi = prior_idx[2 * q], qj = prior_idx[2 * q + 1];

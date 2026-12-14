@@ -27,6 +27,17 @@ int main(){
  check(ar_cov_mahalanobis6(&bad,r,&d)==AR_INVALID&&eq(d,14));
  auto sentinel=out;check(ar_cov_transform(nullptr,&c,&out)==AR_INVALID);
  for(int i=0;i<36;++i)check(eq(out.v[i],sentinel.v[i]));
+ // A perfectly correlated translation/rotation cancels at a fixed point.
+ // Large intermediate products must not overflow when the result is finite.
+ ar_cov6 cancel{};cancel.v[7]=1e300;cancel.v[35]=1e300;
+ cancel.v[11]=cancel.v[31]=-1e300;
+ ar_vec3 lever{1,0,0};ar_cov3 cancelled{};
+ check(ar_cov_point(&lever,&cancel,&cancelled)==AR_OK);
+ check(cancelled.v[4]>=0&&cancelled.v[4]<1e273);
+ // Overflow must preserve the caller's output.
+ ar_vec3 far{1e100,0,0};auto preserved=cancelled;
+ check(ar_cov_point(&far,&cancel,&cancelled)==AR_RANGE);
+ for(int i=0;i<9;++i)check(cancelled.v[i]==preserved.v[i]);
  // Point ellipsoid: sorted radii, right-handed basis, reconstructed covariance.
  ar_cov3 ellCov{};ellCov.v[0]=1;ellCov.v[4]=9;ellCov.v[8]=4;ar_ellipsoid3 ell{};
  check(ar_cov_ellipsoid3(&ellCov,4,&ell)==AR_OK&&ell.numerical_rank==3);

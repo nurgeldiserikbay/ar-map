@@ -237,6 +237,23 @@ ar_status ar_cov_innovation_correlated(const ar_cov6* a,const ar_cov6* b,const a
  if(status==AR_OK)*out=r;
  return status;
 }
+ar_status ar_cov_predict_drift6(const ar_cov6* baseline,const ar_cov6* bias,const ar_cross6* crossCov,const ar_cov6* qt,const ar_cov6* qp,double elapsed,double path,ar_cov6* out){
+ if(!baseline||!bias||!crossCov||!qt||!qp||!out||!std::isfinite(elapsed)||!std::isfinite(path)||elapsed<0||path<0||(elapsed==0&&path>0))return AR_INVALID;
+ // From the original baseline: H=[I,tI] captures persistent bias, including
+ // its known correlation with the baseline. Independent white diffusion is
+ // Hq=[sqrt(t)I,sqrt(path)I], not a fresh bias on each frame.
+ double h[6][12]{},hq[6][12]{};
+ const double st=std::sqrt(elapsed),sp=std::sqrt(path);
+ for(int i=0;i<6;++i){h[i][i]=1;h[i][i+6]=elapsed;hq[i][i]=st;hq[i][i+6]=sp;}
+ M drift{},diffusion{},result{};const ar_cross6 independent{};
+ const auto a=joint_propagate(*baseline,*bias,*crossCov,h,drift);
+ if(a!=AR_OK)return a;
+ const auto b=joint_propagate(*qt,*qp,independent,hq,diffusion);
+ if(b!=AR_OK)return b;
+ for(int i=0;i<36;++i){result.v[i]=drift.v[i]+diffusion.v[i];if(!std::isfinite(result.v[i]))return AR_RANGE;}
+ if(!psd(result))return AR_RANGE;
+ *out=result;return AR_OK;
+}
 ar_status ar_cov_intersection6(const double ma[6],const ar_cov6* ca,const double mb[6],const ar_cov6* cb,double weight,double mean_out[6],ar_cov6* cov_out){
  if(!ma||!mb||!ca||!cb||!mean_out||!cov_out||!std::isfinite(weight)||weight<0||weight>1)return AR_INVALID;
  for(int i=0;i<6;++i)if(!std::isfinite(ma[i])||!std::isfinite(mb[i]))return AR_INVALID;

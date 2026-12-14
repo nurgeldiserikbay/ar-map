@@ -112,5 +112,35 @@ int main(){
  for(int i=0;i<9;++i)check(eq(pointSaved.v[i],propagated.v[i]));
  posePoint={};localX.v[4]=-1e-100;check(ar_cov_point_correlated(&identity,&localPoint,&poseX,&localX,&posePoint,&propagated)==AR_INVALID);
  localX.v[4]=0;posePoint.v[1]=1e-20;check(ar_cov_point_correlated(&identity,&localPoint,&poseX,&localX,&posePoint,&propagated)==AR_INVALID);
+ // Fixed-baseline drift: variance grows linearly for white diffusion,
+ // quadratically for persistent bias; distance is total travelled path.
+ ar_cov6 baseline{},bias{},qt{},qp{};ar_cross6 baselineBias{};
+ baseline.v[0]=.04;bias.v[0]=.01;qt.v[0]=.002;qp.v[0]=.003;
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,0,0,&out)==AR_OK&&eq(out.v[0],.04));
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,10,5,&out)==AR_OK&&eq(out.v[0],1.075));
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,20,10,&out)==AR_OK&&eq(out.v[0],4.11));
+ for(int i=1;i<36;++i)check(eq(out.v[i],0));
+ // Known positive and negative baseline/bias correlation: 2tC term.
+ baseline.v[0]=1;bias.v[0]=.25;baselineBias.v[0]=.5;
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&zero,&zero,2,0,&out)==AR_OK&&eq(out.v[0],4));
+ baselineBias.v[0]=-.5;
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&zero,&zero,2,0,&out)==AR_OK&&eq(out.v[0],0));
+ // Pure white diffusion is partition invariant; persistent bias is not
+ // reinitialized by repeated calls. Compare independent half-intervals.
+ baselineBias={};
+ check(ar_cov_predict_drift6(&baseline,&zero,&baselineBias,&qt,&qp,4,2,&out)==AR_OK);
+ check(ar_cov_predict_drift6(&out,&zero,&baselineBias,&qt,&qp,6,3,&out)==AR_OK);
+ check(ar_cov_predict_drift6(&baseline,&zero,&baselineBias,&qt,&qp,10,5,&back)==AR_OK);
+ for(int i=0;i<36;++i)check(eq(out.v[i],back.v[i]));
+ auto driftSaved=out;
+ baselineBias.v[0]=.51;
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,1,0,&out)==AR_INVALID);
+ baselineBias={};auto negativeDensity=qt;negativeDensity.v[35]=-1e-100;
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&negativeDensity,&qp,0,0,&out)==AR_INVALID);
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,-1,0,&out)==AR_INVALID);
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,0,1,&out)==AR_INVALID);
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,1,std::numeric_limits<double>::infinity(),&out)==AR_INVALID);
+ check(ar_cov_predict_drift6(&baseline,&bias,&baselineBias,&qt,&qp,1e308,0,&out)==AR_RANGE);
+ for(int i=0;i<36;++i)check(eq(out.v[i],driftSaved.v[i]));
  std::cout<<"uncertainty invariants passed\n";
 }

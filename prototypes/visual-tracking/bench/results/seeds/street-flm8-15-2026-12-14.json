@@ -1,0 +1,111 @@
+{
+ "synthetic": true,
+ "fps": 15,
+ "detectEvery": 1,
+ "imu": false,
+ "config": {
+  "farLimitedMapFactor": 8
+ },
+ "seeds": 8,
+ "results": [
+  {
+   "scenario": "street",
+   "seed": 1,
+   "ok": false,
+   "failures": [
+    "105 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.3518117222257393,
+   "ateMaxM": 0.8091393976453607,
+   "endErrM": 0.5454065840199627,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 2,
+   "ok": false,
+   "failures": [
+    "103 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.3097537834605298,
+   "ateMaxM": 0.779499021063247,
+   "endErrM": 0.2617401068286989,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 4,
+   "ok": false,
+   "failures": [
+    "100 poses with error > 0.5 m (fabricated pose)",
+    "24 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.3040729909818472,
+   "ateMaxM": 0.86711109622361,
+   "endErrM": 0.86711109622361,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 3,
+   "ok": false,
+   "failures": [
+    "87 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.2925877992922774,
+   "ateMaxM": 0.6931920409841259,
+   "endErrM": 0.4542254125867087,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 5,
+   "ok": false,
+   "failures": [
+    "86 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.2732360048073338,
+   "ateMaxM": 0.7007667394295217,
+   "endErrM": 0.1395092852926042,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 6,
+   "ok": false,
+   "failures": [
+    "86 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.2812549075548274,
+   "ateMaxM": 0.6936149098460578,
+   "endErrM": 0.0756426580397193,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 7,
+   "ok": false,
+   "failures": [
+    "130 poses with error > 0.5 m (fabricated pose)",
+    "4 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.3464628151712122,
+   "ateMaxM": 0.8200309271988804,
+   "endErrM": 0.7966069591797199,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 8,
+   "ok": false,
+   "failures": [
+    "72 poses with error > 0.5 m (fabricated pose)",
+    "47 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.36666922123540147,
+   "ateMaxM": 1.272664905546181,
+   "endErrM": 1.272664905546181,
+   "losses": 0
+  }
+ ]
+}

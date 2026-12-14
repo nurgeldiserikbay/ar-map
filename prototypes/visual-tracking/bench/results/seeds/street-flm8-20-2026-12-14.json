@@ -1,0 +1,103 @@
+{
+ "synthetic": true,
+ "fps": 20,
+ "detectEvery": 1,
+ "imu": false,
+ "config": {
+  "farLimitedMapFactor": 8
+ },
+ "seeds": 8,
+ "results": [
+  {
+   "scenario": "street",
+   "seed": 3,
+   "ok": false,
+   "failures": [
+    "248 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.41685846872459226,
+   "ateMaxM": 0.8443791304649048,
+   "endErrM": 0.8172377375363911,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 4,
+   "ok": false,
+   "failures": [
+    "61 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.2500084512872783,
+   "ateMaxM": 0.611998759535361,
+   "endErrM": 0.611998759535361,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.19106007818247397,
+   "ateMaxM": 0.3871340663364922,
+   "endErrM": 0.21878134529507184,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.13624556308146607,
+   "ateMaxM": 0.34209896835866077,
+   "endErrM": 0.1701601040002129,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 5,
+   "ok": false,
+   "failures": [
+    "118 poses with error > 0.5 m (fabricated pose)",
+    "62 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.37363648332093474,
+   "ateMaxM": 1.1850223984377508,
+   "endErrM": 1.1850223984377508,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 7,
+   "ok": false,
+   "failures": [
+    "54 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.20984469023117489,
+   "ateMaxM": 0.6612793907561305,
+   "endErrM": 0.6612793907561305,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 6,
+   "ok": false,
+   "failures": [
+    "3 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.18753260413720482,
+   "ateMaxM": 0.5033694793215719,
+   "endErrM": 0.5033694793215719,
+   "losses": 0
+  },
+  {
+   "scenario": "street",
+   "seed": 8,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.13551043186659817,
+   "ateMaxM": 0.3592828226268223,
+   "endErrM": 0.3564693500524411,
+   "losses": 0
+  }
+ ]
+}

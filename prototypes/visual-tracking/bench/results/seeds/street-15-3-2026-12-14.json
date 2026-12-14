@@ -1,0 +1,114 @@
+{
+ "synthetic": true,
+ "fps": 15,
+ "detectEvery": 3,
+ "imu": false,
+ "config": {},
+ "seeds": 8,
+ "results": [
+  {
+   "scenario": "street",
+   "seed": 1,
+   "ok": false,
+   "failures": [
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.11229161927253416,
+   "ateMaxM": 0.3634946052655731,
+   "endErrM": 0.001017639198169313,
+   "losses": 1
+  },
+  {
+   "scenario": "street",
+   "seed": 2,
+   "ok": false,
+   "failures": [
+    "tracked 17.7 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.09728413477877088,
+   "ateMaxM": 0.4277533235079348,
+   "endErrM": 0.0015585935266091626,
+   "losses": 1
+  },
+  {
+   "scenario": "street",
+   "seed": 4,
+   "ok": false,
+   "failures": [
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.08374755536593757,
+   "ateMaxM": 0.3990773202420209,
+   "endErrM": 0.0008216408763830105,
+   "losses": 1
+  },
+  {
+   "scenario": "street",
+   "seed": 3,
+   "ok": false,
+   "failures": [
+    "tracked 17.7 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.08410171379100638,
+   "ateMaxM": 0.2793340624281202,
+   "endErrM": 0.0013835578792375655,
+   "losses": 1
+  },
+  {
+   "scenario": "street",
+   "seed": 6,
+   "ok": false,
+   "failures": [
+    "tracked 17.5 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.09598401034136199,
+   "ateMaxM": 0.3145367869471947,
+   "endErrM": 0.0016847678678995855,
+   "losses": 1
+  },
+  {
+   "scenario": "street",
+   "seed": 5,
+   "ok": false,
+   "failures": [
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.07619101052148322,
+   "ateMaxM": 0.2649522105947256,
+   "endErrM": 0.0022696071244048674,
+   "losses": 1
+  },
+  {
+   "scenario": "street",
+   "seed": 7,
+   "ok": false,
+   "failures": [
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.08370147667274334,
+   "ateMaxM": 0.31129576838568135,
+   "endErrM": 0.0026999117986596377,
+   "losses": 1
+  },
+  {
+   "scenario": "street",
+   "seed": 8,
+   "ok": false,
+   "failures": [
+    "tracked 17.7 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.10378039158509354,
+   "ateMaxM": 0.3542350465484371,
+   "endErrM": 0.001615219473347571,
+   "losses": 1
+  }
+ ]
+}

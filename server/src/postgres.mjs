@@ -38,10 +38,16 @@ export async function verifyExchangeRole(pool){
  const a=r.rows[0];if(r.rows.length!==1||!a.direct_login||!a.allowed||a.other_role||a.elevated||a.direct_table)throw Error('UNSAFE_DATABASE_ROLE');
 }
 
-// Production guard (audit P2-1): direct session issuance via ar_map_identity bypasses
-// signed assertions. When enabled, refuse to start while any login role can use it.
+// Audit P2-1: require actual owner-only invoker ACL, not just role membership.
+// This catches direct grants and NOINHERIT/SET ROLE paths. Owner/admin is trusted.
 export async function verifyNoDirectIssuance(pool){
- const r=await pool.query(`SELECT count(*)::int AS n FROM pg_roles r
- WHERE r.rolcanlogin AND EXISTS(SELECT 1 FROM pg_roles i WHERE i.rolname='ar_map_identity' AND pg_has_role(r.oid,i.oid,'USAGE'))`);
+ const r=await pool.query(`SELECT CASE WHEN EXISTS(
+ SELECT 1 FROM pg_proc p
+ WHERE p.oid=to_regprocedure('ar_map.issue_session(text,text,text,text,integer)')
+ AND p.proowner=(SELECT oid FROM pg_roles WHERE rolname='ar_map_owner')
+ AND NOT p.prosecdef
+ AND NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a
+  WHERE a.privilege_type='EXECUTE' AND a.grantee<>p.proowner)
+ ) THEN 0 ELSE 1 END::int AS n`);
  if(r.rows.length!==1||r.rows[0].n!==0)throw Error('DIRECT_ISSUANCE_ENABLED');
 }

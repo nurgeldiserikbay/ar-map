@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {parseStrictJson,IngestionError,conflict} from './ingestion.mjs';
+import {parseStrictJson,parseMapDraftJson,IngestionError,conflict} from './ingestion.mjs';
 import {validateMapDraft,MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 import {buildMergeCandidate} from '../../contracts/map-merge-v1.mjs';
 const fail=(s,c)=>{throw new IngestionError(s,c)};
@@ -12,7 +12,7 @@ async function query(db,sql,args){
 }
 function readInput(row,space,map,rev,generation){
  if(!row||row.map_id!==map||row.revision_id!==rev||String(row.generation)!==String(generation)||!Buffer.isBuffer(row.body)||row.body.length>MAX_MAP_BYTES||sha(row.body)!==row.digest)fail(503,'INTEGRITY');
- let d;try{d=parseStrictJson(row.body)}catch{fail(503,'INTEGRITY')}
+ let d;try{d=parseMapDraftJson(row.body)}catch{fail(503,'INTEGRITY')}
  if(!validateMapDraft(d).ok||d.spaceId!==space||d.mapId!==map||d.frameId!==row.frame_id||d.producer!=='device')fail(503,'INTEGRITY');
  return d;
 }

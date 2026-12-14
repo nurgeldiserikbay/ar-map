@@ -1,6 +1,6 @@
 // Trusted game backend only. No browser bundling or private key exposure.
 import {createHash} from 'node:crypto';
-import {parseStrictJson} from '../src/ingestion.mjs';
+import {parseStrictJson,parseMapDraftJson} from '../src/ingestion.mjs';
 import {validateMapDraft,MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 const tokenOk=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{43}$/.test(x);
@@ -33,7 +33,7 @@ export function createGameIntegration({identityUrl,apiUrl,signer,fetchImpl=globa
    const res=await fetchImpl(base+path,{...options,redirect:'error',credentials:'omit',cache:'no-store',signal:signal?AbortSignal.any([signal,deadline]):deadline});
    if(res.status!==status){await res.body?.cancel().catch(()=>{});fail(errorFor(res.status))}
    if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(res.headers.get('content-type')??'')){await res.body?.cancel().catch(()=>{});fail('INVALID_RESPONSE')}
-   const bytes=await bounded(res,limit);let value;try{value=parseStrictJson(bytes)}catch{fail('INVALID_RESPONSE')}
+   const bytes=await bounded(res,limit);let value;try{value=limit===MAX_MAP_BYTES?parseMapDraftJson(bytes):parseStrictJson(bytes)}catch{fail('INVALID_RESPONSE')}
    return parse(value,res.headers,bytes);
   }catch(e){if(e instanceof IntegrationError)throw e;if(signal?.aborted)fail('CANCELLED');if(deadline.aborted)fail('TIMEOUT');fail('UNAVAILABLE')}
  }

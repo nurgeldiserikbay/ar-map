@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {parseStrictJson,submitMap} from './ingestion.mjs';
+import {parseStrictJson,parseMapDraftJson,submitMap} from './ingestion.mjs';
 const b=s=>Buffer.from(s);
 test('strict parser rejects escaped duplicate keys and nested duplicates',()=>{
  for(const s of ['{"a":1,"a":2}','{"a":1,"\\u0061":2}','[{"a":1,"a":2}]'])assert.throws(()=>parseStrictJson(b(s)),{code:'DUPLICATE_KEY'});
@@ -40,4 +40,27 @@ test('strict parser accepts only JSON whitespace, including large padded bodies'
  for(const s of ['\f{}','{}\v',' {}','{"a":1 }'])assert.throws(()=>parseStrictJson(b(s)),{code:'JSON'});
  const padded=b('{"a":1'+' '.repeat(8*1024*1024)+'}');
  assert.deepEqual(parseStrictJson(padded),{a:1});
+});
+
+test('map-specific structural budget accepts the full 10000-landmark v1 contract',()=>{
+ const d={...draft,descriptorAlgorithm:'brief256-v1',landmarks:Array.from({length:10000},(_,i)=>({id:'p'+i,position:[-1000,0,1000],descriptor:'ab'.repeat(32),observations:1000000}))};
+ assert.deepEqual(parseMapDraftJson(b(JSON.stringify(d))),d);
+ // Generic control/identity/recovery JSON semantics stay unchanged.
+ const unrelated=Object.fromEntries(Array.from({length:20},(_,i)=>['k'+i,i]));
+ assert.deepEqual(parseStrictJson(b(JSON.stringify(unrelated))),unrelated);
+});
+test('map parser rejects oversized object before decoding malformed tenth key or tail',()=>{
+ const prefix='{'+Array.from({length:9},(_,i)=>JSON.stringify('k'+i)+':0').join(',')+',';
+ assert.throws(()=>parseMapDraftJson(b(prefix+'not-json'+' '.repeat(2*1024*1024))),{status:422,code:'SHAPE'});
+ const p='{"landmarks":[{"a":1,"b":2,"c":3,"d":4,';
+ assert.throws(()=>parseMapDraftJson(b(p+'not-json')),{status:422,code:'LANDMARK'});
+ assert.throws(()=>parseMapDraftJson(b('{"landmarks":[{"position":[0,1,2,invalid]}]}')),{status:422,code:'POSITION'});
+ assert.throws(()=>parseMapDraftJson(b('{"landmarks":['+'0,'.repeat(10000)+'invalid]}')),{status:422,code:'LIMIT'});
+ assert.throws(()=>parseMapDraftJson(b('{"landmarks":[[[0]]]}')),{status:422,code:'SHAPE'});
+});
+test('map upload applies early budget before DB, retains duplicate-key detection',async()=>{
+ const r=request();r.db.query=()=>assert.fail('DB must not be called');
+ const bomb=Object.fromEntries(Array.from({length:100000},(_,i)=>['key'+i,i]));
+ await assert.rejects(submitMap({...r,bytes:b(JSON.stringify(bomb))}),{status:422,code:'SHAPE'});
+ assert.throws(()=>parseMapDraftJson(b('{"schema":1,"\\u0073chema":1}')),{code:'DUPLICATE_KEY'});
 });

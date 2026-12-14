@@ -71,6 +71,17 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
   assert.equal(denied.headers.get('x-map-sha256'),null);
   assert.deepEqual(await denied.json(),{code:'ACCESS_DENIED'});
  }
+ // Same actor ID as the actual owner, but in a different project.
+ const outsider=await issueVerifiedSession({db:identity,principal:{projectId:'e2e-other',actorId:'owner'}});
+ for(const [suffix,headers] of [['/head',{}],['/head',{'if-none-match':'"'+createHash('sha256').update(raw).digest('hex')+'"'}],['/anchors',{}],['/changes',{}],['/stream',{}]]){
+  const denied=await call(path+suffix,outsider.token,'GET',undefined,headers);
+  assert.equal(denied.status,403,'cross-project '+suffix);
+  assert.equal(denied.headers.get('etag'),null);
+  assert.equal(denied.headers.get('x-map-revision'),null);
+  assert.deepEqual(await denied.json(),{code:'ACCESS_DENIED'});
+ }
+ await checked(root+'/members/player',outsider.token,'PUT',{role:'reviewer'},403);
+ await checked(path+'/drafts',outsider.token,'POST',draft,403,{'idempotency-key':'cross-project','x-map-generation':'1'});
  const context={spaceId,mapId,frameId,mapRevision:published.revisionId,generation:1};
  const client=createAnchorClient({baseUrl:base,context,getToken:async()=>player.token});
  const observer=createAnchorClient({baseUrl:base,context,getToken:async()=>owner.token});

@@ -53,6 +53,18 @@ export {
 } from '../../../prototypes/visual-tracking/src/place-print.ts';
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
+export {
+  alignMapToEnu,
+  enuFromMap,
+  mapFromEnu,
+  northInMap,
+  pointSigmaM,
+  type CompassSample,
+  type GeoAlignment,
+  type GeoAlignOptions,
+  type GeoAlignResult,
+  type GeoFix,
+} from '../../../prototypes/visual-tracking/src/geo-align.ts';
 
 /** Version of this bundle's public surface (bumped on breaking changes). */
 export const AR_MAP_WEB_BUNDLE = '0.1.0';

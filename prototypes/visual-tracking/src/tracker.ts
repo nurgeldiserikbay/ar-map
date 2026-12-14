@@ -95,6 +95,21 @@ export interface TrackerConfig {
   reprojPx: number;
   /** Rotation-compensated ray angle needed to triangulate, degrees. */
   minParallaxDeg: number;
+  /** New landmarks farther than this from the camera are not created (bad depth from a short baseline). */
+  maxTriDepthM: number;
+  /**
+   * Far scene (outdoors, halls): when the median depth of the tracked map
+   * points exceeds `farSceneDepthM`, mapping switches to the far values below.
+   * Walking towards points 5–40 m away gives little ray angle, and the pose's
+   * relative std (a fraction of depth) is larger, so the room thresholds stop
+   * mapping and the tracks die out. Hysteresis: back to room values below 0.7×.
+   */
+  farSceneDepthM: number;
+  /** In a far scene, a new point at least this far away may be made with farMinParallaxDeg. */
+  farPointDepthM: number;
+  farMinParallaxDeg: number;
+  farMaxTriDepthM: number;
+  farLimitedMapFactor: number;
   maxLandmarks: number;
   maxKeyframes: number;
   /** Weight of each marker corner in the fused pose. */
@@ -215,6 +230,12 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   limitedMapFactor: 2.5,
   reprojPx: 2,
   minParallaxDeg: 3,
+  maxTriDepthM: 20,
+  farSceneDepthM: 6,
+  farPointDepthM: 6,
+  farMinParallaxDeg: 1.5,
+  farMaxTriDepthM: 60,
+  farLimitedMapFactor: 5,
   maxLandmarks: 3000,
   maxKeyframes: 600,
   markerWeight: 10,
@@ -609,6 +630,9 @@ export class VisualTracker {
   private loopTick = 0;
   private loopCands: { tMs: number; dC: Vec3; dR: Vec3; baseMs: number }[] = [];
   private lastLoopMs = -Infinity;
+  /** Median depth of the tracked map points (EMA) and the far-scene switch (see farSceneDepthM). */
+  private sceneDepthM = 0;
+  private farScene = false;
   /** Why loop attempts stopped (diagnostics for the bench). */
   readonly loopStats: Record<string, number> = {};
   private loopWhy(k: string): null {
@@ -1185,9 +1209,11 @@ export class VisualTracker {
     let newLandmarks = 0;
     // Mapping also continues in a mildly degraded state: stopping it exactly when the old
     // landmarks leave the view (marker exit, turning) starves the tracker of new ones.
+    if (T) this.updateSceneDepth(T);
+    const mapFactor = this.farScene ? c.farLimitedMapFactor : c.limitedMapFactor;
     const mappable =
       !inertial && (state === 'tracking' || imuVerified ||
-      (state === 'limited' && !!refine && refine.nInliers >= c.limitedInliers + 2 && refine.relStd1px * c.assumedSigmaPx <= c.maxRelStd * c.limitedMapFactor));
+      (state === 'limited' && !!refine && refine.nInliers >= c.limitedInliers + 2 && refine.relStd1px * c.assumedSigmaPx <= c.maxRelStd * mapFactor));
     if (T && mappable) {
       tm = performance.now();
       // 5a. Local bundle adjustment when a new BA keyframe is taken (no marker in view).
@@ -1207,6 +1233,11 @@ export class VisualTracker {
       newLandmarks = this.extendMap(level0, K, mapT, f.tMs, !!mk && mapT === mk.T);
       this.spawnTracks(level0, mapT);
       timings.mapMs = performance.now() - tm;
+    } else if (T && !inertial && this.farScene) {
+      // Far scene, not mappable (e.g. turning round at the end of a street): keep new KLT
+      // tracks coming, so there is something to triangulate once the pose is good again.
+      // Indoors the room rule (no new tracks from a poor pose) stays as it was.
+      this.spawnTracks(level0, T);
     } else if (!T || inertial) {
       // Lost: the KLT tracks keep following the image; unmapped tracks lose their (unknown) birth pose.
       for (const t of this.tracks) t.birth = null;
@@ -1341,9 +1372,32 @@ export class VisualTracker {
     return this.blurred;
   }
 
+  /** Median camera depth of the tracked map points, smoothed; switches the far-scene mapping values. */
+  private updateSceneDepth(T: Rt): void {
+    const d: number[] = [];
+    for (const t of this.tracks) {
+      if (!t.lm) continue;
+      const X = t.lm.X;
+      const z = T.R[6]! * X[0] + T.R[7]! * X[1] + T.R[8]! * X[2] + T.t[2];
+      if (z > 0) d.push(z);
+    }
+    if (d.length < 8) return;
+    d.sort((a, b) => a - b);
+    const med = d[d.length >> 1]!;
+    this.sceneDepthM = this.sceneDepthM ? 0.7 * this.sceneDepthM + 0.3 * med : med;
+    const c = this.cfg;
+    if (!this.farScene && this.sceneDepthM > c.farSceneDepthM) this.farScene = true;
+    else if (this.farScene && this.sceneDepthM < 0.7 * c.farSceneDepthM) this.farScene = false;
+  }
+
   /** Triangulate unmapped tracks with enough parallax; returns the number of new landmarks. */
   private extendMap(g: Gray, K: Intrinsics, T: Rt, tMs: number, markerVisible: boolean): number {
     const c = this.cfg;
+    // Far scene, per point: a far point (≥ farPointDepthM) may be made with less ray angle, since
+    // walking never gives it 3°; a near point still needs the room value (it gets there soon).
+    // Not in rooms: low-angle points there made a long room worse (large-area 6 → 14 cm).
+    const farOk = this.farScene;
+    const minPar = farOk ? Math.min(c.minParallaxDeg, c.farMinParallaxDeg) : c.minParallaxDeg;
     let created = 0;
     const kfId = this.nextId++;
     for (const t of this.tracks) {
@@ -1354,10 +1408,12 @@ export class VisualTracker {
       if (!t.birth) continue;
       const p = { x: t.x, y: t.y };
       const par = rayParallaxDeg(K, t.birth.T, t.birth, T, p);
-      if (par < c.minParallaxDeg) continue;
+      if (par < minPar) continue;
       const tri = triangulate(K, t.birth.T, t.birth, T, p);
       // Not triangulable well (e.g. moving object, bad track): forget the birth, re-born now.
-      if (!tri || tri.reprojPx > 2 * c.reprojPx || tri.depth > 20 || tri.parallaxDeg < c.minParallaxDeg * 0.8) {
+      const far = farOk && !!tri && tri.depth >= c.farPointDepthM;
+      if (tri && !far && par < c.minParallaxDeg) continue; // near point: wait for more angle, keep the birth
+      if (!tri || tri.reprojPx > 2 * c.reprojPx || tri.depth > (far ? c.farMaxTriDepthM : c.maxTriDepthM) || tri.parallaxDeg < (far ? c.farMinParallaxDeg : c.minParallaxDeg) * 0.8) {
         t.birth = { x: t.x, y: t.y, T: rtCopy(T) };
         continue;
       }

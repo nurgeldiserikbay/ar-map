@@ -4,7 +4,7 @@
  * (ADR P0-07 acceptance list). The map frame of the tracker coincides with
  * the world frame here because the marker lies at the origin with yaw 0.
  */
-import { floorMarker, movingBox, room, type Quad, type Scene } from './scene.ts';
+import { floorMarker, movingBox, room, street, type Quad, type Scene } from './scene.ts';
 import { Trajectory, type Waypoint } from './trajectory.ts';
 import type { Vec3 } from '../src/geometry.ts';
 
@@ -205,6 +205,31 @@ function twinWalls(): Waypoint[] {
   ];
 }
 
+/**
+ * Outdoors: walk ~14 m down a street (about 0.8 m/s) looking ahead and at the
+ * facades, turn round and walk back to the marker on the paving. Much of the
+ * view is sky (no features) and most points are 4–40 m away.
+ */
+function streetWalk(): Waypoint[] {
+  return [
+    ...opening(),
+    wp(4.5, [0.5, H, 0.8], [1.2, 0.6, -3.0]),
+    wp(8, [0.7, H, -1.8], [2.0, 1.6, -12.0]),
+    wp(12, [0.6, H, -5.0], [5.0, 2.5, -12.0]),
+    wp(16, [0.4, H, -8.5], [0.5, 2.0, -30.0]),
+    wp(20, [0.2, H, -12.0], [-5.0, 2.5, -18.0]),
+    wp(23, [0.0, H, -13.5], [-5.0, 2.0, -10.0]),
+    wp(26, [-0.3, H, -12.8], [-1.0, 1.0, 0.0]),
+    wp(30, [-0.4, H, -9.0], [-5.0, 2.0, -3.0]),
+    wp(34, [-0.3, H, -5.5], [0.5, 1.0, 4.0]),
+    wp(38, [-0.1, H, -2.0], [1.5, 0.8, 5.0]),
+    wp(41, [0.1, H, 0.2], [0.6, 0.3, 2.0]),
+    wp(43, [0.2, H, 1.1], [0.3, 0.1, 0.6]),
+    wp(45, [0.25, H, 1.25], [0.05, 0, 0]),
+    wp(46.5, [0.1, H, 1.25], O),
+  ];
+}
+
 const baseScene = (quads: Quad[] = []): Scene => ({ quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3 }), ...quads], background: 128 });
 
 export function scenarios(): Scenario[] {
@@ -298,6 +323,14 @@ export function scenarios(): Scenario[] {
       scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 5, halfX: 4, zMin: -10, zMax: 3 })], background: 128 },
       traj: new Trajectory(largeArea()),
       expect: { initializes: true, minTrackedAfterExitS: 10, maxAteM: 1.5 },
+    },
+    {
+      name: 'street',
+      description: 'outdoors: ~14 m down a street and back (~40 s without the marker), sky in view, points 4–40 m away',
+      group: 'extended',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...street()], background: 205 },
+      traj: new Trajectory(streetWalk()),
+      expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 1.5 },
     },
     {
       name: 'fast-turn',

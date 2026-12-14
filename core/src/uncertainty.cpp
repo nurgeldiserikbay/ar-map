@@ -44,7 +44,22 @@ template<int N> bool spectral(const double* data,Eigen<N>& e){
  }
  return true;
 }
-bool spectrum(const M& c,Spectrum& e){return spectral<6>(c.v,e);}
+bool spectrum(const M& c,Spectrum& e){
+ // A global eigenvalue tolerance must not hide impossible marginal variances
+ // or correlations between axes with very different physical scales.
+ double sd[6]{};
+ for(int i=0;i<6;++i){
+  const double v=c.v[i*6+i];if(!std::isfinite(v)||v<0)return false;
+  sd[i]=std::sqrt(v);
+ }
+ for(int i=0;i<6;++i)for(int j=0;j<6;++j){
+  const double v=c.v[i*6+j];if(!std::isfinite(v))return false;
+  if(sd[i]==0||sd[j]==0){if(v!=0)return false;continue;}
+  const double rho=(v/std::max(sd[i],sd[j]))/std::min(sd[i],sd[j]);
+  if(!std::isfinite(rho)||std::abs(rho)>1+rankTol)return false;
+ }
+ return spectral<6>(c.v,e);
+}
 bool psd(const M& c){Spectrum e{};return spectrum(c,e);}
 ar_status distance(const M& c,const double r[6],int rank,double nullTol,double& value){
  if(rank<1||rank>6||!std::isfinite(nullTol)||nullTol<0)return AR_INVALID;

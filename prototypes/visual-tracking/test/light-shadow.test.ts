@@ -49,5 +49,8 @@ describe('shadows from the light estimate', () => {
     expect(Math.max(...xs(slant))).toBeCloseTo(2);
     expect(Math.min(...xs(slant))).toBeCloseTo(0);
     expect(floorShadow(box, [0, 1, 0])).toEqual([]);
+    const grown = floorShadow(box, [0, -1, 0], 0, 0.1);
+    expect(Math.max(...xs(grown))).toBeGreaterThan(1.05);
+    expect(Math.min(...xs(grown))).toBeLessThan(-0.05);
   });
 });

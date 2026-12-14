@@ -70,9 +70,10 @@ export function shadowSettings(e: LightEstimate, o: ShadowOptions = {}): ShadowS
  * Outline of the shadow of `points` (e.g. the 8 corners of an object's
  * bounding box, map frame) on the floor plane y = `floorY`, cast along
  * `shineDir`. Returns the convex hull as [x, z] pairs, counter-clockwise
- * seen from above, or [] when the light does not shine downwards.
+ * seen from above, or [] when the light does not shine downwards. `growM`
+ * widens it (a contact shadow should show around the object's footprint).
  */
-export function floorShadow(points: readonly Vec3[], shineDir: Vec3, floorY = 0): [number, number][] {
+export function floorShadow(points: readonly Vec3[], shineDir: Vec3, floorY = 0, growM = 0): [number, number][] {
   if (!(shineDir[1] < -1e-6)) return [];
   const pts: [number, number][] = [];
   for (const p of points) {
@@ -81,7 +82,15 @@ export function floorShadow(points: readonly Vec3[], shineDir: Vec3, floorY = 0)
     const s = Math.max(0, t);
     pts.push([p[0] + s * shineDir[0], p[2] + s * shineDir[2]]);
   }
-  return convexHull(pts);
+  const hull = convexHull(pts);
+  if (!(growM > 0) || hull.length < 3) return hull;
+  // Grow outwards (soft edge, contact shadow wider than the footprint): push each vertex from the centroid.
+  const cx = hull.reduce((a, p) => a + p[0], 0) / hull.length;
+  const cz = hull.reduce((a, p) => a + p[1], 0) / hull.length;
+  return hull.map(([x, z]) => {
+    const d = Math.hypot(x - cx, z - cz) || 1;
+    return [x + ((x - cx) / d) * growM, z + ((z - cz) / d) * growM] as [number, number];
+  });
 }
 
 /** Corners of an axis-aligned box. */

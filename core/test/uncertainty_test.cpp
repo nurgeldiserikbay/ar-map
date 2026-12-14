@@ -55,6 +55,15 @@ int main(){
   check(ar_cov_mahalanobis_projected6(&diag,scaled,5,0,&d)==AR_OK&&eq(d,2));
   diag.v[35]=-scale*.01;check(ar_cov_validate(&diag)==AR_INVALID);
  }
+ // A large unrelated variance must not hide negative or impossible small marginals.
+ ar_cov6 disparate{};disparate.v[0]=1e100;disparate.v[7]=-1e-100;
+ check(ar_cov_validate(&disparate)==AR_INVALID);
+ disparate.v[7]=1e-100;disparate.v[1]=disparate.v[6]=2;
+ check(ar_cov_validate(&disparate)==AR_INVALID);
+ disparate.v[1]=disparate.v[6]=.5;
+ check(ar_cov_validate(&disparate)==AR_OK);
+ disparate.v[7]=0;disparate.v[1]=disparate.v[6]=1e-100;
+ check(ar_cov_validate(&disparate)==AR_INVALID);
  // Perfectly correlated unit errors: composition variance 4, difference 0.
  ar_cov6 unit{};ar_cross6 crossCov{};for(int i=0;i<6;++i){unit.v[i*7]=1;crossCov.v[i*7]=1;}
  ar_pose identity{{0,0,0},{0,0,0,1}};

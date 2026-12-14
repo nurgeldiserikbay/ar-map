@@ -175,6 +175,43 @@ ar_status ar_cov_point(const ar_vec3* p,const ar_cov6* c,ar_cov3* out){
  }
  *out=r;return AR_OK;
 }
+ar_status ar_cov_ellipsoid3(const ar_cov3* covariance,double squared_radius,ar_ellipsoid3* out){
+ if(!covariance||!out||!std::isfinite(squared_radius)||squared_radius<=0)return AR_INVALID;
+ // Validate in correlation units as well as native units; a large variance
+ // must not conceal an impossible correlation in small axes.
+ double sd[3]{},normalized[9]{};
+ for(int i=0;i<3;++i){
+  const double v=covariance->v[i*3+i];if(!std::isfinite(v)||v<0)return AR_INVALID;
+  sd[i]=std::sqrt(v);
+ }
+ for(int i=0;i<3;++i)for(int j=0;j<3;++j){
+  const double v=covariance->v[i*3+j];if(!std::isfinite(v))return AR_INVALID;
+  if(sd[i]==0||sd[j]==0){if(v!=0)return AR_INVALID;continue;}
+  const double rho=(v/std::max(sd[i],sd[j]))/std::min(sd[i],sd[j]);
+  if(!std::isfinite(rho)||std::abs(rho)>1+rankTol)return AR_INVALID;
+  normalized[i*3+j]=rho;
+ }
+ Eigen<3> valid{},e{};
+ if(!spectral<3>(normalized,valid)||!spectral<3>(covariance->v,e))return AR_INVALID;
+ int order[3]{0,1,2};
+ std::stable_sort(order,order+3,[&](int a,int b){return e.positive[a]>e.positive[b];});
+ ar_ellipsoid3 result{};result.numerical_rank=static_cast<uint32_t>(e.rank);
+ for(int i=0;i<3;++i){
+  const int k=order[i];
+  // Square roots before multiplying avoid unnecessary overflow of variance
+  // times quantile. A nonrepresentable positive radius is a range error.
+  const double radius=(std::sqrt(e.scale)*std::sqrt(e.positive[k]))*std::sqrt(squared_radius);
+  if(!std::isfinite(radius)||(e.positive[k]>0&&radius==0))return AR_RANGE;
+  result.radii[i]=radius;
+  int pivot=0;for(int j=1;j<3;++j)if(std::abs(e.v[j][k])>std::abs(e.v[pivot][k]))pivot=j;
+  const double sign=e.v[pivot][k]<0?-1:1;
+  for(int j=0;j<3;++j)result.axes[j*3+i]=sign*e.v[j][k];
+ }
+ const auto& a=result.axes;
+ const double determinant=a[0]*(a[4]*a[8]-a[5]*a[7])-a[1]*(a[3]*a[8]-a[5]*a[6])+a[2]*(a[3]*a[7]-a[4]*a[6]);
+ if(determinant<0)for(int j=0;j<3;++j)result.axes[j*3+2]=-result.axes[j*3+2];
+ *out=result;return AR_OK;
+}
 ar_status ar_cov_point_correlated(const ar_pose* pose,const ar_vec3* local,const ar_cov6* pc,const ar_cov3* lc,const ar_cross63* crossCov,ar_cov3* out){
  if(!pose||!local||!pc||!lc||!crossCov||!out)return AR_INVALID;
  ar_vec3 parent{};const auto status=ar_apply(pose,local,&parent);if(status!=AR_OK)return status;

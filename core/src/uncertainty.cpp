@@ -47,7 +47,7 @@ template<int N> bool spectral(const double* data,Eigen<N>& e){
 bool spectrum(const M& c,Spectrum& e){
  // A global eigenvalue tolerance must not hide impossible marginal variances
  // or correlations between axes with very different physical scales.
- double sd[6]{};
+ double sd[6]{},normalized[36]{};
  for(int i=0;i<6;++i){
   const double v=c.v[i*6+i];if(!std::isfinite(v)||v<0)return false;
   sd[i]=std::sqrt(v);
@@ -57,8 +57,11 @@ bool spectrum(const M& c,Spectrum& e){
   if(sd[i]==0||sd[j]==0){if(v!=0)return false;continue;}
   const double rho=(v/std::max(sd[i],sd[j]))/std::min(sd[i],sd[j]);
   if(!std::isfinite(rho)||std::abs(rho)>1+rankTol)return false;
+  normalized[i*6+j]=rho;
  }
- return spectral<6>(c.v,e);
+ // Pairwise bounds alone do not establish positive semidefiniteness.
+ Spectrum correlation{};
+ return spectral<6>(normalized,correlation)&&spectral<6>(c.v,e);
 }
 bool psd(const M& c){Spectrum e{};return spectrum(c,e);}
 ar_status distance(const M& c,const double r[6],int rank,double nullTol,double& value){

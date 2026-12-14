@@ -100,6 +100,15 @@ int main(){
  check(ar_cov_validate(&disparate6)==AR_OK);
  disparate6.v[7]=0;disparate6.v[1]=disparate6.v[6]=1e-100;
  check(ar_cov_validate(&disparate6)==AR_INVALID);
+ // Pairwise valid small correlations can jointly be indefinite, hidden by a large axis.
+ ar_cov6 hidden{};hidden.v[0]=1e100;
+ for(int i=1;i<=3;++i)hidden.v[i*7]=1e-100;
+ for(int i=1;i<=3;++i)for(int j=i+1;j<=3;++j)hidden.v[i*6+j]=hidden.v[j*6+i]=-.75e-100;
+ check(ar_cov_validate(&hidden)==AR_INVALID);
+ for(int i=1;i<=3;++i)for(int j=i+1;j<=3;++j)hidden.v[i*6+j]=hidden.v[j*6+i]=-.25e-100;
+ check(ar_cov_validate(&hidden)==AR_OK);
+ hidden.v[1*6+2]=.25e-100;
+ check(ar_cov_validate(&hidden)==AR_INVALID);
  // Perfectly correlated unit errors: composition variance 4, difference 0.
  ar_cov6 unit{};ar_cross6 crossCov{};for(int i=0;i<6;++i){unit.v[i*7]=1;crossCov.v[i*7]=1;}
  ar_pose identity{{0,0,0},{0,0,0,1}};

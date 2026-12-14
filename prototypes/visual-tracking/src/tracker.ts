@@ -124,6 +124,15 @@ export interface TrackerConfig {
   maxMarkerRmsPx: number;
   /** Marker unseen this long → next sighting is a re-acquisition (drift measured). */
   markerGapMs: number;
+  /**
+   * After a marker reacquisition, for this long (ms), landmarks that the correction moved but
+   * that disagree with the marker when they come into view (the correction is spread over the
+   * walk by keyframe or time and misses walls first seen early and seen again at the return)
+   * are moved once more, by the current map ↔ marker difference. 0 = off.
+   */
+  postReacqMs: number;
+  /** ... only when that difference exceeds this, m (well above the marker pose noise). */
+  postReacqGateM: number;
   /** VO vs marker disagreement gate: base + per metre travelled since the marker was last seen. */
   conflictGateM: number;
   conflictGatePerM: number;
@@ -279,6 +288,8 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   minMarkerSidePx: 14,
   maxMarkerRmsPx: 1.5,
   markerGapMs: 400,
+  postReacqMs: 3000,
+  postReacqGateM: 0.04,
   conflictGateM: 0.15,
   conflictGatePerM: 0.15,
   conflictGateDeg: 6,
@@ -497,6 +508,8 @@ interface Landmark {
   /** Ray geometry from before the last corrections (see freezeRays); export only. */
   frozenA?: Float64Array;
   frozenN?: number;
+  /** Moved by the drift correction at this marker reacquisition (ms); see postReacqMs. */
+  corrAt?: number;
   /** Placed on the floor from one ray (floorSeedMaxM), not triangulated yet. */
   floorSeed?: boolean;
 }
@@ -656,6 +669,9 @@ export class VisualTracker {
   private lostFrames = 0;
   private lastMarkerMs = -Infinity;
   private pathSinceMarker = 0;
+  /** Time of the last accepted marker reacquisition with a drift correction (postReacqMs). */
+  private reacqAt = -Infinity;
+  private recorrected = new Set<number>();
   private offset: { T0: Rt; startMs: number } | null = null;
   private lastOut: FrameOutput | null = null;
   private trainCache: { desc: Uint32Array; ids: number[] } | null = null;
@@ -770,6 +786,7 @@ export class VisualTracker {
     this.lastPose = null;
     this.lostFrames = 0;
     this.pathSinceMarker = 0;
+    this.reacqAt = -Infinity;
     this.offset = null;
     this.lastOut = null;
     this.trainCache = null;
@@ -1111,11 +1128,14 @@ export class VisualTracker {
           if (reacquire) {
             drift = { tMs: f.tMs, driftM: d.dt, driftDeg: (d.dr * 180) / Math.PI, pathM: path, gapMs: f.tMs - this.lastMarkerMs, accepted: true };
             events.push('marker-reacquired');
+            this.reacqAt = f.tMs;
+            this.recorrected.clear();
             if (this.ref) this.applyCorrection(this.ref, vo.T, T, true);
             else this.correctDriftingLandmarks(vo.T, T, f.tMs);
             this.anchorVerifiedLandmarks();
             this.startSmoothing(vo.T, T, f.tMs);
           }
+          if (!reacquire && within && f.tMs - this.reacqAt <= c.postReacqMs) this.recorrectAfterReacq(vo, mk.T, mapped);
           this.lastMarkerMs = f.tMs;
         } else {
           // A confident map disagrees with the marker: moved marker, a second copy, or real drift
@@ -1686,6 +1706,29 @@ export class VisualTracker {
     }
   }
 
+  /**
+   * Second pass of a reacquisition's drift correction (see postReacqMs): the landmarks the map
+   * pose of this frame was computed from, moved by that correction, are moved again by the
+   * remaining map ↔ marker difference, once each.
+   */
+  private recorrectAfterReacq(vo: RefineResult, mkT: Rt, mapped: Track[]): void {
+    const d = rtDistance(vo.T, mkT);
+    if (d.dt <= this.cfg.postReacqGateM) return;
+    const full = rtCompose(rtInverse(mkT), vo.T);
+    let n = 0;
+    mapped.forEach((t, i) => {
+      const l = t.lm!;
+      // Moved by this correction, or by an earlier one (a markerless loop closure sets the
+      // reference, and the reacquisition then leaves everything before it alone).
+      if (!vo.inliers[i] || this.recorrected.has(l.id) || (l.corrAt !== this.reacqAt && !((l.driftM ?? 0) > 0))) return;
+      l.X = rtApply(full, l.X);
+      this.recorrected.add(l.id);
+      freezeRays(l, full.R);
+      n++;
+    });
+    if (n) this.trainCache = null;
+  }
+
   private correctDriftingLandmarks(voT: Rt, trueT: Rt, tMs: number): void {
     // X_true = inv(T_true) · T_vo · X_drift
     const full = rtCompose(rtInverse(trueT), voT);
@@ -1701,6 +1744,7 @@ export class VisualTracker {
       l.driftM = driftSigma(l, vnorm(vsub(rtApply(full, l.X), l.X)));
       l.X = rtApply(D, l.X);
       l.anchored = true;
+      l.corrAt = tMs;
       freezeRays(l, D.R);
     }
     this.trainCache = null;
@@ -1745,7 +1789,10 @@ export class VisualTracker {
       const Xn = rtApply(D, l.X);
       l.driftM = driftSigma(l, vnorm(vsub(Xn, l.X)));
       l.X = Xn;
-      if (markAnchored) l.anchored = true;
+      if (markAnchored) {
+        l.anchored = true;
+        l.corrAt = this.reacqAt;
+      }
       freezeRays(l, D.R);
     }
     const Dinv = rtInverse(Dcur);

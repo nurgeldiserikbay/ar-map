@@ -31,6 +31,11 @@ services:
       MAP_PEER_LIMIT: "${MAP_PEER_LIMIT:-600}"
       MAP_TRUSTED_PROXIES: "${MAP_TRUSTED_PROXIES:-}"
       MAP_CORS_ORIGINS: "${MAP_CORS_ORIGINS:-}"
+      MAP_BLOB_CACHE_DIR: "${MAP_BLOB_CACHE_DIR:-}"
+      MAP_FILE_CACHE_MAX_BYTES: "67108864"
+      MAP_FILE_CACHE_MAX_ENTRIES: "128"
+    tmpfs:
+      - /run/armap-cache:rw,noexec,nosuid,nodev,size=80m,mode=0700,uid=1000,gid=1000
     ports:
       - "127.0.0.1:${API_LOOPBACK_PORT:?set port}:8080"
     healthcheck:

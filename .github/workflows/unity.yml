@@ -31,7 +31,7 @@ jobs:
           fi
       - uses: actions/checkout@v7
         if: steps.lic.outputs.ok == 'true'
-      - uses: game-ci/unity-test-runner@v4
+      - uses: game-ci/unity-test-runner@v4.3.2 # v4.4+ (game-ci/cli) fails Personal .ulf activation: TimeStamp validation failed (game-ci/unity-test-runner issue 336)
         if: steps.lic.outputs.ok == 'true'
         with:
           unityVersion: 6000.0.86f1

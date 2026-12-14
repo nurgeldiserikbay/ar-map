@@ -1,0 +1,42 @@
+name: Signed session deployment policy
+on:
+  pull_request:
+    paths: ['server/deploy/install-signed-session-policy.sql', 'server/db/**', 'server/src/postgres*', '.github/workflows/signed-session-policy.yml']
+  push:
+    branches: [main]
+    paths: ['server/deploy/install-signed-session-policy.sql', 'server/db/**', 'server/src/postgres*', '.github/workflows/signed-session-policy.yml']
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: armap
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: armap
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U armap -d armap"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: armap
+      PGPASSWORD: test-only-password
+      PGDATABASE: armap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: bash server/deploy/migrate.sh
+      - run: |
+          psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-signed-session-policy.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-signed-session-policy.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/db/test_signed_session_policy.sql
+      - run: |
+          psql -X -v ON_ERROR_STOP=1 -c "CREATE ROLE unexpected_issuer NOLOGIN; GRANT EXECUTE ON FUNCTION ar_map.issue_session(text,text,text,text,integer) TO unexpected_issuer"
+          if psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-signed-session-policy.sql; then exit 1; fi
+          psql -X -v ON_ERROR_STOP=1 -c "REVOKE EXECUTE ON FUNCTION ar_map.issue_session(text,text,text,text,integer) FROM unexpected_issuer"
+          psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-signed-session-policy.sql

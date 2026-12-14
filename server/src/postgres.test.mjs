@@ -14,9 +14,13 @@ test('role guard rejects privilege escalation and wrong role',async()=>{
  await verifyDbRole(db([safe]),'ar_map_api');
  for(const delta of [{allowed:false},{other_role:true},{owner_role:true},{control_role:true},{exchange_role:true},{elevated:true},{direct_table:true},{direct_login:false}])await assert.rejects(verifyDbRole(db([{...safe,...delta}]),'ar_map_api'),/UNSAFE_DATABASE_ROLE/);
 });
-test('production guard refuses login roles that can issue sessions directly',async()=>{
+test('production guard requires owner-only invoker issuance helper',async()=>{
  const db=rows=>({query:async()=>({rows})});
  await verifyNoDirectIssuance(db([{n:0}]));
  await assert.rejects(verifyNoDirectIssuance(db([{n:1}])),/DIRECT_ISSUANCE_ENABLED/);
  await assert.rejects(verifyNoDirectIssuance(db([])),/DIRECT_ISSUANCE_ENABLED/);
+});
+
+test('signed-only startup guard checks actual ACL and invoker mode',async()=>{
+ await verifyNoDirectIssuance({query:async sql=>{assert.match(sql,/aclexplode/);assert.match(sql,/NOT p\.prosecdef/);assert.match(sql,/a\.grantee<>p\.proowner/);assert.match(sql,/to_regprocedure/);return {rows:[{n:0}]}}});
 });

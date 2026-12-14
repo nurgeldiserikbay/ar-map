@@ -17,6 +17,7 @@
     "typecheck": "tsc --noEmit",
     "bench": "tsx bench/run.ts",
     "bench:compare": "tsx bench/compare.ts",
+    "seedbench": "tsx bench/seeds.ts",
     "replay": "tsx bench/replay.ts",
     "e2e": "vitest run --config vitest.e2e.config.ts",
     "golden:brief": "tsx bench/brief-golden.ts",

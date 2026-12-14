@@ -8,6 +8,8 @@ import { join } from 'node:path';
 const dist = new URL('../dist/', import.meta.url).pathname;
 writeFileSync(join(dist, 'ar-map-web.d.ts'), "export * from './types/sdk/web/bundle/index.js';\n");
 writeFileSync(join(dist, 'world-tracking.d.ts'), "export * from './types/sdk/web/src/world-tracking.js';\n");
+writeFileSync(join(dist, 'light.d.ts'), "export * from './types/sdk/web/bundle/light.js';\n");
+writeFileSync(join(dist, 'hand-occlusion.d.ts'), "export * from './types/sdk/web/bundle/hand-occlusion.js';\n");
 const files = [];
 const walk = (d) => {
   for (const f of readdirSync(d)) {

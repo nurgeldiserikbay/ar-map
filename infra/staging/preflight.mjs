@@ -1,6 +1,7 @@
 // No network or secrets printed. Validates configuration, not authorization or capacity.
 import {createPublicKey} from 'node:crypto';
 import {isIP} from 'node:net';
+import {parseCorsOrigins} from '../../server/src/cors.mjs';
 const invalid=field=>{throw Error('INVALID_'+field)};
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 function database(value,field){
@@ -20,6 +21,8 @@ export function validateEnvironment(e){
  if(api.user===exchange.user||api.host!==exchange.host||api.port!==exchange.port||api.db!==exchange.db||!api.db.endsWith('_'+e.AR_MAP_ENV))invalid('DATABASE_SEPARATION');
  const a=port(e.API_LOOPBACK_PORT,'API_LOOPBACK_PORT'),b=port(e.IDENTITY_LOOPBACK_PORT,'IDENTITY_LOOPBACK_PORT');if(a===b)invalid('PORT_COLLISION');
  port(e.MAP_PEER_LIMIT??'600','MAP_PEER_LIMIT',1,10000);port(e.IDENTITY_PEER_LIMIT??'60','IDENTITY_PEER_LIMIT',1,10000);
+ // Use the runtime parser to avoid accepting configuration the service rejects.
+ try{const origins=parseCorsOrigins(e.MAP_CORS_ORIGINS);if(e.AR_MAP_ENV!=='development'&&[...origins].some(o=>!o.startsWith('https://')))invalid('MAP_CORS_ORIGINS')}catch{invalid('MAP_CORS_ORIGINS')}
  let entries;try{if(typeof e.IDENTITY_ISSUERS_JSON!=='string'||e.IDENTITY_ISSUERS_JSON.length>262144)invalid('IDENTITY_ISSUERS_JSON');entries=JSON.parse(e.IDENTITY_ISSUERS_JSON)}catch{invalid('IDENTITY_ISSUERS_JSON')}
  if(!Array.isArray(entries)||entries.length<1||entries.length>1000)invalid('IDENTITY_ISSUERS_JSON');
  const seen=new Set();for(const x of entries){

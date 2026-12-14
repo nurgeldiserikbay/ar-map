@@ -116,21 +116,25 @@ bool joint(const M& a,const M& b,const ar_cross6& crossCov,Eigen<12>& eig,double
 }
 // Gram propagation H Sigma H^T; avoid subtraction of nearly equal large
 // covariance terms. Preserve all positive eigenvalues, including small modes.
-ar_status joint_propagate(const M& a,const M& b,const ar_cross6& crossCov,const double (&h)[6][12],M& result){
+template<int Rows> ar_status joint_gram(const M& a,const M& b,const ar_cross6& crossCov,const double (&h)[Rows][12],double* result){
  Eigen<12> eig{};double sd[12]{};
  if(!joint(a,b,crossCov,eig,sd))return AR_INVALID;
- double g[6][12]{};
- for(int i=0;i<6;++i)for(int k=0;k<12;++k){
+ double g[Rows][12]{};
+ for(int i=0;i<Rows;++i)for(int k=0;k<12;++k){
   double sum=0;
   for(int j=0;j<12;++j)sum+=h[i][j]*(sd[j]*eig.v[j][k]);
   g[i][k]=sum*std::sqrt(eig.scale*eig.positive[k]);
   if(!std::isfinite(g[i][k]))return AR_RANGE;
  }
- for(int i=0;i<6;++i)for(int j=i;j<6;++j){
+ for(int i=0;i<Rows;++i)for(int j=i;j<Rows;++j){
   double sum=0;for(int k=0;k<12;++k)sum+=g[i][k]*g[j][k];
-  result.v[i*6+j]=result.v[j*6+i]=sum;
+  if(!std::isfinite(sum))return AR_RANGE;
+  result[i*Rows+j]=result[j*Rows+i]=sum;
  }
- return psd(result)?AR_OK:AR_RANGE;
+ Eigen<Rows> checked{};return spectral<Rows>(result,checked)?AR_OK:AR_RANGE;
+}
+ar_status joint_propagate(const M& a,const M& b,const ar_cross6& crossCov,const double (&h)[6][12],M& result){
+ return joint_gram(a,b,crossCov,h,result.v);
 }
 // Spectral inverse scaled to a caller's common information unit.
 bool information(const Spectrum& e,double unit,M& out){
@@ -170,6 +174,19 @@ ar_status ar_cov_point(const ar_vec3* p,const ar_cov6* c,ar_cov3* out){
    r.v[i*3+k]=r.v[k*3+i]=v;
  }
  *out=r;return AR_OK;
+}
+ar_status ar_cov_point_correlated(const ar_pose* pose,const ar_vec3* local,const ar_cov6* pc,const ar_cov3* lc,const ar_cross63* crossCov,ar_cov3* out){
+ if(!pose||!local||!pc||!lc||!crossCov||!out)return AR_INVALID;
+ ar_vec3 parent{};const auto status=ar_apply(pose,local,&parent);if(status!=AR_OK)return status;
+ double ad[6][6]{},s[3][3]{},h[3][12]{};
+ if(!adj(*pose,ad))return AR_INVALID;
+ skew(parent,s);
+ // H=[I,-[parent_point]x,R,0]. Pad local point to reuse joint PSD kernel.
+ M point{};ar_cross6 cross{};
+ for(int i=0;i<3;++i){h[i][i]=1;for(int j=0;j<3;++j){h[i][j+3]=-s[i][j];h[i][j+6]=ad[i][j];point.v[i*6+j]=lc->v[i*3+j];}}
+ for(int i=0;i<6;++i)for(int j=0;j<3;++j)cross.v[i*6+j]=crossCov->v[i*3+j];
+ ar_cov3 result{};const auto rc=joint_gram(*pc,point,cross,h,result.v);
+ if(rc==AR_OK)*out=result;return rc;
 }
 ar_status ar_cov_mahalanobis6(const ar_cov6* c,const double r[6],double* out){
  if(!c||!r||!out)return AR_INVALID;

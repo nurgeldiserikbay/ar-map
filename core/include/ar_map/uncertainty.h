@@ -12,10 +12,17 @@ typedef struct { double v[36]; } ar_cov6;
 typedef struct { double v[9]; } ar_cov3;
 /* Cross covariance E[xi_A xi_B^T], row-major, not necessarily symmetric. */
 typedef struct { double v[36]; } ar_cross6;
+/* Pose-to-local-point cross covariance E[xi_pose delta_point^T], 6x3. */
+typedef struct { double v[18]; } ar_cross63;
 ar_status ar_cov_validate(const ar_cov6* c);
 ar_status ar_cov_transform(const ar_pose* parent_from_old,const ar_cov6* c,ar_cov6* out);
 ar_status ar_cov_compose_independent(const ar_pose* a,const ar_cov6* ca,const ar_cov6* cb,ar_cov6* out);
 ar_status ar_cov_point(const ar_vec3* parent_point,const ar_cov6* c,ar_cov3* out);
+/* Propagate local point and uncertain pose into parent coordinates.
+   Pose is left tangent in parent, point covariance in local frame (m^2).
+   Cross covariance is explicitly supplied (zero only for known independence).
+   Validate joint PSD; output unchanged on failure. First-order only. */
+ar_status ar_cov_point_correlated(const ar_pose* parent_from_local,const ar_vec3* local_point,const ar_cov6* pose_cov,const ar_cov3* point_cov,const ar_cross63* cross_cov,ar_cov3* out);
 /* Full-rank innovation only; singular/ill-conditioned matrices rejected.
    Residual is supplied by caller in same tangent and revision. */
 ar_status ar_cov_mahalanobis6(const ar_cov6* innovation,const double residual[6],double* out);

@@ -93,5 +93,24 @@ int main(){
  check(ar_cov_intersection6(mb,&wide,ma,&c,.75,reverse,&back)==AR_OK);
  for(int i=0;i<6;++i)check(eq(mu[i],reverse[i]));
  for(int i=0;i<36;++i)check(eq(out.v[i],back.v[i]));
+ // Local point covariance must rotate with pose, not simply add axes.
+ ar_cov3 localCov{};localCov.v[0]=1;localCov.v[4]=4;localCov.v[8]=9;
+ ar_cross63 posePoint{};ar_cov3 propagated{};ar_vec3 localPoint{1,0,0};
+ const double half=std::sqrt(.5);ar_pose rotated{{2,0,0},{0,0,half,half}};
+ check(ar_cov_point_correlated(&rotated,&localPoint,&zero,&localCov,&posePoint,&propagated)==AR_OK);
+ check(eq(propagated.v[0],4)&&eq(propagated.v[4],1)&&eq(propagated.v[8],9));
+ // Independent pose and local point: match fixed-parent-point result plus rotated covariance.
+ ar_vec3 parentPoint{};check(ar_apply(&rotated,&localPoint,&parentPoint)==AR_OK);
+ check(ar_cov_point(&parentPoint,&unit,&pt)==AR_OK);
+ check(ar_cov_point_correlated(&rotated,&localPoint,&unit,&localCov,&posePoint,&propagated)==AR_OK);
+ for(int i=0;i<9;++i)check(eq(propagated.v[i],pt.v[i]+(i==0?4:i==4?1:i==8?9:0)));
+ // Shared translation uncertainty adds or cancels, never assume independence.
+ ar_cov6 poseX{};poseX.v[0]=1;ar_cov3 localX{};localX.v[0]=1;
+ posePoint.v[0]=1;check(ar_cov_point_correlated(&identity,&localPoint,&poseX,&localX,&posePoint,&propagated)==AR_OK&&eq(propagated.v[0],4));
+ posePoint.v[0]=-1;check(ar_cov_point_correlated(&identity,&localPoint,&poseX,&localX,&posePoint,&propagated)==AR_OK&&eq(propagated.v[0],0));
+ auto pointSaved=propagated;posePoint.v[0]=1.01;check(ar_cov_point_correlated(&identity,&localPoint,&poseX,&localX,&posePoint,&propagated)==AR_INVALID);
+ for(int i=0;i<9;++i)check(eq(pointSaved.v[i],propagated.v[i]));
+ posePoint={};localX.v[4]=-1e-100;check(ar_cov_point_correlated(&identity,&localPoint,&poseX,&localX,&posePoint,&propagated)==AR_INVALID);
+ localX.v[4]=0;posePoint.v[1]=1e-20;check(ar_cov_point_correlated(&identity,&localPoint,&poseX,&localX,&posePoint,&propagated)==AR_INVALID);
  std::cout<<"uncertainty invariants passed\n";
 }

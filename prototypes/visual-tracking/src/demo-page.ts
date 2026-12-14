@@ -69,7 +69,6 @@ let path: NavPath | null = null;
 let trail: [number, number][] = [];
 let errs: number[] = [];
 let running = false;
-let lastSource: string | null = null;
 let seed = 1;
 
 function reset(): void {
@@ -84,7 +83,6 @@ function reset(): void {
   path = null;
   trail = [];
   errs = [];
-  lastSource = null;
 }
 
 function rng(s: number): () => number {
@@ -174,15 +172,14 @@ function step(): void {
   for (let k = 0; k < img.length; k++) full.d[k] = img[k]!;
   half = downsample(full, half);
   let markers: MarkerInput[] | null = null;
-  // As on the phone: skip the detector (2 of 3 frames) only while the map carries the pose.
-  if (!(tracker.trackingState === 'tracking' && (lastSource === 'map' || lastSource === 'marker+map')) || frame % 3 === 0) {
+  // As on the phone: skip the detector (2 of 3 frames) only while the map carries a well-supported pose.
+  if (!tracker.detectorSkippable || frame % 3 === 0) {
     markers = det.detect(W, H, grayToRgba(img)).map((m) => {
       const ref = refineMarkerCorners(full, m.corners);
       return { id: m.id, corners: (ref ?? m.corners).map((p) => scalePx(p, 0.5)), refined: !!ref };
     });
   }
   const out = tracker.process({ tMs: Math.round(t * 1000), gray: half, K, markers });
-  lastSource = out.source;
   const T = out.camFromMap;
   light.push(grayToRgba(img), W, H, t * 1000, T, 65);
   if (T) {

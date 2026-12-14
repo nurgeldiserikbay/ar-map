@@ -54,6 +54,7 @@ export {
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
 export { LightEstimator, type LightEstimate, type LightEstimateOptions } from '../../../prototypes/visual-tracking/src/light-estimate.ts';
+export { shBasis, shFromSamples, shEvaluate, shIrradiance, shToLeftHanded, type ShRgb } from '../../../prototypes/visual-tracking/src/light-sh.ts';
 export {
   alignMapToEnu,
   enuFromMap,

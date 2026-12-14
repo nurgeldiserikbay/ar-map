@@ -58,3 +58,15 @@ test('stream config: per-actor limit defaults within capacity and is validated',
  assert.throws(()=>createSpatialStreamHandler({db:{},maxStreams:8,maxPerToken:2,maxPerActor:1}),/INVALID_STREAM_CONFIG/);
  assert.throws(()=>createSpatialStreamHandler({db:{},maxStreams:4,maxPerToken:2,maxPerActor:5}),/INVALID_STREAM_CONFIG/);
 });
+
+test('pending stream authorization is bounded and releases capacity after denial',async t=>{
+ let unblock,entered;const gate=new Promise(r=>unblock=r),started=new Promise(r=>entered=r);let calls=0;
+ const requestGuard={peer(){},async actor(){if(++calls===1){entered();await gate;throw Object.assign(new (await import('./ingestion.mjs')).IngestionError(403,'ACCESS_DENIED'))}}};
+ const server=createMapServer({db:{query:async()=>({rows:[{feed:reset}]})},requestGuard,streamOptions:{maxStreams:1,maxPerToken:1,pollMs:10,lifetimeMs:2000}});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));t.after(()=>{unblock();server.closeAllConnections();return new Promise(r=>server.close(r))});
+ const url='http://127.0.0.1:'+server.address().port+'/v1/spaces/s/maps/m/stream';
+ const first=fetch(url,{headers});await started;
+ const second=await fetch(url,{headers:{authorization:'Bearer '+'b'.repeat(43)}});assert.equal(second.status,503);assert.equal(calls,1);await second.arrayBuffer();
+ unblock();const denied=await first;assert.equal(denied.status,403);await denied.arrayBuffer();
+ const next=await fetch(url,{headers});assert.equal(next.status,200);await next.text();assert.equal(calls,2);
+});

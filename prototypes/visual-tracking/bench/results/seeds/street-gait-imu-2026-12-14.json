@@ -1,0 +1,114 @@
+{
+ "synthetic": true,
+ "fps": 20,
+ "detectEvery": 1,
+ "imu": true,
+ "config": {},
+ "seeds": 8,
+ "results": [
+  {
+   "scenario": "street-gait",
+   "seed": 4,
+   "ok": false,
+   "failures": [
+    "132 poses with error > 0.5 m (fabricated pose)",
+    "68 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.452749858318436,
+   "ateMaxM": 1.416326219555633,
+   "endErrM": 1.416326219555633,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 2,
+   "ok": false,
+   "failures": [
+    "233 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.3724525096234569,
+   "ateMaxM": 0.7114634409785886,
+   "endErrM": 0.6531020829551586,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 1,
+   "ok": false,
+   "failures": [
+    "366 poses with error > 0.5 m (fabricated pose)",
+    "71 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.5603718126590445,
+   "ateMaxM": 1.4345845906931367,
+   "endErrM": 1.4345845906931367,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 3,
+   "ok": false,
+   "failures": [
+    "360 poses with error > 0.5 m (fabricated pose)",
+    "77 unexpected marker conflicts",
+    "ATE max 168 cm > 150 cm"
+   ],
+   "ateRmsM": 0.6376471111067895,
+   "ateMaxM": 1.6819585115245927,
+   "endErrM": 1.6819585115245927,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 6,
+   "ok": false,
+   "failures": [
+    "319 poses with error > 0.5 m (fabricated pose)",
+    "12 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.5013895298415847,
+   "ateMaxM": 1.0525226598031812,
+   "endErrM": 0.7713822151479436,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 7,
+   "ok": false,
+   "failures": [
+    "158 poses with error > 0.5 m (fabricated pose)"
+   ],
+   "ateRmsM": 0.33139241836142047,
+   "ateMaxM": 0.7032442006117252,
+   "endErrM": 0.25700679556662376,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 5,
+   "ok": false,
+   "failures": [
+    "320 poses with error > 0.5 m (fabricated pose)",
+    "71 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.5310074302554822,
+   "ateMaxM": 1.4157872398435434,
+   "endErrM": 1.4157872398435434,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 8,
+   "ok": false,
+   "failures": [
+    "341 poses with error > 0.5 m (fabricated pose)",
+    "76 unexpected marker conflicts",
+    "ATE max 189 cm > 150 cm"
+   ],
+   "ateRmsM": 0.6367908644570941,
+   "ateMaxM": 1.8927379171441603,
+   "endErrM": 1.8927379171441603,
+   "losses": 0
+  }
+ ]
+}

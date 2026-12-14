@@ -6,7 +6,7 @@ import type { TrackerConfig } from '../src/tracker.ts';
  * the world frame here because the marker lies at the origin with yaw 0.
  */
 import { floorMarker, movingBox, room, street, streetGround, type Quad, type Scene } from './scene.ts';
-import { Trajectory, type Waypoint } from './trajectory.ts';
+import { GaitTrajectory, Trajectory, type Waypoint } from './trajectory.ts';
 import type { Vec3 } from '../src/geometry.ts';
 
 export const MARKER_ID = 7;
@@ -340,6 +340,15 @@ export function scenarios(): Scenario[] {
       group: 'extended',
       scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...street()], background: 205 },
       traj: new Trajectory(streetWalk()),
+      tracker: { outdoor: true },
+      expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 1.5 },
+    },
+    {
+      name: 'street-gait',
+      description: 'the street walk with a hand-held phone: ±2.5 cm bob at 1.9 Hz and ±2 cm sway (≈ 3.5 m/s² at each step)',
+      group: 'extended',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...street()], background: 205 },
+      traj: new GaitTrajectory(streetWalk()),
       tracker: { outdoor: true },
       expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 1.5 },
     },

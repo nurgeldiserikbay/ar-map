@@ -1,0 +1,230 @@
+{
+ "synthetic": true,
+ "fps": 20,
+ "detectEvery": 1,
+ "imu": false,
+ "config": {},
+ "seeds": 2,
+ "results": [
+  {
+   "scenario": "walk-1m",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.0039001520989107308,
+   "ateMaxM": 0.014754200007633857,
+   "endErrM": 0.0027641491181945896,
+   "losses": 0
+  },
+  {
+   "scenario": "walk-1m",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.005622405367455208,
+   "ateMaxM": 0.014838277898256159,
+   "endErrM": 0.009549670717885811,
+   "losses": 0
+  },
+  {
+   "scenario": "pure-rotation",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.009058846228418583,
+   "ateMaxM": 0.03734625106876311,
+   "endErrM": 0.022863738206042174,
+   "losses": 3
+  },
+  {
+   "scenario": "pure-rotation",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.009723949483257045,
+   "ateMaxM": 0.05797140123175985,
+   "endErrM": 0.0025682589505306233,
+   "losses": 2
+  },
+  {
+   "scenario": "walk-3m",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.03321894785460504,
+   "ateMaxM": 0.0657734065438083,
+   "endErrM": 0.0657734065438083,
+   "losses": 1
+  },
+  {
+   "scenario": "walk-3m",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.018086141936247968,
+   "ateMaxM": 0.07475091351898812,
+   "endErrM": 0.07475091351898812,
+   "losses": 1
+  },
+  {
+   "scenario": "low-texture",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.01629413881360199,
+   "ateMaxM": 0.08623909920830933,
+   "endErrM": null,
+   "losses": 1
+  },
+  {
+   "scenario": "low-texture",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.027863080325075833,
+   "ateMaxM": 0.08658496179250555,
+   "endErrM": null,
+   "losses": 1
+  },
+  {
+   "scenario": "floor-only",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.017205804010318224,
+   "ateMaxM": 0.03264739368732823,
+   "endErrM": 0.007828867434812238,
+   "losses": 0
+  },
+  {
+   "scenario": "floor-only",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.02113587257283108,
+   "ateMaxM": 0.03936990185893241,
+   "endErrM": 0.009017994419360121,
+   "losses": 0
+  },
+  {
+   "scenario": "motion-blur",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.01994653541602248,
+   "ateMaxM": 0.04355189074348705,
+   "endErrM": 0.011016983422926138,
+   "losses": 1
+  },
+  {
+   "scenario": "motion-blur",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.011758059836028012,
+   "ateMaxM": 0.05595440531943793,
+   "endErrM": 0.005809946415720452,
+   "losses": 1
+  },
+  {
+   "scenario": "dynamic-object",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.009889479029414583,
+   "ateMaxM": 0.021870077360957065,
+   "endErrM": 0.021870077360957065,
+   "losses": 0
+  },
+  {
+   "scenario": "dynamic-object",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.00680486306528923,
+   "ateMaxM": 0.015407531815905956,
+   "endErrM": 0.011157955176456832,
+   "losses": 0
+  },
+  {
+   "scenario": "interruption",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.015289591696585643,
+   "ateMaxM": 0.08039126823638634,
+   "endErrM": 0.07689047801606498,
+   "losses": 0
+  },
+  {
+   "scenario": "interruption",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.01415394242148073,
+   "ateMaxM": 0.0420325562655723,
+   "endErrM": 0.01570544433085324,
+   "losses": 0
+  },
+  {
+   "scenario": "repeated-frames",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.013329669073260195,
+   "ateMaxM": 0.030904727447050123,
+   "endErrM": 0.01018945748484975,
+   "losses": 0
+  },
+  {
+   "scenario": "repeated-frames",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.010907843181398843,
+   "ateMaxM": 0.048795764051184874,
+   "endErrM": 0.012211282631884358,
+   "losses": 0
+  },
+  {
+   "scenario": "wrong-marker",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": null,
+   "ateMaxM": null,
+   "endErrM": null,
+   "losses": 0
+  },
+  {
+   "scenario": "wrong-marker",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": null,
+   "ateMaxM": null,
+   "endErrM": null,
+   "losses": 0
+  },
+  {
+   "scenario": "moved-marker",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.008734774830601205,
+   "ateMaxM": 0.017134648296662097,
+   "endErrM": 0.015331911248655669,
+   "losses": 0
+  },
+  {
+   "scenario": "moved-marker",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.00995803553299955,
+   "ateMaxM": 0.033118070764390245,
+   "endErrM": 0.033118070764390245,
+   "losses": 0
+  }
+ ]
+}

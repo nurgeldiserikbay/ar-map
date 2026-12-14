@@ -3,13 +3,14 @@
  * Some scenarios (the street above all) swing from pass to fail with the image noise alone,
  * so an A/B on one seed says little. Seeds run in parallel child processes.
  *
- *   npm run seedbench -- street --seeds 8 --fps 15 --detect-every 3 --config '{"floorSeedMaxM":8}' [--imu] [--jobs 4] [--out file.md]
+ *   npm run seedbench -- street --seeds 8 --fps 15 --detect-every 3 --config '{"floorSeedMaxM":8}' [--imu] [--gait] [--jobs 4] [--out file.md]
  */
 import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { writeFileSync } from 'node:fs';
 import { scenarios } from '../sim/scenarios.ts';
 import { runScenario } from '../sim/runner.ts';
+import { GaitTrajectory } from '../sim/trajectory.ts';
 import { computeMetrics } from './metrics.ts';
 import { checkExpectations } from './expect.ts';
 
@@ -24,6 +25,8 @@ const fps = Number(opt('--fps', '20'));
 const detectEvery = Number(opt('--detect-every', '1'));
 const config = opt('--config', '{}');
 const imu = args.includes('--imu');
+/** Hand-held walking motion (sim/trajectory.ts GaitTrajectory) on top of the scenario's walk. */
+const gait = args.includes('--gait');
 
 interface One {
   scenario: string;
@@ -39,8 +42,9 @@ interface One {
 if (args.includes('--child')) {
   // One scenario, one seed: print a JSON line.
   const seed = Number(opt('--seed', '1'));
-  const s = scenarios().find((x) => x.name === names[0]);
-  if (!s) throw new Error(`no scenario ${names[0]}`);
+  const s0 = scenarios().find((x) => x.name === names[0]);
+  if (!s0) throw new Error(`no scenario ${names[0]}`);
+  const s = gait ? { ...s0, traj: new GaitTrajectory(s0.traj.waypoints) } : s0;
   const run = runScenario(s, { fps, detectEvery, seed, tracker: JSON.parse(config), imu: imu ? {} : null });
   const m = computeMetrics(run);
   const failures = checkExpectations(s, m);
@@ -56,6 +60,7 @@ if (args.includes('--child')) {
     new Promise<void>((resolve) => {
       const a = [import.meta.filename, t.name, '--child', '--seed', String(t.seed), '--fps', String(fps), '--detect-every', String(detectEvery), '--config', config];
       if (imu) a.push('--imu');
+      if (gait) a.push('--gait');
       const p = spawn(process.execPath, [...process.execArgv, ...a], { stdio: ['ignore', 'pipe', 'inherit'] });
       let buf = '';
       p.stdout.on('data', (d) => (buf += d));
@@ -84,7 +89,7 @@ if (args.includes('--child')) {
   const lines = [
     '# Seeds bench (SYNTHETIC, not a device measurement)',
     '',
-    `${new Date().toISOString()}, ${seeds} noise seeds per scenario, ${fps} fps, marker detection every ${detectEvery} frame(s), IMU ${imu ? 'on' : 'off'}, tracker config ${config}.`,
+    `${new Date().toISOString()}, ${seeds} noise seeds per scenario, ${fps} fps, marker detection every ${detectEvery} frame(s), IMU ${imu ? 'on' : 'off'}, gait ${gait ? 'on' : 'off'}, tracker config ${config}.`,
     '',
     '| scenario | passed | ATE rms median / worst, cm | ATE max worst, cm | end err w/o marker median, cm | failed seeds |',
     '|---|---|---|---|---|---|',

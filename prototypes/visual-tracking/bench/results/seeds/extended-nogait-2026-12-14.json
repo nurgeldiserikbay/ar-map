@@ -1,0 +1,70 @@
+{
+ "synthetic": true,
+ "fps": 20,
+ "detectEvery": 1,
+ "imu": false,
+ "config": {},
+ "seeds": 2,
+ "results": [
+  {
+   "scenario": "room-loop",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.058486428095033266,
+   "ateMaxM": 0.11124822445473961,
+   "endErrM": 0.0972201534300876,
+   "losses": 0
+  },
+  {
+   "scenario": "room-loop",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.04685507575653046,
+   "ateMaxM": 0.1103370419934308,
+   "endErrM": 0.0189284447778216,
+   "losses": 0
+  },
+  {
+   "scenario": "large-area",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.0685010663168334,
+   "ateMaxM": 0.1342577978143449,
+   "endErrM": 0.10313955965439939,
+   "losses": 0
+  },
+  {
+   "scenario": "large-area",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.0917666634804818,
+   "ateMaxM": 0.21590864948826555,
+   "endErrM": 0.21590864948826555,
+   "losses": 0
+  },
+  {
+   "scenario": "twin-walls",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.20210887920471868,
+   "ateMaxM": 0.3223253078153891,
+   "endErrM": 0.15016856234600054,
+   "losses": 0
+  },
+  {
+   "scenario": "twin-walls",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.1935720478624045,
+   "ateMaxM": 0.3088531736020468,
+   "endErrM": 0.1208026802530354,
+   "losses": 0
+  }
+ ]
+}

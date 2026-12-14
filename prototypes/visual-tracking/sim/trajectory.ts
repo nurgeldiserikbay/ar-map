@@ -100,3 +100,55 @@ export class Trajectory {
     return interp(this.waypoints, t, 'eye');
   }
 }
+
+export interface GaitOptions {
+  /** Step frequency, Hz (walking ≈ 1.8–2.0). */
+  stepHz?: number;
+  /** Vertical bob of the hand-held phone, m (half peak-to-peak). */
+  bobM?: number;
+  /** Side-to-side sway, m (half peak-to-peak), at half the step frequency. */
+  swayM?: number;
+  /** Speed (m/s) at which the full gait applies; slower → proportionally less, standing → none. */
+  fullSpeed?: number;
+}
+
+/**
+ * A walk with the motion of a hand-held phone: vertical bob at the step frequency and sideways
+ * sway at half of it, both scaled by the walking speed (none while standing). The view
+ * direction is kept (the eye and the target move together). The smooth waypoint walks have
+ * almost no acceleration, so an accelerometer sees nothing to tie the scale to; real walking
+ * gives ±2–4 m/s² at every step.
+ */
+export class GaitTrajectory extends Trajectory {
+  private readonly g: Required<GaitOptions>;
+  constructor(waypoints: readonly Waypoint[], o: GaitOptions = {}) {
+    super(waypoints);
+    this.g = { stepHz: 1.9, bobM: 0.025, swayM: 0.02, fullSpeed: 0.6, ...o };
+  }
+  /** Offset added to the eye and the target at time t. */
+  gaitOffset(t: number): Vec3 {
+    const h = 0.05;
+    const v = vscale(vsub(super.eye(Math.min(this.duration, t + h)), super.eye(Math.max(0, t - h))), 1 / (2 * h));
+    const horiz: Vec3 = [v[0], 0, v[2]];
+    const speed = vnorm(horiz);
+    if (speed < 1e-6) return [0, 0, 0];
+    const k = Math.min(1, speed / this.g.fullSpeed);
+    const side = vunit(vcross(horiz, [0, 1, 0]));
+    const w = 2 * Math.PI * this.g.stepHz * t;
+    const bob = k * this.g.bobM * Math.sin(w);
+    const sway = k * this.g.swayM * Math.sin(w / 2);
+    return [side[0] * sway, bob, side[2] * sway];
+  }
+  override at(t: number): Rt {
+    const base = super.at(t);
+    const d = this.gaitOffset(t);
+    // Pure translation of the camera centre: t' = t − R·d.
+    const Rd = mvec(base.R, d);
+    return { R: base.R, t: [base.t[0] - Rd[0], base.t[1] - Rd[1], base.t[2] - Rd[2]] };
+  }
+  override eye(t: number): Vec3 {
+    const e = super.eye(t);
+    const d = this.gaitOffset(t);
+    return [e[0] + d[0], e[1] + d[1], e[2] + d[2]];
+  }
+}

@@ -21,7 +21,8 @@
  * one session (docs/p0-07-visual-tracking.md).
  */
 import { type Intrinsics, type Px, bearing, inImage, project } from './camera.ts';
-import { DESC_WORDS, canDescribe, describe, matchDescriptors } from './descriptor.ts';
+import { DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, matchDescriptors } from './descriptor.ts';
+import { planeAffine, planeFrame, surfaceNormal, type PlaneFrame } from './plane-desc.ts';
 import { occupancy, gridSize } from './features.ts';
 import {
   cameraCenter,
@@ -148,6 +149,12 @@ export interface TrackerConfig {
   bridgeMaxSigmaM: number;
   /** Guided re-acquisition: search radius around the predicted landmark projection, px. */
   guidedRadiusPx: number;
+  /**
+   * Plane-rectified descriptors (src/plane-desc.ts) for landmarks on a locally flat surface,
+   * used by guided matching (loop closure, re-acquisition): re-finding points from another
+   * side or angle.
+   */
+  planeDescriptors: boolean;
   vio: Partial<VioConfig>;
   /** Loop closure against older parts of the map (no marker needed). */
   loopClosure: boolean;
@@ -258,6 +265,7 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   bridgeMs: 600,
   bridgeMaxSigmaM: 0.05,
   guidedRadiusPx: 24,
+  planeDescriptors: true,
   vio: {},
   loopClosure: true,
   loopEvery: 4,
@@ -447,6 +455,8 @@ interface Landmark {
    * Not part of the ray covariance; the map builder adds it.
    */
   driftM?: number;
+  /** Surface frame and plane-rectified descriptor (planeDescriptors). */
+  plane?: { f: PlaneFrame; desc: Uint32Array };
   /** Camera path without the marker when the point was made, m (its drift exposure). */
   sinceMarkerM?: number;
   /** Ray geometry from before the last corrections (see freezeRays); export only. */
@@ -633,6 +643,8 @@ export class VisualTracker {
   /** Median depth of the tracked map points (EMA) and the far-scene switch (see farSceneDepthM). */
   private sceneDepthM = 0;
   private farScene = false;
+  private planePts = new Float64Array(0);
+  private planePtsFor = -1;
   /** Why loop attempts stopped (diagnostics for the bench). */
   readonly loopStats: Record<string, number> = {};
   private loopWhy(k: string): null {
@@ -1372,6 +1384,31 @@ export class VisualTracker {
     return this.blurred;
   }
 
+  /** Plane-rectified descriptor of a landmark, when its neighbours show a flat surface. */
+  private describePlane(g: Gray, K: Intrinsics, T: Rt, tMs: number, lm: Landmark, p: Px, depth: number): void {
+    // One packed snapshot of the map per frame (the landmark itself is in it: one extra point).
+    if (this.planePtsFor !== tMs) {
+      const a = new Float64Array(this.landmarks.size * 3);
+      let i = 0;
+      for (const l of this.landmarks.values()) {
+        a[i++] = l.X[0];
+        a[i++] = l.X[1];
+        a[i++] = l.X[2];
+      }
+      this.planePts = a;
+      this.planePtsFor = tMs;
+    }
+    let n = surfaceNormal(lm.X, this.planePts, Math.max(0.3, 0.15 * depth), 7, 0.3);
+    if (!n) return;
+    const C = cameraCenter(T);
+    if (n[0] * (C[0] - lm.X[0]) + n[1] * (C[1] - lm.X[1]) + n[2] * (C[2] - lm.X[2]) < 0) n = [-n[0], -n[1], -n[2]];
+    const f = planeFrame(n, depth / K.fx);
+    const A = planeAffine(K, T, lm.X, f);
+    const bl = this.blurredImage(g, tMs);
+    if (!A || !canDescribeAffine(bl, p.x, p.y, A)) return;
+    lm.plane = { f, desc: describeAffine(bl, p.x, p.y, A) };
+  }
+
   /** Median camera depth of the tracked map points, smoothed; switches the far-scene mapping values. */
   private updateSceneDepth(T: Rt): void {
     const d: number[] = [];
@@ -1403,6 +1440,14 @@ export class VisualTracker {
     for (const t of this.tracks) {
       if (t.lm) {
         this.refineLandmark(K, t, T, markerVisible);
+        // The surface is usually clear only once the map around has filled in, so the
+        // plane-rectified descriptor is taken at a later observation (throttled: a neighbour
+        // search per try).
+        const lm = t.lm;
+        if (c.planeDescriptors && !lm.plane && lm.seen % 16 === 4) {
+          const z = T.R[6]! * lm.X[0] + T.R[7]! * lm.X[1] + T.R[8]! * lm.X[2] + T.t[2];
+          if (z > 0.1) this.describePlane(g, K, T, tMs, lm, { x: t.x, y: t.y }, z);
+        }
         continue;
       }
       if (!t.birth) continue;
@@ -1436,6 +1481,7 @@ export class VisualTracker {
       };
       addRay(lm, K, t.birth.T, t.birth);
       addRay(lm, K, T, p);
+      if (c.planeDescriptors) this.describePlane(g, K, T, tMs, lm, p, tri.depth);
       this.landmarks.set(lm.id, lm);
       t.lm = lm;
       created++;
@@ -1888,9 +1934,12 @@ export class VisualTracker {
       (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(i);
     });
     const used = new Map<number, { lm: Landmark; d: number }>();
+    const tmpPlane = new Uint32Array(DESC_WORDS);
     for (const lm of landmarks) {
       const q = project(K, predT, lm.X);
       if (!q || !inImage(K, q, 4)) continue;
+      // Plane-rectified comparison where the landmark has one and its surface faces the camera.
+      const A = this.cfg.planeDescriptors && lm.plane ? planeAffine(K, predT, lm.X, lm.plane.f) : null;
       let best = -1;
       let bd = 1e9;
       let second = 1e9;
@@ -1902,8 +1951,12 @@ export class VisualTracker {
             const p = corners[i]!;
             if (Math.hypot(p.x - q.x, p.y - q.y) > R) continue;
             let d = 0;
+            const usePlane = !!A && canDescribeAffine(bl, p.x, p.y, A);
+            const qd = usePlane ? describeAffine(bl, p.x, p.y, A!, tmpPlane) : desc;
+            const qo = usePlane ? 0 : i * DESC_WORDS;
+            const td = usePlane ? lm.plane!.desc : lm.desc;
             for (let w = 0; w < DESC_WORDS; w++) {
-              let v = desc[i * DESC_WORDS + w]! ^ lm.desc[w]!;
+              let v = qd[qo + w]! ^ td[w]!;
               v -= (v >>> 1) & 0x55555555;
               v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
               d += (((v + (v >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;

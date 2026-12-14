@@ -14,6 +14,7 @@ import { DESC_WORDS } from './descriptor.ts';
 import { cameraCenter, mapFromCameraGL, rtCopy, solveSPD, symEigen, vnorm, type Pose, type Rt, type Vec3 } from './geometry.ts';
 import type { Px } from './camera.ts';
 import type { MapSnapshot, PriorLandmark, VisualTracker } from './tracker.ts';
+import { dilateMask, onMover, type MoverMask } from './movers.ts';
 
 /** Descriptor algorithm id of src/descriptor.ts, specified in docs/map-building.md (brief256-v1). */
 export const DESCRIPTOR_ALGORITHM = 'brief256-v1';
@@ -42,6 +43,10 @@ export interface MapBuildConfig {
    */
   fineSigmaM: number;
   coarseGapM: number;
+  /** A point seen on a person/pet/vehicle (markMovers) in at least this share of its checks is not exported. */
+  moverRatio: number;
+  /** Mover masks are grown by this many cells before the lookup. */
+  moverGrow: number;
 }
 
 export const DEFAULT_MAP_BUILD: MapBuildConfig = {
@@ -54,6 +59,8 @@ export const DEFAULT_MAP_BUILD: MapBuildConfig = {
   maxKeyframes: 500,
   fineSigmaM: 0.05,
   coarseGapM: 0.5,
+  moverRatio: 0.5,
+  moverGrow: 1,
 };
 
 export interface BuiltLandmark {
@@ -98,7 +105,7 @@ export interface MapBuildStats {
   rejected: number;
   exported: number;
   /** Why the retained landmarks were not exported. */
-  filtered: { notAnchored: number; fewObservations: number; outliers: number; sigmaUnknown: number; sigmaTooLarge: number; outOfBounds: number; coarseNearFine: number };
+  filtered: { notAnchored: number; fewObservations: number; outliers: number; sigmaUnknown: number; sigmaTooLarge: number; outOfBounds: number; coarseNearFine: number; onMover: number };
 }
 
 export interface DraftOptions {
@@ -187,6 +194,8 @@ export class MapBuilder {
   private kfs = new Map<number, BuiltKeyframe>();
   private nSeen = new Set<number>();
   private nRejected = 0;
+  /** Per landmark: [checks, times on a mover]. */
+  private movers = new Map<number, [number, number]>();
 
   constructor(cfg: Partial<MapBuildConfig> = {}) {
     this.cfg = { ...DEFAULT_MAP_BUILD, ...cfg };
@@ -227,6 +236,27 @@ export class MapBuilder {
     }
   }
 
+  /**
+   * A segmenter's mover mask for the frame at `tMs` (call after ingesting
+   * that frame's snapshot). Every landmark seen in that frame gets a vote:
+   * on a mover or not. `frameW/H`: tracking resolution (lastPx units).
+   */
+  markMovers(mask: MoverMask, frameW: number, frameH: number, tMs: number): number {
+    const m = dilateMask(mask, this.cfg.moverGrow);
+    let hits = 0;
+    for (const l of this.lms.values()) {
+      if (l.lastSeenMs !== tMs) continue;
+      const v = this.movers.get(l.localId) ?? [0, 0];
+      v[0]++;
+      if (onMover(m, l.lastPx.x, l.lastPx.y, frameW, frameH)) {
+        v[1]++;
+        hits++;
+      }
+      this.movers.set(l.localId, v);
+    }
+    return hits;
+  }
+
   /** Why a retained landmark is not exported, or null when it is. */
   private reject(l: BuiltLandmark): keyof MapBuildStats['filtered'] | null {
     const c = this.cfg;
@@ -236,12 +266,14 @@ export class MapBuilder {
     if (l.sigmaM === null) return 'sigmaUnknown';
     if (l.sigmaM > c.maxSigmaM) return 'sigmaTooLarge';
     if (!l.X.every((v) => Number.isFinite(v) && Math.abs(v) <= 1000)) return 'outOfBounds';
+    const mv = this.movers.get(l.localId);
+    if (mv && mv[0] > 0 && mv[1] / mv[0] >= c.moverRatio) return 'onMover';
     return null;
   }
 
   /** Full local map (for the device, the bench and review); exported = landmarks passing the filters. */
   build(): LocalMap {
-    const filtered: MapBuildStats['filtered'] = { notAnchored: 0, fewObservations: 0, outliers: 0, sigmaUnknown: 0, sigmaTooLarge: 0, outOfBounds: 0, coarseNearFine: 0 };
+    const filtered: MapBuildStats['filtered'] = { notAnchored: 0, fewObservations: 0, outliers: 0, sigmaUnknown: 0, sigmaTooLarge: 0, outOfBounds: 0, coarseNearFine: 0, onMover: 0 };
     const landmarks: BuiltLandmark[] = [];
     const sigmaRad = this.cfg.sigmaPx / this.cfg.focalPx;
     for (const r of [...this.lms.values()].sort((a, b) => a.localId - b.localId)) {

@@ -225,3 +225,37 @@ describe('map from a synthetic walk (ground truth)', () => {
     expect(cameraCenter(local.keyframes[0]!.camFromMap)[2]).toBeGreaterThan(0.9);
   });
 });
+
+describe('movers (people, pets, vehicles) kept out of the map', () => {
+  // 320 × 240 tracking frame, 32 × 24 mask; a person in the right half.
+  const person = () => {
+    const data = new Uint8Array(32 * 24);
+    for (let y = 0; y < 24; y++) for (let x = 16; x < 32; x++) data[y * 32 + x] = 1;
+    return { w: 32, h: 24, data };
+  };
+  it('drops points seen on a mover in most checks, keeps the rest', () => {
+    const b = new MapBuilder({ focalPx: 250 });
+    for (const t of [100, 200, 300]) {
+      b.ingest({
+        landmarks: [
+          snap(1, { lastSeenMs: t, lastPx: { x: 40, y: 100 } }), // wall, left
+          snap(2, { lastSeenMs: t, lastPx: { x: 250, y: 100 } }), // on the person
+          snap(3, { lastSeenMs: t, lastPx: t === 100 ? { x: 250, y: 100 } : { x: 60, y: 100 } }), // passed behind once
+          snap(4, { lastSeenMs: 50, lastPx: { x: 250, y: 100 } }), // not seen this frame: no vote
+        ],
+        keyframes: [],
+        rejected: [],
+      });
+      b.markMovers(person(), 320, 240, t);
+    }
+    const m = b.build();
+    expect(m.landmarks.map((l) => l.localId)).toEqual([1, 3, 4]);
+    expect(m.stats.filtered.onMover).toBe(1);
+  });
+
+  it('a mask edge is grown: a point a few px outside the person still counts', () => {
+    const b = new MapBuilder({ focalPx: 250 });
+    b.ingest({ landmarks: [snap(1, { lastSeenMs: 100, lastPx: { x: 155, y: 50 } })], keyframes: [], rejected: [] });
+    expect(b.markMovers(person(), 320, 240, 100)).toBe(1);
+  });
+});

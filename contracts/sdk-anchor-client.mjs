@@ -78,7 +78,7 @@ export function createAnchorClient({baseUrl,context,getToken,fetchImpl=globalThi
  });
  async function mutation(anchorId,method,body,deleted,signal){
   const d=await request(path+'/'+anchorId,{method,headers:{'content-type':'application/json'},body:JSON.stringify(body)},signal);
-  if(!d||d.anchorId!==anchorId||!version(d.anchorVersion)||d.deleted!==deleted)fail('INTERNAL');
+  if(!d||d.anchorId!==anchorId||!version(d.anchorVersion)||d.deleted!==deleted||BigInt(d.anchorVersion)!==BigInt(body.anchorVersion)+1n)fail('INTERNAL');
   return {anchorId,anchorVersion:d.anchorVersion,deleted};
  }
 }

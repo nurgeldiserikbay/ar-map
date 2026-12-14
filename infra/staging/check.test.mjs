@@ -21,3 +21,8 @@ test('optional trusted peers reject ranges, names and wildcard addresses',()=>{
   for(const value of ['*','172.20.0.0/16','proxy.local','172.20.0.1,',Array(33).fill('127.0.0.1').join(',')])assert.throws(()=>validateEnvironment({...env,[name]:value}),new RegExp('INVALID_'+name));
  }
 });
+
+test('optional staging cache is restricted to the dedicated volatile mount',()=>{
+ for(const value of ['', '/run/armap-cache'])assert.doesNotThrow(()=>validateEnvironment({...env,MAP_BLOB_CACHE_DIR:value}));
+ for(const value of ['/tmp','/data/cache','/run/armap-cache/../other','relative','/run/armap-cache/'])assert.throws(()=>validateEnvironment({...env,MAP_BLOB_CACHE_DIR:value}),/INVALID_MAP_BLOB_CACHE_DIR/);
+});

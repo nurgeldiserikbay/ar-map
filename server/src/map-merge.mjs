@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {parseStrictJson,parseMapDraftJson,IngestionError,conflict} from './ingestion.mjs';
 import {validateMapDraft,MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
-import {buildMergeCandidate} from '../../contracts/map-merge-v1.mjs';
+import {buildMergeCandidate,MAP_MERGE_POLICY_V1} from '../../contracts/map-merge-v1.mjs';
 const fail=(s,c)=>{throw new IngestionError(s,c)};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
@@ -20,6 +20,17 @@ export async function submitMerge({db,digest,spaceId,mapId,idempotencyKey,bytes}
  if(!id(spaceId)||!id(mapId)||!id(idempotencyKey)||!(bytes instanceof Uint8Array)||bytes.length>65536)fail(400,'REQUEST');
  const req=parseStrictJson(bytes);
  if(!exact(req,['sourceMapId','targetRevision','targetGeneration','sourceRevision','sourceGeneration','transform','matches'])||![req.sourceMapId,req.targetRevision,req.sourceRevision].every(id)||req.sourceMapId===mapId||!gen(req.targetGeneration)||!gen(req.sourceGeneration)||!exact(req.transform,['parentFrameId','childFrameId','t','q'])||!Array.isArray(req.matches)||req.matches.length>256||!req.matches.every(x=>exact(x,['targetId','sourceId','kind'])))fail(400,'REQUEST');
+ // Reject impossible geometry before fetching two potentially large private map bodies.
+ const policy=MAP_MERGE_POLICY_V1,pose=req.transform;
+ const vec=(x,n,m)=>Array.isArray(x)&&x.length===n&&x.every(v=>Number.isFinite(v)&&Math.abs(v)<=m);
+ if(!id(pose.parentFrameId)||!id(pose.childFrameId)||pose.parentFrameId===pose.childFrameId||!vec(pose.t,3,2000)||!vec(pose.q,4,1)||Math.abs(Math.hypot(...pose.q)-1)>1e-6)fail(422,'TRANSFORM');
+ if(req.matches.length<policy.minFit+policy.minHoldout)fail(422,'MATCH_COUNT');
+ const targetIds=new Set(),sourceIds=new Set();let fit=0,holdout=0;
+ for(const m of req.matches){
+  if(!id(m.targetId)||!id(m.sourceId)||!['fit','holdout'].includes(m.kind)||targetIds.has(m.targetId)||sourceIds.has(m.sourceId))fail(422,'MATCH_DUPLICATE');
+  targetIds.add(m.targetId);sourceIds.add(m.sourceId);if(m.kind==='fit')fit++;else holdout++;
+ }
+ if(fit<policy.minFit||holdout<policy.minHoldout)fail(422,'MATCH_COUNT');
  const args=[digest,spaceId,mapId,req.sourceMapId,req.targetRevision,req.targetGeneration,req.sourceRevision,req.sourceGeneration];
  const r=await query(db,'SELECT * FROM ar_map.merge_inputs($1,$2,$3,$4,$5,$6,$7,$8)',args);
  if(r.rows.length!==2)fail(503,'INTEGRITY');

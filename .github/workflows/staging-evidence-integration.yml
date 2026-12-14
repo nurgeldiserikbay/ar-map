@@ -1,7 +1,7 @@
 name: Staging evidence integration
 on:
   pull_request:
-    paths: ['infra/**', 'server/load/**', 'server/src/metrics.mjs', '.github/workflows/staging-evidence-integration.yml']
+    paths: ['infra/**', 'server/load/**', 'server/src/metrics.mjs', 'server/src/cors.mjs', '.github/workflows/staging-evidence-integration.yml']
   push:
     branches: [main]
     paths: ['infra/**', 'server/load/**', 'server/src/metrics.mjs', '.github/workflows/staging-evidence-integration.yml']
@@ -13,4 +13,4 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - run: node --test infra/acceptance/validate.test.mjs infra/evidence/probe.test.mjs infra/resource-evidence/collect.test.mjs infra/soak/analyze.test.mjs infra/evidence-summary/summarize.test.mjs server/load/load.test.mjs infra/evidence-integration/pipeline.test.mjs
+      - run: node --test infra/staging/check.test.mjs infra/acceptance/validate.test.mjs infra/evidence/probe.test.mjs infra/resource-evidence/collect.test.mjs infra/soak/analyze.test.mjs infra/evidence-summary/summarize.test.mjs server/load/load.test.mjs infra/evidence-integration/pipeline.test.mjs

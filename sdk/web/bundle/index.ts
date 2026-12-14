@@ -29,6 +29,7 @@ export {
 export { buildNavGrid, canStand, findPath, lineWalkable, type NavGrid, type NavOptions, type NavPath } from '../../../prototypes/visual-tracking/src/room-nav.ts';
 export { roomChanges, type RoomChange, type RoomChanges } from '../../../prototypes/visual-tracking/src/room-changes.ts';
 export { roomOccluderMesh, type OccluderMesh, type OccluderOptions } from '../../../prototypes/visual-tracking/src/room-occluder.ts';
+export { roomColliders, insideBox, type BoxCollider, type ColliderOptions } from '../../../prototypes/visual-tracking/src/room-colliders.ts';
 export {
   scanCoverage,
   scanHint,

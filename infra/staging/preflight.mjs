@@ -21,6 +21,8 @@ export function validateEnvironment(e){
  if(api.user===exchange.user||api.host!==exchange.host||api.port!==exchange.port||api.db!==exchange.db||!api.db.endsWith('_'+e.AR_MAP_ENV))invalid('DATABASE_SEPARATION');
  const a=port(e.API_LOOPBACK_PORT,'API_LOOPBACK_PORT'),b=port(e.IDENTITY_LOOPBACK_PORT,'IDENTITY_LOOPBACK_PORT');if(a===b)invalid('PORT_COLLISION');
  port(e.MAP_PEER_LIMIT??'600','MAP_PEER_LIMIT',1,10000);port(e.IDENTITY_PEER_LIMIT??'60','IDENTITY_PEER_LIMIT',1,10000);
+ // Optional volatile cache only: no host path or persistent volume is accepted.
+ if(e.MAP_BLOB_CACHE_DIR!==undefined&&e.MAP_BLOB_CACHE_DIR!==''&&e.MAP_BLOB_CACHE_DIR!=='/run/armap-cache')invalid('MAP_BLOB_CACHE_DIR');
  // Use the runtime parser to avoid accepting configuration the service rejects.
  try{const origins=parseCorsOrigins(e.MAP_CORS_ORIGINS);if(e.AR_MAP_ENV!=='development'&&[...origins].some(o=>!o.startsWith('https://')))invalid('MAP_CORS_ORIGINS')}catch{invalid('MAP_CORS_ORIGINS')}
  // Explicit exact socket peers only, matching runtime grammar; trust remains disabled by default.

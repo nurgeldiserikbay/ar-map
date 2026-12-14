@@ -185,13 +185,15 @@ ar_status ar_cov_point(const ar_vec3* p,const ar_cov6* c,ar_cov3* out){
  if(!p||!c||!out||!psd(*c)||!std::isfinite(p->x)||!std::isfinite(p->y)||!std::isfinite(p->z))return AR_INVALID;
  double s[3][3]{},j[3][6]{};skew(*p,s);
  for(int i=0;i<3;++i){j[i][i]=1;for(int k=0;k<3;++k)j[i][k+3]=-s[i][k];}
+ // Reuse the validated Gram kernel rather than subtracting large nearly
+ // equal terms in J C J^T. The fixed point has no independent uncertainty.
+ double h[3][12]{};
+ for(int i=0;i<3;++i)for(int k=0;k<6;++k)h[i][k]=j[i][k];
+ const M zero{};const ar_cross6 independent{};
  ar_cov3 r{};
- for(int i=0;i<3;++i)for(int k=i;k<3;++k){
-   double v=0;for(int m=0;m<6;++m)for(int n=0;n<6;++n)v+=j[i][m]*c->v[m*6+n]*j[k][n];
-   if(!std::isfinite(v))return AR_RANGE;
-   r.v[i*3+k]=r.v[k*3+i]=v;
- }
- *out=r;return AR_OK;
+ const auto status=joint_gram(*c,zero,independent,h,r.v);
+ if(status==AR_OK)*out=r;
+ return status;
 }
 ar_status ar_cov_ellipsoid3(const ar_cov3* covariance,double squared_radius,ar_ellipsoid3* out){
  if(!covariance||!out||!std::isfinite(squared_radius)||squared_radius<=0)return AR_INVALID;

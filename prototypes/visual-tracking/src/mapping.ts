@@ -39,7 +39,7 @@ export const DEFAULT_MAP_BUILD: MapBuildConfig = {
   sigmaPx: 1,
   focalPx: 250,
   minObservations: 4,
-  maxSigmaM: 0.05,
+  maxSigmaM: 0.1,
   maxOutlierRatio: 0.3,
   anchoredOnly: true,
   maxKeyframes: 500,
@@ -58,6 +58,8 @@ export interface BuiltLandmark {
   lastPx: Px;
   /** Extra 1σ (m) left by a drift correction, already included in cov; 0 = made with the marker in view. */
   driftM: number;
+  /** Camera path without the marker when the point was made, m. */
+  sinceMarkerM: number;
   /** Position covariance (row-major 3×3, m²) from the ray accumulator (+ driftM²); null when not observable yet. */
   cov: number[] | null;
   /** √ of the largest eigenvalue of cov, metres; null = unknown (never 0). */
@@ -201,6 +203,7 @@ export class MapBuilder {
         A: l.A,
         nObs: l.nObs,
         driftM: l.driftM ?? 0,
+        sinceMarkerM: l.sinceMarkerM ?? 0,
       });
     }
     for (const k of s.keyframes) {

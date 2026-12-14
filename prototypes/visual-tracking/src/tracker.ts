@@ -160,6 +160,13 @@ export interface TrackerConfig {
   /** Corrections smaller than this are not applied (the map already agrees), m. */
   loopMinCorrectionM: number;
   /**
+   * Corrections smaller than this many predicted position σ of the loop pose
+   * itself (relStd × σpx × mean depth of the matched points) are not applied:
+   * a far-away loop pose is noisier than the drift it would fix (synthetic
+   * room-scan: a 4.6 cm "correction" at σ 16 cm made the true error 1.3 → 5.4 cm).
+   */
+  loopMinCorrectionSigma: number;
+  /**
    * Gyroscope attitude check: the camera rotation integrated from the gyroscope
    * since the last reference (marker / loop) is fused with the visual rotation,
    * weighted by their uncertainties, and the difference is spread over the
@@ -247,6 +254,7 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   loopAgreeM: 0.03,
   loopAgreeDeg: 1.5,
   loopMinCorrectionM: 0.01,
+  loopMinCorrectionSigma: 0.5,
   // Off: on twin-walls the chain correction fights the landmarks still in view and the
   // translation diverges (see docs). Needs a local bundle adjustment with gyro priors.
   localBA: true,
@@ -418,6 +426,8 @@ interface Landmark {
    * Not part of the ray covariance; the map builder adds it.
    */
   driftM?: number;
+  /** Camera path without the marker when the point was made, m (its drift exposure). */
+  sinceMarkerM?: number;
   /** Ray geometry from before the last corrections (see freezeRays); export only. */
   frozenA?: Float64Array;
   frozenN?: number;
@@ -442,6 +452,8 @@ interface Keyframe {
   landmarks: number;
   /** Odometer (camera path since the session start) at this keyframe, m. */
   odo: number;
+  /** Camera path walked without the marker when this keyframe was made, m (its drift exposure). */
+  sinceMarkerM?: number;
 }
 
 /** Last pose known to be right (marker in view, or a closed loop): the fixed node of drift corrections. */
@@ -473,6 +485,8 @@ export interface LandmarkSnapshot {
   nObs: number;
   /** Extra isotropic 1σ (metres) left by a drift correction; 0 or absent for points made with the marker in view. */
   driftM?: number;
+  /** Camera path without the marker when the point was made, m. */
+  sinceMarkerM?: number;
 }
 
 export interface KeyframeSnapshot {
@@ -497,6 +511,13 @@ export interface PriorLandmark {
 
 /** Smallest 1σ given to a point moved by a drift correction (see Landmark.driftM). */
 const DRIFT_FLOOR_M = 0.04;
+/**
+ * Growth of that σ with the camera path walked without the marker before the
+ * point was made (synthetic walk-3m / room-scan: median error 2–5 cm up to
+ * 6 m, 6–7 cm at 6–12 m, p90 up to 10 cm).
+ */
+const DRIFT_PER_M = 0.008;
+const driftSigma = (l: Landmark, moved: number) => Math.max(l.driftM ?? 0, DRIFT_FLOOR_M, DRIFT_PER_M * (l.sinceMarkerM ?? 0), 0.5 * moved);
 
 /**
  * A correction (marker return, loop closure, BA) moved the point: tracking
@@ -802,6 +823,7 @@ export class VisualTracker {
       A: l.frozenA ? l.A.map((v, k) => v + l.frozenA![k]!) : l.A.slice(),
       nObs: l.nObs + (l.frozenN ?? 0),
       driftM: l.driftM ?? 0,
+      sinceMarkerM: l.sinceMarkerM ?? 0,
     }));
     const keyframes = this.keyframes.map((k) => ({ tMs: k.tMs, camFromMap: rtCopy(k.T), created: k.landmarks }));
     const rejected = this.rejected;
@@ -1346,6 +1368,7 @@ export class VisualTracker {
         desc: describe(this.blurredImage(g, tMs), t.x, t.y),
         createdMs: tMs,
         anchored: markerVisible,
+        sinceMarkerM: markerVisible ? 0 : this.pathSinceMarker,
         kf: kfId,
         lastSeenMs: tMs,
         lastPx: p,
@@ -1363,7 +1386,7 @@ export class VisualTracker {
     }
     if (created) {
       this.trainCache = null;
-      this.keyframes.push({ id: kfId, tMs, T: rtCopy(T), landmarks: created, odo: this.odometer });
+      this.keyframes.push({ id: kfId, tMs, T: rtCopy(T), landmarks: created, odo: this.odometer, sinceMarkerM: this.pathSinceMarker });
       if (this.keyframes.length > c.maxKeyframes) this.keyframes.shift();
       this.evictLandmarks();
     }
@@ -1427,7 +1450,7 @@ export class VisualTracker {
     for (const l of this.landmarks.values()) {
       if (l.prior || l.anchored || l.createdMs <= this.lastMarkerMs) continue;
       l.anchored = true;
-      l.driftM = Math.max(l.driftM ?? 0, DRIFT_FLOOR_M);
+      l.driftM = driftSigma(l, 0);
     }
   }
 
@@ -1443,7 +1466,7 @@ export class VisualTracker {
       // The linear spread is a guess about when the drift happened, and the
       // poses in between drifted too: such points are about as good as the
       // trajectory without the marker (synthetic walk-3m: 3–6 cm).
-      l.driftM = Math.max(l.driftM ?? 0, DRIFT_FLOOR_M, 0.5 * vnorm(vsub(rtApply(full, l.X), l.X)));
+      l.driftM = driftSigma(l, vnorm(vsub(rtApply(full, l.X), l.X)));
       l.X = rtApply(D, l.X);
       l.anchored = true;
       freezeRays(l, D.R);
@@ -1488,7 +1511,7 @@ export class VisualTracker {
       if (l.prior || l.createdMs <= ref.tMs) continue;
       const D = byKf.get(l.kf) ?? Dcur;
       const Xn = rtApply(D, l.X);
-      l.driftM = Math.max(l.driftM ?? 0, DRIFT_FLOOR_M, 0.5 * vnorm(vsub(Xn, l.X)));
+      l.driftM = driftSigma(l, vnorm(vsub(Xn, l.X)));
       l.X = Xn;
       if (markAnchored) l.anchored = true;
       freezeRays(l, D.R);
@@ -1726,6 +1749,10 @@ export class VisualTracker {
     if (d.dt < c.loopMinCorrectionM) {
       this.loopCands = [];
       return this.loopWhy('small-correction');
+    }
+    if (d.dt < c.loopMinCorrectionSigma * r.relStd1px * c.assumedSigmaPx * depth) {
+      this.loopCands = [];
+      return this.loopWhy('below-noise');
     }
     // 3. Consistency of consecutive detections (corrections in the map frame).
     const dC = vsub(cameraCenter(r.T), C);

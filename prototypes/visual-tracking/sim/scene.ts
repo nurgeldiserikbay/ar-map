@@ -92,6 +92,39 @@ export function room(o: RoomOptions = {}): Quad[] {
   ];
 }
 
+export interface StreetOptions {
+  seed?: number;
+  /** Half width between the facades, metres. */
+  halfX?: number;
+  zMin?: number;
+  zMax?: number;
+  /** Facade height, metres. */
+  height?: number;
+}
+
+/**
+ * Outdoor street: paving (coarser tiles than a room floor), two building
+ * facades and a far building closing the street at zMin. No ceiling: rays
+ * above the roofs and behind zMax hit nothing and get the scene background
+ * (a uniform sky, no features). Parked "cars" are static boxes.
+ */
+export function street(o: StreetOptions = {}): Quad[] {
+  const seed = o.seed ?? 21;
+  const hx = o.halfX ?? 5;
+  const z0 = o.zMin ?? -40;
+  const z1 = o.zMax ?? 6;
+  const H = o.height ?? 10;
+  const still = () => [0, 0, 0] as Vec3;
+  return [
+    quad([-hx, 0, z0], [1, 0, 0], [0, 0, 1], 2 * hx, z1 - z0, tilesTexture(seed * 10, 0.45)), // paving
+    quad([-hx, 0, z0], [0, 0, 1], [0, 1, 0], z1 - z0, H, tilesTexture(seed * 10 + 1, 0.9)), // left facade (−X)
+    quad([hx, 0, z0], [0, 0, 1], [0, 1, 0], z1 - z0, H, tilesTexture(seed * 10 + 2, 0.9)), // right facade (+X)
+    quad([-hx, 0, z0], [1, 0, 0], [0, 1, 0], 2 * hx, H * 1.4, tilesTexture(seed * 10 + 3, 1.2)), // far building
+    ...movingBox([-4.6, 0, -9], [1.8, 1.4, 4.2], seed * 10 + 4, still),
+    ...movingBox([3.0, 0, -17], [1.8, 1.5, 4.4], seed * 10 + 5, still),
+  ];
+}
+
 /**
  * Printed marker lying on the floor centred at (x, z), the marker's own +X
  * along map +X rotated by `yaw` about +Y, top of the page towards −Z (the map

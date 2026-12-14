@@ -94,6 +94,17 @@ describe('MapBuilder bookkeeping', () => {
     expect(m.stats.filtered.sigmaTooLarge).toBe(1);
   });
 
+  it('keeps coarse points only where no fine point is near (the draft has no σ to weight by)', () => {
+    const b = new MapBuilder({ focalPx: 250, maxSigmaM: 0.1, fineSigmaM: 0.05, coarseGapM: 0.5 });
+    // 1: fine at x=0.1; 2: coarse next to it (x=0.2) → dropped; 3: coarse alone at x=3 → kept.
+    b.ingest({ landmarks: [snap(1), snap(2, { driftM: 0.06 }), snap(30, { driftM: 0.06 })], keyframes: [], rejected: [] });
+    const m = b.build();
+    expect(m.landmarks.map((l) => l.localId)).toEqual([1, 30]);
+    expect(m.stats.filtered.coarseNearFine).toBe(1);
+    expect(m.stats.exported).toBe(2);
+    expect(new MapBuilder({ focalPx: 250, maxSigmaM: 0.1, coarseGapM: 0 }).build().landmarks).toEqual([]);
+  });
+
   it('refuses an empty map and invalid session namespaces', () => {
     const b = new MapBuilder();
     expect(() => b.toDraft(SYNTHETIC_DRAFT)).toThrow(/no landmark/);

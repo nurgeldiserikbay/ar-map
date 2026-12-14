@@ -1,5 +1,5 @@
 # SDK v1 — proposed cross-platform contracts
-2026-12-11. Companion: spatial-frames-v1.md, uncertainty-v1.md. This is an interface specification, not an implemented package.
+2026-12-11. Companion: spatial-frames-v1.md, uncertainty-v1.md. This is the language-neutral interface specification. Web and Unity adapters implement subsets; sdk-server-v1.md and anchor-lifecycle-v1.md define subsequent normative clarifications. Native Android and iOS parity is not established.
 
 ## Capability negotiation
 Discover actual capabilities at runtime, not device model alone. independent flags: camera, orientation, metric6dof, persistentRelocalization, planeHitTest, depth, lightEstimate, markerDetection, backgroundTracking, geoPosition, sharedAnchors. Each has available/unavailable/unknown and reason. Permissions and feature availability re-evaluated after resume. Modes FULL (6DoF+depth), STANDARD (6DoF), LIGHT (marker-relative or orientation-only, explicit submode), VIRTUAL (no AR). Marker-only mode works only while a valid marker pose is observed; loss freezes briefly or hides world-locked objects, never pretends to track. GPS-only direction indicator not a precision world anchor. Game declares required/optional capabilities; SDK reports unmet requirements and safe fallback. Full ARCore replacement is not a promise.
@@ -10,7 +10,7 @@ type FrameRef = { kind: 'session'|'map'|'anchor'|'marker'|'enu'|'ecef'|'camera';
 type Pose = { parent: FrameRef; child: FrameRef; t: [number,number,number]; q: [number,number,number,number] };
 type TrackingState = 'initializing'|'tracking'|'limited'|'lost'|'stopped';
 type PoseEstimate = { pose: Pose; covariance6: readonly number[] | null; observedDofs: readonly boolean[]; source: string; correlationGroup: string; captureMonotonicMs: number; sessionEpoch: string; tracking: TrackingState; consistency: 'unverified'|'consistent'|'conflict'; calibrated: boolean };
-type SDKError = { code: 'UNSUPPORTED'|'PERMISSION_DENIED'|'TRACKING_LOST'|'REVISION_MISMATCH'|'CONFLICT'|'UNAUTHORIZED'|'RATE_LIMITED'|'NETWORK'|'INVALID_ARGUMENT'|'CANCELLED'|'INTERNAL'; retryable: boolean; requestId?: string };
+type SDKError = { code: 'UNSUPPORTED'|'PERMISSION_DENIED'|'TRACKING_LOST'|'REVISION_MISMATCH'|'CONFLICT'|'UNAUTHORIZED'|'RATE_LIMITED'|'NETWORK'|'INVALID_ARGUMENT'|'NOT_FOUND'|'CANCELLED'|'INTERNAL'; retryable: boolean; requestId?: string; reason?: 'STALE_VERSION'|'IDEMPOTENCY_CONFLICT' };
 interface SpatialSession {
   capabilities(): CapabilitySnapshot;
   subscribePose(handler: (p: PoseEstimate) => void): () => void;

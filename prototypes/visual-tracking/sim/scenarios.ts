@@ -5,7 +5,7 @@ import type { TrackerConfig } from '../src/tracker.ts';
  * (ADR P0-07 acceptance list). The map frame of the tracker coincides with
  * the world frame here because the marker lies at the origin with yaw 0.
  */
-import { floorMarker, movingBox, room, street, type Quad, type Scene } from './scene.ts';
+import { floorMarker, movingBox, room, street, streetGround, type Quad, type Scene } from './scene.ts';
 import { Trajectory, type Waypoint } from './trajectory.ts';
 import type { Vec3 } from '../src/geometry.ts';
 
@@ -233,6 +233,13 @@ function streetWalk(): Waypoint[] {
   ];
 }
 
+/** The street walk on an uphill street: eye and target follow the ground. */
+const UPHILL = { slopeDeg: 6, slopeFromZ: -2 };
+function uphillWalk(): Waypoint[] {
+  const lift = (p: Vec3): Vec3 => [p[0], p[1] + streetGround(UPHILL, p[2]), p[2]];
+  return streetWalk().map((w) => ({ ...w, eye: lift(w.eye), target: lift(w.target) }));
+}
+
 const baseScene = (quads: Quad[] = []): Scene => ({ quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3 }), ...quads], background: 128 });
 
 export function scenarios(): Scenario[] {
@@ -333,6 +340,15 @@ export function scenarios(): Scenario[] {
       group: 'extended',
       scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...street()], background: 205 },
       traj: new Trajectory(streetWalk()),
+      tracker: { outdoor: true },
+      expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 1.5 },
+    },
+    {
+      name: 'street-uphill',
+      description: 'the street walk on a street rising 6° (≈ 1.2 m at the far end) after the first 2 m',
+      group: 'extended',
+      scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...street(UPHILL)], background: 205 },
+      traj: new Trajectory(uphillWalk()),
       tracker: { outdoor: true },
       expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 1.5 },
     },

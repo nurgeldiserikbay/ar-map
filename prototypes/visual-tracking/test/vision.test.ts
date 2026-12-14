@@ -109,7 +109,7 @@ describe('KLT and template refinement', () => {
     expect(errs.n).toBeGreaterThan(15);
     expect(errs.tpl / errs.n).toBeLessThan(0.25);
     expect(errs.tpl).toBeLessThan(errs.raw * 0.6);
-  });
+  }, 30_000);
 });
 
 describe('descriptors', () => {

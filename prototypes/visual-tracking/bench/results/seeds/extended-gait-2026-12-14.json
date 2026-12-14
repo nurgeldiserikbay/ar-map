@@ -1,0 +1,136 @@
+{
+ "synthetic": true,
+ "fps": 20,
+ "detectEvery": 1,
+ "imu": false,
+ "config": {},
+ "seeds": 2,
+ "results": [
+  {
+   "scenario": "room-loop",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.03556238715895525,
+   "ateMaxM": 0.08890504469080578,
+   "endErrM": 0.034333921914903566,
+   "losses": 0
+  },
+  {
+   "scenario": "room-loop",
+   "seed": 1,
+   "ok": false,
+   "failures": [
+    "19 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.1067866993132242,
+   "ateMaxM": 0.22444255760373022,
+   "endErrM": 0.13035918684881836,
+   "losses": 0
+  },
+  {
+   "scenario": "room-scan",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.008882970436119868,
+   "ateMaxM": 0.01985939599803621,
+   "endErrM": 0.007792607806624983,
+   "losses": 0
+  },
+  {
+   "scenario": "room-scan",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.050109528473436936,
+   "ateMaxM": 0.0838221742083604,
+   "endErrM": 0.014841244962003543,
+   "losses": 0
+  },
+  {
+   "scenario": "large-area",
+   "seed": 1,
+   "ok": false,
+   "failures": [
+    "9 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.17159602428966367,
+   "ateMaxM": 0.41414667869014415,
+   "endErrM": 0.2715982600305243,
+   "losses": 0
+  },
+  {
+   "scenario": "large-area",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.07927567664209435,
+   "ateMaxM": 0.18215440665181404,
+   "endErrM": 0.18215440665181404,
+   "losses": 0
+  },
+  {
+   "scenario": "twin-walls",
+   "seed": 1,
+   "ok": false,
+   "failures": [
+    "2 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.05435442835547953,
+   "ateMaxM": 0.14727243638628643,
+   "endErrM": 0.09449588848486176,
+   "losses": 0
+  },
+  {
+   "scenario": "twin-walls",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.09243411275759947,
+   "ateMaxM": 0.14569017186962077,
+   "endErrM": 0.022767567218720083,
+   "losses": 0
+  },
+  {
+   "scenario": "fast-turn",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.01078090358041934,
+   "ateMaxM": 0.021226558816202248,
+   "endErrM": 0.00504151784761481,
+   "losses": 2
+  },
+  {
+   "scenario": "fast-turn",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.008349440555004058,
+   "ateMaxM": 0.0601649529949596,
+   "endErrM": 0.007714379368582958,
+   "losses": 2
+  },
+  {
+   "scenario": "occlusion",
+   "seed": 2,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.011773868149879909,
+   "ateMaxM": 0.05022344003206415,
+   "endErrM": 0.005637685763380766,
+   "losses": 1
+  },
+  {
+   "scenario": "occlusion",
+   "seed": 1,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.014904372978642461,
+   "ateMaxM": 0.03591222511246403,
+   "endErrM": 0.0031315459495481726,
+   "losses": 1
+  }
+ ]
+}

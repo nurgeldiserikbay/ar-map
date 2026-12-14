@@ -1,0 +1,117 @@
+{
+ "synthetic": true,
+ "fps": 20,
+ "detectEvery": 1,
+ "imu": false,
+ "config": {},
+ "seeds": 8,
+ "results": [
+  {
+   "scenario": "street-gait",
+   "seed": 1,
+   "ok": false,
+   "failures": [
+    "38 poses with error > 0.5 m (fabricated pose)",
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.22327669268706046,
+   "ateMaxM": 0.5709410822173958,
+   "endErrM": 0.5370727147986977,
+   "losses": 1
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 3,
+   "ok": false,
+   "failures": [
+    "61 poses with error > 0.5 m (fabricated pose)",
+    "tracked 17.1 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.25552629768134183,
+   "ateMaxM": 0.8222037340112771,
+   "endErrM": 0.8222037340112771,
+   "losses": 1
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 4,
+   "ok": true,
+   "failures": [],
+   "ateRmsM": 0.23544980092628326,
+   "ateMaxM": 0.46361002635981957,
+   "endErrM": 0.3728144077830482,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 2,
+   "ok": false,
+   "failures": [
+    "342 poses with error > 0.5 m (fabricated pose)",
+    "61 unexpected marker conflicts"
+   ],
+   "ateRmsM": 0.5085508515154937,
+   "ateMaxM": 1.209049552805233,
+   "endErrM": 1.209049552805233,
+   "losses": 0
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 6,
+   "ok": false,
+   "failures": [
+    "77 poses with error > 0.5 m (fabricated pose)",
+    "tracked 17.3 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.3108757907138654,
+   "ateMaxM": 0.8564482923162732,
+   "endErrM": 0.8374588208511327,
+   "losses": 1
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 5,
+   "ok": false,
+   "failures": [
+    "48 poses with error > 0.5 m (fabricated pose)",
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.22966800337510032,
+   "ateMaxM": 0.7044804336051711,
+   "endErrM": 0.5869855302104597,
+   "losses": 1
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 7,
+   "ok": false,
+   "failures": [
+    "68 poses with error > 0.5 m (fabricated pose)",
+    "tracked 17.6 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.27720247282613236,
+   "ateMaxM": 0.8205090520973565,
+   "endErrM": 0.7647058988743034,
+   "losses": 1
+  },
+  {
+   "scenario": "street-gait",
+   "seed": 8,
+   "ok": false,
+   "failures": [
+    "41 poses with error > 0.5 m (fabricated pose)",
+    "tracked 16.9 s after the marker left, need ≥ 20 s",
+    "no accepted marker re-acquisition"
+   ],
+   "ateRmsM": 0.22498188492923413,
+   "ateMaxM": 0.7057160204178486,
+   "endErrM": 0.6398265373672712,
+   "losses": 1
+  }
+ ]
+}

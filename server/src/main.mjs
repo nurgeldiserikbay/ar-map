@@ -22,7 +22,7 @@ async function start(){
  if(bucket){
   const {createS3BlobCache}=await import('./s3-blob.mjs');
   blobCache=createS3BlobCache({bucket,region:process.env.MAP_S3_REGION,endpoint:process.env.MAP_S3_ENDPOINT,timeoutMs:Number(process.env.MAP_S3_TIMEOUT_MS??3000)});
- }else if(dir)blobCache=await createFileBlobCache(dir);
+ }else if(dir)blobCache=await createFileBlobCache(dir,{maxBytes:Number(process.env.MAP_FILE_CACHE_MAX_BYTES??268435456),maxEntries:Number(process.env.MAP_FILE_CACHE_MAX_ENTRIES??1024)});
  const metrics=process.env.MAP_METRICS_PORT===undefined?undefined:createMetrics({service:'api'});
  const db=metrics?metrics.wrapDb(pool):pool;
  if(metrics)metricsListener=await startMetricsListener({metrics,pool,port:Number(process.env.MAP_METRICS_PORT)});

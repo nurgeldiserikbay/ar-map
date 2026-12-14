@@ -44,3 +44,18 @@ test('symlink cache root is rejected',async t=>{
  await symlink(root,link);t.after(()=>rm(link,{force:true}));
  await assert.rejects(createFileBlobCache(link),/UNSAFE_CACHE_ROOT/);
 });
+
+test('byte and entry budgets evict old entries and skip oversized writes',async t=>{
+ const {root}=await fixture(t);const cache=await createFileBlobCache(root,{maxBytes:body.length*2,maxEntries:1});
+ await cache.put(meta,body);const next={...meta,revision_id:'r2'};await cache.put(next,body);
+ assert.equal(await cache.get(meta),null);assert.deepEqual(await cache.get(next),body);assert.equal((await readdir(root)).length,1);
+ const tiny=await createFileBlobCache(root,{maxBytes:1,maxEntries:1});await tiny.put(meta,body);assert.equal((await readdir(root)).length,0);
+});
+test('startup enforces existing budget and concurrent writes stay bounded',async t=>{
+ const {root,cache}=await fixture(t);await cache.put(meta,body);await cache.put({...meta,revision_id:'r2'},body);
+ const bounded=await createFileBlobCache(root,{maxBytes:body.length,maxEntries:1});
+ assert.equal((await readdir(root)).length,1);
+ await Promise.all(Array.from({length:20},(_,i)=>bounded.put({...meta,revision_id:'new'+i},body)));
+ assert.equal((await readdir(root)).length,1);
+ await assert.rejects(createFileBlobCache(root,{maxBytes:0}),/INVALID_CACHE_BUDGET/);
+});

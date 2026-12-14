@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {validateMapDraft,MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
+import {validateMapDraft,MAX_MAP_BYTES,MAX_LANDMARKS} from '../../contracts/map-v1.mjs';
 export class IngestionError extends Error {
  constructor(status,code,reason){super(code);this.status=status;this.code=code;if(reason!==undefined)this.reason=reason;}
 }
@@ -11,7 +11,7 @@ const bad=(status,code)=>{throw new IngestionError(status,code)};
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 // Bounded recursive JSON grammar; rejects duplicate decoded keys at every depth.
 // JSON.parse alone silently accepts duplicates. No unbounded nesting or token count.
-export function parseStrictJson(bytes){
+export function parseStrictJson(bytes,{mapDraft=false}={}){
  if(!(bytes instanceof Uint8Array)||bytes.length===0||bytes.length>MAX_MAP_BYTES)bad(413,'BODY_SIZE');
  let s;try{s=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)}catch{bad(400,'UTF8')}
  let i=0,tokens=0;
@@ -26,10 +26,18 @@ export function parseStrictJson(bytes){
  }
  function value(depth){
   if(depth>16||++tokens>200000)bad(400,'JSON_LIMIT');ws();const c=s[i];
-  if(c==='{'){i++;ws();const keys=new Set();if(s[i]==='}'){i++;return}
-   for(;;){ws();const k=str();if(keys.has(k))bad(400,'DUPLICATE_KEY');keys.add(k);
+  if(c==='{'){
+   // v1 root has nine fields; each landmark has four. Reject excess before decoding the next key.
+   if(mapDraft&&depth!==0&&depth!==2)bad(422,'SHAPE');
+   const maxKeys=depth===0?9:4;
+   i++;ws();const keys=new Set();if(s[i]==='}'){i++;return}
+   for(;;){ws();if(mapDraft&&keys.size>=maxKeys)bad(422,depth===0?'SHAPE':'LANDMARK');const k=str();if(keys.has(k))bad(400,'DUPLICATE_KEY');keys.add(k);
     ws();if(s[i++]!==':')err();value(depth+1);ws();const end=s[i++];if(end==='}')return;if(end!==',')err()}}
-  if(c==='['){i++;ws();if(s[i]===']'){i++;return}for(;;){value(depth+1);ws();const end=s[i++];if(end===']')return;if(end!==',')err()}}
+  if(c==='['){
+   if(mapDraft&&depth!==1&&depth!==3)bad(422,'SHAPE');
+   const maxItems=depth===3?3:MAX_LANDMARKS;let items=0;
+   i++;ws();if(s[i]===']'){i++;return}for(;;){if(mapDraft&&++items>maxItems)bad(422,depth===3?'POSITION':'LIMIT');value(depth+1);ws();const end=s[i++];if(end===']')return;if(end!==',')err()}}
+
   if(c==='"'){str();return}
   const re=/(?:true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)/y;re.lastIndex=i;
   const m=re.exec(s);if(!m)err();i=re.lastIndex;
@@ -37,6 +45,9 @@ export function parseStrictJson(bytes){
  value(0);ws();if(i!==s.length)err();
  try{return JSON.parse(s)}catch{err()}
 }
+// Map-specific preparse budgets follow the v1 wire shape, not an arbitrary smaller byte limit.
+// Semantic validation and exact-byte digest remain mandatory after parsing.
+export const parseMapDraftJson=bytes=>parseStrictJson(bytes,{mapDraft:true});
 // Adapter boundary: db.query must use parameterized SQL and trusted connection.
 // Authenticate within SQL transaction; no client-supplied actor or role.
 export async function submitMap({db,authorization,spaceId,mapId,idempotencyKey,generation,bytes}){
@@ -45,7 +56,7 @@ export async function submitMap({db,authorization,spaceId,mapId,idempotencyKey,g
  if(!id(spaceId)||!id(mapId)||!id(idempotencyKey)||!Number.isSafeInteger(generation)||generation<0)bad(400,'REQUEST');
  // Avoid a second 10 MiB copy when the HTTP layer already supplies a Buffer.
  const body=Buffer.isBuffer(bytes)?bytes:Buffer.from(bytes instanceof Uint8Array?bytes:[]);
- const draft=parseStrictJson(body);
+ const draft=parseMapDraftJson(body);
  const validated=validateMapDraft(draft);if(!validated.ok)bad(422,validated.code);
  if(draft.spaceId!==spaceId||draft.mapId!==mapId)bad(400,'SCOPE');
  const digest=createHash('sha256').update(token).digest('hex');

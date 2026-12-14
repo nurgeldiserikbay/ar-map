@@ -217,6 +217,32 @@ int main() {
     check(ar_ba_solve(nullptr, 4, P.data(), pf.data(), 220, X.data(), xf.data(), 0, nullptr, nullptr, 0, nullptr, nullptr,
                       0.5, 2, 6, st) == AR_INVALID, "null K");
     check(P == s.poses && X == s.points && st[0] == -1, "untouched on failure");
+    const int32_t pi[1] = {300};
+    const double nd[5] = {0, 1, 0, 0, 0.05};
+    check(ar_ba_solve_planes(K, 4, P.data(), pf.data(), 220, X.data(), xf.data(), uint32_t(s.oi.size() / 2), s.oi.data(),
+                             s.oxy.data(), 0, nullptr, nullptr, 1, pi, nd, 0.5, 2, 6, st) == AR_INVALID, "bad plane index");
+    const int32_t p0[1] = {0};
+    const double nd0[5] = {0, 1, 0, 0, 0};
+    check(ar_ba_solve_planes(K, 4, P.data(), pf.data(), 220, X.data(), xf.data(), uint32_t(s.oi.size() / 2), s.oi.data(),
+                             s.oxy.data(), 0, nullptr, nullptr, 1, p0, nd0, 0.5, 2, 6, st) == AR_INVALID, "bad plane sigma");
+    check(P == s.poses && X == s.points && st[0] == -1, "untouched on plane failure");
+  }
+  // 5. Plane prior: a free point is pulled onto its plane; ar_ba_solve = no planes.
+  {
+    Scene s = scene(4, 1);
+    std::vector<uint8_t> pf = {1, 1, 0, 0}, xf(220, 0);
+    std::vector<double> P1 = s.poses, X1 = s.points, P2 = s.poses, X2 = s.points;
+    double st1[4], st2[4];
+    const int32_t pi[1] = {0};
+    const double target = s.points[1] + 0.2;  // plane y = y0 + 0.2 for point 0
+    const double nd[5] = {0, 1, 0, -target, 0.001};
+    check(ar_ba_solve_planes(K, 4, P1.data(), pf.data(), 220, X1.data(), xf.data(), uint32_t(s.oi.size() / 2),
+                             s.oi.data(), s.oxy.data(), 0, nullptr, nullptr, 1, pi, nd, 0.5, 2, 6, st1) == AR_OK,
+          "solve plane");
+    check(std::fabs(X1[1] - target) < 0.01, "point pulled onto plane");
+    check(ar_ba_solve(K, 4, P2.data(), pf.data(), 220, X2.data(), xf.data(), uint32_t(s.oi.size() / 2), s.oi.data(),
+                      s.oxy.data(), 0, nullptr, nullptr, 0.5, 2, 6, st2) == AR_OK, "solve no plane");
+    check(std::fabs(X2[1] - s.points[1]) < 0.01, "no plane: point stays");
   }
   std::cout << "ba ok\n";
   return 0;

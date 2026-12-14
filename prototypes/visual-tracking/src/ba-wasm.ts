@@ -22,6 +22,8 @@ export interface FlatBaSolver {
     obsXy: Float64Array;
     priorIdx: Int32Array;
     priorRel: Float64Array;
+    planeIdx?: Int32Array;
+    planeNd?: Float64Array;
     sigmaPx: number;
     huberPx: number;
     iterations: number;
@@ -57,6 +59,10 @@ export function wasmBundleAdjust(core: FlatBaSolver): BaSolve {
       priorRel.set(q.rel, 10 * k);
       priorRel[10 * k + 9] = q.sigma;
     });
+    const planes = p.planePriors ?? [];
+    const planeIdx = Int32Array.from(planes, (q) => q.point);
+    const planeNd = new Float64Array(5 * planes.length);
+    planes.forEach((q, k) => planeNd.set([q.n[0], q.n[1], q.n[2], q.d, q.sigma], 5 * k));
     const r = core.bundleAdjust({
       K: [p.K.fx, p.K.fy, p.K.cx, p.K.cy],
       poses,
@@ -67,6 +73,8 @@ export function wasmBundleAdjust(core: FlatBaSolver): BaSolve {
       obsXy,
       priorIdx,
       priorRel,
+      planeIdx,
+      planeNd,
       sigmaPx: p.sigmaPx,
       huberPx: p.huberPx,
       iterations: p.iterations ?? 6,

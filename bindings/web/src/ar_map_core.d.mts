@@ -28,6 +28,14 @@ export interface ArMapCoreModule {
     nPriors: number, priorIdx: number, priorRel: number,
     sigmaPx: number, huberPx: number, iterations: number, stats: number,
   ): number;
+  _ar_ba_solve_planes(
+    K: number, nPoses: number, poses: number, poseFixed: number,
+    nPoints: number, points: number, pointFixed: number,
+    nObs: number, obsIdx: number, obsXy: number,
+    nPriors: number, priorIdx: number, priorRel: number,
+    nPlanes: number, planeIdx: number, planeNd: number,
+    sigmaPx: number, huberPx: number, iterations: number, stats: number,
+  ): number;
   _ar_klt_track(
     prev: number, prevDims: number, prevLevels: number,
     next: number, nextDims: number, nextLevels: number,

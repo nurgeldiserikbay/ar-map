@@ -3,7 +3,7 @@
  * points, exact projections with noise, then perturbed starts.
  */
 import { describe, expect, it } from 'vitest';
-import { localBundleAdjust, type BaObservation, type BaProblem, type BaRotationPrior } from '../src/ba.ts';
+import { localBundleAdjust, type BaObservation, type BaPlanePrior, type BaProblem, type BaRotationPrior } from '../src/ba.ts';
 import { cameraCenter, expSO3, mmul, mT, mvec, rotAngle, vadd, vnorm, vsub, type Mat3, type Rt, type Vec3 } from '../src/geometry.ts';
 import type { Intrinsics } from '../src/camera.ts';
 
@@ -99,6 +99,58 @@ describe('local bundle adjustment', () => {
     const errG = rotErrDeg(withGyro.poses[n - 1]!, poses[n - 1]!);
     expect(errW).toBeGreaterThan(1.5);
     expect(errG).toBeLessThan(errW * 0.4);
+  });
+
+  it('a floor-plane prior removes a scale drift that the images alone accept', () => {
+    // Drift mode of monocular VO: the late poses and the points seen only by them scaled
+    // together about a pivot — reprojection cannot tell; points known to lie on the floor can.
+    const n = 8;
+    const r = rng(5);
+    const poses: Rt[] = [];
+    for (let i = 0; i < n; i++) {
+      const R = expSO3([0, 0.02 * i, 0]);
+      const C: Vec3 = [0.3 * i, 0, 0];
+      poses.push({ R, t: mvec(R, C).map((x) => -x) as Vec3 });
+    }
+    // Floor 1.4 m under the camera (CV axes: +y down), 3.4–6 m ahead, along the walk.
+    const points: Vec3[] = [];
+    for (let j = 0; j < 300; j++) points.push([-2 + r() * (0.3 * n + 4), 1.4, 3.4 + r() * 2.6]);
+    const obs: BaObservation[] = [];
+    poses.forEach((T, i) =>
+      points.forEach((X, j) => {
+        const x = vadd(mvec(T.R, X), T.t);
+        if (x[2] < 0.5) return;
+        const u = K.fx * (x[0] / x[2]) + K.cx;
+        const v = K.fy * (x[1] / x[2]) + K.cy;
+        if (u < 0 || v < 0 || u > K.width || v > K.height) return;
+        obs.push({ pose: i, point: j, x: u + (r() - 0.5) * 0.4, y: v + (r() - 0.5) * 0.4 });
+      }),
+    );
+    const seenEarly = new Set(obs.filter((o) => o.pose < 2).map((o) => o.point));
+    const pivot = cameraCenter(poses[2]!);
+    const sc = (X: Vec3) => vadd(vsub(X, pivot).map((v) => v * 0.9) as Vec3, pivot);
+    const start = poses.map((T, i) => (i < 3 ? T : { R: T.R, t: mvec(T.R, sc(cameraCenter(T))).map((x) => -x) as Vec3 }));
+    const pts = points.map((X, j) => (seenEarly.has(j) ? X : sc(X)));
+    // Pose 2 (the pivot) also sees late points: scaling about its own centre leaves its
+    // projections unchanged, and it ties the late block's position to the fixed poses.
+    const obsD = obs.filter((o) => (seenEarly.has(o.point) ? o.pose < 3 : o.pose >= 2));
+    const planes: BaPlanePrior[] = pts.map((_, j) => ({ point: j, n: [0, 1, 0], d: -1.4, sigma: 0.05 }));
+    const base = { K, poses: start, poseFixed: start.map((_, i) => i < 2), points: pts, pointFixed: pts.map(() => false), obs: obsD, rotPriors: [], sigmaPx: 0.5, huberPx: 2, iterations: 15 };
+    const without = localBundleAdjust(base);
+    const withFloor = localBundleAdjust({ ...base, planePriors: planes });
+    // Scale of the late walk (pose 2 → pose n−1) against the truth; the block's small sideways
+    // offset is a separate, weakly observed mode of this short window.
+    const scaleErr = (P: Rt[]) => Math.abs(vnorm(vsub(cameraCenter(P[n - 1]!), cameraCenter(P[2]!))) / vnorm(vsub(cameraCenter(poses[n - 1]!), cameraCenter(poses[2]!))) - 1);
+    expect(scaleErr(start)).toBeGreaterThan(0.09);
+    expect(scaleErr(without.poses)).toBeGreaterThan(0.03);
+    // 10 % → ≈ 7 % without the prior (the noise alone), ≈ 3 % with it.
+    expect(scaleErr(withFloor.poses)).toBeLessThan(0.04);
+    expect(scaleErr(withFloor.poses)).toBeLessThan(0.5 * scaleErr(without.poses));
+    expect(withFloor.points.filter((_, j) => !seenEarly.has(j)).every((X) => Math.abs(X[1] - 1.4) < 0.01)).toBe(true);
+    // A prior on a fixed point changes nothing.
+    const fixed = localBundleAdjust({ ...base, pointFixed: pts.map(() => true), planePriors: planes });
+    const fixedNone = localBundleAdjust({ ...base, pointFixed: pts.map(() => true) });
+    expect(fixed.poses).toEqual(fixedNone.poses);
   });
 
   it('does nothing when every pose is fixed and points are fixed', () => {

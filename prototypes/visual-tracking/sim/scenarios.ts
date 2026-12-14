@@ -1,3 +1,4 @@
+import type { TrackerConfig } from '../src/tracker.ts';
 /**
  * SYNTHETIC scenarios with ground truth: hand-held walks around a room with a
  * printed marker on the floor at the map origin, plus negative fixtures
@@ -28,6 +29,8 @@ export interface Scenario {
   blur?: { from: number; to: number; exposureMs: number }[];
   /** Every Nth frame is delivered twice with the same timestamp, and every Mth frame is a stalled image with a new timestamp. */
   repeat?: { sameTimestampEvery: number; stalledEvery: number };
+  /** Tracker settings the app would set for this place (e.g. outdoor mode); bench overrides still win. */
+  tracker?: Partial<TrackerConfig>;
   /** What a correct tracker must do (checked by tests and shown in the report). */
   expect: {
     initializes: boolean;
@@ -330,6 +333,7 @@ export function scenarios(): Scenario[] {
       group: 'extended',
       scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...street()], background: 205 },
       traj: new Trajectory(streetWalk()),
+      tracker: { outdoor: true },
       expect: { initializes: true, minTrackedAfterExitS: 20, reacquires: true, maxAteM: 1.5 },
     },
     {

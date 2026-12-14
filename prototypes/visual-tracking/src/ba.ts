@@ -34,6 +34,14 @@ export interface BaRotationPrior {
   sigma: number;
 }
 
+export interface BaPlanePrior {
+  /** Point index; residual n·X + d (metres), 1σ in metres. Only free points are affected. */
+  point: number;
+  n: Vec3;
+  d: number;
+  sigma: number;
+}
+
 export interface BaProblem {
   K: Intrinsics;
   poses: Rt[];
@@ -42,6 +50,8 @@ export interface BaProblem {
   pointFixed: boolean[];
   obs: BaObservation[];
   rotPriors: BaRotationPrior[];
+  /** Soft plane constraints on points (e.g. floor points at y = 0, which holds the metric scale). */
+  planePriors?: BaPlanePrior[];
   /** 1σ of a corner position, px; Huber threshold in px. */
   sigmaPx: number;
   huberPx: number;
@@ -87,6 +97,10 @@ export function localBundleAdjust(p: BaProblem): BaResult {
   const invS2 = 1 / (p.sigmaPx * p.sigmaPx);
   const byPoint: number[][] = points.map(() => []);
   p.obs.forEach((o, k) => byPoint[o.point]!.push(k));
+  const planes = (p.planePriors ?? []).filter((q) => !p.pointFixed[q.point]);
+  const byPointPlane: BaPlanePrior[][] = points.map(() => []);
+  for (const q of planes) byPointPlane[q.point]!.push(q);
+  const planeE = (q: BaPlanePrior, X: Vec3) => q.n[0] * X[0] + q.n[1] * X[1] + q.n[2] * X[2] + q.d;
 
   const cost = (P: Rt[], X: Vec3[]): number => {
     let c = 0;
@@ -99,6 +113,10 @@ export function localBundleAdjust(p: BaProblem): BaResult {
     for (const q of p.rotPriors) {
       const e = rotResidual(P[q.i]!.R, P[q.j]!.R, q.rel);
       c += (0.5 * (e[0] * e[0] + e[1] * e[1] + e[2] * e[2])) / (q.sigma * q.sigma);
+    }
+    for (const q of planes) {
+      const e = planeE(q, X[q.point]!);
+      c += (0.5 * e * e) / (q.sigma * q.sigma);
     }
     return c;
   };
@@ -161,6 +179,15 @@ export function localBundleAdjust(p: BaProblem): BaResult {
           }
         }
       }
+      if (free)
+        for (const q of byPointPlane[j]!) {
+          const e = planeE(q, points[j]!);
+          const s2 = 1 / (q.sigma * q.sigma);
+          for (let a = 0; a < 3; a++) {
+            wj[a] = wj[a]! + s2 * q.n[a]! * e;
+            for (let b = 0; b < 3; b++) Vj[a * 3 + b] = Vj[a * 3 + b]! + s2 * q.n[a]! * q.n[b]!;
+          }
+        }
       V.push(Vj);
       w.push(wj);
       Wb.push(Wj);

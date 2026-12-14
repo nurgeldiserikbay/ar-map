@@ -81,7 +81,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
   const f = W / 2 / Math.tan((((o.hfovDeg ?? 65) * Math.PI) / 180) / 2);
   const Kfull: Intrinsics = { fx: f, fy: f, cx: (W - 1) / 2, cy: (H - 1) / 2, width: W, height: H };
   const K = scaleIntrinsics(Kfull, W / 2, H / 2);
-  const tracker = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, seed: o.seed ?? 1, ...o.tracker });
+  const tracker = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, seed: o.seed ?? 1, ...s.tracker, ...o.tracker });
   if (o.prior) tracker.loadPriorMap(o.prior);
   if (o.ba) tracker.setBaSolver(o.ba);
   if (o.vision) tracker.setVision(o.vision);

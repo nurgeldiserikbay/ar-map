@@ -40,6 +40,12 @@ export interface VoTrackingOptions {
   detectEvery?: number;
   /** Local BA and vision kernels: 'wasm' (C++ core when it loads; default) or 'ts'. */
   core?: 'wasm' | 'ts';
+  /**
+   * Outdoor mode (street, park): the floor under the marker holds the map's scale over
+   * long walks and tracking survives turning round on the spot. Leave off indoors, where
+   * it makes rooms worse. Default false.
+   */
+  outdoor?: boolean;
   /** Worker factory (bundlers may need their own); default `new Worker(new URL('./worker.ts', import.meta.url))`. */
   createWorker?: () => Worker;
 }
@@ -213,7 +219,7 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
   };
   const start: StartMsg = {
     type: 'start',
-    cfg: { markerId: id, markerSizeM: sizeM, imu: !!imu && imu.info.api !== 'none', screenAngleDeg: screen.orientation?.angle ?? 0 },
+    cfg: { markerId: id, markerSizeM: sizeM, imu: !!imu && imu.info.api !== 'none', screenAngleDeg: screen.orientation?.angle ?? 0, outdoor: !!o.outdoor },
     hfovDeg: o.hfovDeg ?? null,
     focalTimeoutMs: 8000,
     detectEvery: Math.max(1, Math.round(o.detectEvery ?? 1)),

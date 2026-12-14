@@ -135,3 +135,32 @@ export function matchDescriptors(query: Uint32Array, train: Uint32Array, maxDist
   }
   return out;
 }
+
+/**
+ * BRIEF with the test pattern mapped through a 2×2 affine A = [a, b, c, d]
+ * (pattern offset (u, v) → pixel offset (a·u + b·v, c·u + d·v)) instead of the
+ * intensity-centroid rotation. With A taken from the local plane → image
+ * mapping of a known surface, the same surface patch gives the same bits from
+ * very different viewpoints (plane-rectified descriptor). Caller checks
+ * `canDescribeAffine`.
+ */
+export function describeAffine(g: Gray, x: number, y: number, A: readonly number[], out = new Uint32Array(DESC_WORDS)): Uint32Array {
+  const a = A[0]!, b = A[1]!, c = A[2]!, d = A[3]!;
+  out.fill(0);
+  const P = BRIEF_PAIRS;
+  for (let i = 0; i < 256; i++) {
+    const x1 = P[4 * i]!, y1 = P[4 * i + 1]!, x2 = P[4 * i + 2]!, y2 = P[4 * i + 3]!;
+    const v1 = sample(g, x + a * x1 + b * y1, y + c * x1 + d * y1);
+    const v2 = sample(g, x + a * x2 + b * y2, y + c * x2 + d * y2);
+    if (v1 < v2) out[i >> 5] = out[i >> 5]! | (1 << (i & 31));
+  }
+  return out;
+}
+
+/** Whether the affine pattern around (x, y) stays inside the image. */
+export function canDescribeAffine(g: Gray, x: number, y: number, A: readonly number[]): boolean {
+  const r = PATCH_RADIUS - 2;
+  const ex = r * (Math.abs(A[0]!) + Math.abs(A[1]!)) + 1;
+  const ey = r * (Math.abs(A[2]!) + Math.abs(A[3]!)) + 1;
+  return x - ex >= 0 && y - ey >= 0 && x + ex < g.w - 1 && y + ey < g.h - 1;
+}

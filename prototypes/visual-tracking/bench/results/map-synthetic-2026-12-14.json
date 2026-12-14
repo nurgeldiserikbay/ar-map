@@ -1,0 +1,202 @@
+[
+  {
+    "scenario": "walk-1m",
+    "frames": 271,
+    "keyframes": 161,
+    "keyframePathM": 3.862004697339158,
+    "stats": {
+      "seen": 610,
+      "retained": 610,
+      "rejected": 0,
+      "exported": 463,
+      "filtered": {
+        "notAnchored": 0,
+        "fewObservations": 12,
+        "outliers": 0,
+        "sigmaUnknown": 0,
+        "sigmaTooLarge": 135,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 70436,
+    "draftValid": true,
+    "sigmaMedianM": 0.03286782225678366,
+    "landmarkError": {
+      "n": 463,
+      "medianM": 0.008595631213612663,
+      "p90M": 0.09905148230279308,
+      "maxM": 0.2197276910424897,
+      "within95": 0.978401727861771,
+      "medianErrOverSigma": 0.377896003207483
+    },
+    "markerPoints": {
+      "n": 289,
+      "medianErrM": 0.004631417710144844
+    },
+    "driftPoints": {
+      "n": 174,
+      "medianErrM": 0.044238979847666816
+    },
+    "relocalization": {
+      "priorLandmarks": 463,
+      "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 85.1225200000008,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.0019259493040745266,
+      "maxPosErrM": 0.003438608471169766
+    },
+    "seconds": 29.366931108
+  },
+  {
+    "scenario": "walk-3m",
+    "frames": 571,
+    "keyframes": 410,
+    "keyframePathM": 9.279976076683878,
+    "stats": {
+      "seen": 1188,
+      "retained": 1188,
+      "rejected": 0,
+      "exported": 918,
+      "filtered": {
+        "notAnchored": 0,
+        "fewObservations": 20,
+        "outliers": 0,
+        "sigmaUnknown": 0,
+        "sigmaTooLarge": 250,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 139789,
+    "draftValid": true,
+    "sigmaMedianM": 0.04719860422654398,
+    "landmarkError": {
+      "n": 918,
+      "medianM": 0.029524329063852616,
+      "p90M": 0.052933927282028885,
+      "maxM": 0.19016289209971973,
+      "within95": 0.9934640522875817,
+      "medianErrOverSigma": 0.5586827299437882
+    },
+    "markerPoints": {
+      "n": 253,
+      "medianErrM": 0.004936926074429109
+    },
+    "driftPoints": {
+      "n": 665,
+      "medianErrM": 0.03872197788372402
+    },
+    "relocalization": {
+      "priorLandmarks": 918,
+      "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 61.70412500000384,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.0017186286721989068,
+      "maxPosErrM": 0.003237452475515879
+    },
+    "seconds": 58.65613742400001
+  },
+  {
+    "scenario": "room-loop",
+    "frames": 535,
+    "keyframes": 62,
+    "keyframePathM": 1.6554876449950555,
+    "stats": {
+      "seen": 330,
+      "retained": 330,
+      "rejected": 0,
+      "exported": 289,
+      "filtered": {
+        "notAnchored": 0,
+        "fewObservations": 4,
+        "outliers": 0,
+        "sigmaUnknown": 0,
+        "sigmaTooLarge": 37,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 43985,
+    "draftValid": true,
+    "sigmaMedianM": 0.02670578620497635,
+    "landmarkError": {
+      "n": 289,
+      "medianM": 0.01026280564646609,
+      "p90M": 0.05626865098832317,
+      "maxM": 0.2332234068808827,
+      "within95": 0.9273356401384083,
+      "medianErrOverSigma": 0.42975701900926444
+    },
+    "markerPoints": {
+      "n": 284,
+      "medianErrM": 0.010174038691624216
+    },
+    "driftPoints": {
+      "n": 5,
+      "medianErrM": 0.08367379334386699
+    },
+    "relocalization": {
+      "priorLandmarks": 289,
+      "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 47.96441600000253,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.0041344247465328965,
+      "maxPosErrM": 0.011383104909268095
+    },
+    "seconds": 53.433582993
+  },
+  {
+    "scenario": "large-area",
+    "frames": 728,
+    "keyframes": 316,
+    "keyframePathM": 18.76228273889148,
+    "stats": {
+      "seen": 1402,
+      "retained": 342,
+      "rejected": 1060,
+      "exported": 273,
+      "filtered": {
+        "notAnchored": 0,
+        "fewObservations": 17,
+        "outliers": 0,
+        "sigmaUnknown": 0,
+        "sigmaTooLarge": 52,
+        "outOfBounds": 0
+      }
+    },
+    "draftBytes": 41532,
+    "draftValid": true,
+    "sigmaMedianM": 0.02358001879608533,
+    "landmarkError": {
+      "n": 273,
+      "medianM": 0.006935461608365909,
+      "p90M": 0.039570023467783336,
+      "maxM": 0.2120977633172762,
+      "within95": 0.9487179487179487,
+      "medianErrOverSigma": 0.25564259438517234
+    },
+    "markerPoints": {
+      "n": 273,
+      "medianErrM": 0.006935461608365909
+    },
+    "driftPoints": {
+      "n": 0,
+      "medianErrM": null
+    },
+    "relocalization": {
+      "priorLandmarks": 273,
+      "firstPoseFrame": 0,
+      "firstPoseMs": 0,
+      "computeToFirstPoseMs": 46.14986000000499,
+      "posedFrames": 31,
+      "frames": 31,
+      "medianPosErrM": 0.004931830703875163,
+      "maxPosErrM": 0.009239847966180905
+    },
+    "seconds": 72.464346125
+  }
+]

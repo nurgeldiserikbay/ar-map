@@ -53,6 +53,7 @@ export {
 } from '../../../prototypes/visual-tracking/src/place-print.ts';
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
+export { LightEstimator, type LightEstimate, type LightEstimateOptions } from '../../../prototypes/visual-tracking/src/light-estimate.ts';
 export {
   alignMapToEnu,
   enuFromMap,

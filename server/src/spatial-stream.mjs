@@ -12,9 +12,9 @@ function errorResponse(res,status,code){
 export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=undefined,maxStreams=8,maxPerToken=2,maxPerActor=undefined,pollMs=2000,lifetimeMs=25000,peerOf=req=>req.socket.remoteAddress}){
  if(maxPerActor===undefined)maxPerActor=Math.min(maxStreams,Math.max(maxPerToken,4));
  if(!Number.isInteger(maxStreams)||maxStreams<1||maxStreams>64||!Number.isInteger(maxPerToken)||maxPerToken<1||maxPerToken>maxStreams||!Number.isInteger(maxPerActor)||maxPerActor<maxPerToken||maxPerActor>maxStreams||!Number.isInteger(pollMs)||pollMs<1||pollMs>10000||!Number.isInteger(lifetimeMs)||lifetimeMs<pollMs||lifetimeMs>60000)throw Error('INVALID_STREAM_CONFIG');
- let active=0;const byToken=new Map(),byActor=new Map();
+ let active=0,pending=0;const byToken=new Map(),byActor=new Map();
  async function handle(req,res,match){
-  let key,actor,acquired=false,timer,closeMetric;
+  let key,actor,acquired=false,admitting=false,timer,closeMetric;
   const controller=new AbortController(),signal=controller.signal;
   const cancel=()=>controller.abort();
   res.once('close',cancel);
@@ -31,10 +31,11 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=un
    const auth=req.headers.authorization;
    if(typeof auth!=='string'||!/^Bearer [A-Za-z0-9_-]{43,128}$/.test(auth))fail(401,'AUTH_REQUIRED');
    key=createHash('sha256').update(auth.slice(7)).digest('hex');
-   if(active>=maxStreams)fail(503,'BUSY');
+   if(active+pending>=maxStreams)fail(503,'BUSY');
    if((byToken.get(key)??0)>=maxPerToken)fail(429,'RATE_LIMITED');
-   // Authorize the first page before taking a slot, so unknown or revoked tokens and
-   // actors without read access never occupy stream capacity, even briefly.
+   // Bound in-flight authorization separately from established streams. Keep the
+   // reservation until all initial DB work completes, including on disconnect.
+   pending++;admitting=true;
    if(requestGuard){
     await requestGuard.actor(key,'read');
     // One actor may hold up to five sessions; limit streams per actor, not only per token.
@@ -43,6 +44,7 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=un
    }
    const [,spaceId,mapId,query]=match;let params=new URLSearchParams(query??'');
    let first=await spatialFeed({db,digest:key,spaceId,mapId,params});
+   pending--;admitting=false;
    if(signal.aborted)return;
    if(active>=maxStreams)fail(503,'BUSY');
    if((byToken.get(key)??0)>=maxPerToken)fail(429,'RATE_LIMITED');
@@ -75,6 +77,7 @@ export function createSpatialStreamHandler({db,requestGuard=undefined,metrics=un
     else{metrics?.streamTerminal(code);send('terminal',{code});}
    }
   }finally{
+   if(admitting)pending--;
    clearTimeout(timer);closeMetric?.();res.removeListener('close',cancel);
    if(!res.destroyed&&!res.writableEnded)res.end();
    if(acquired){

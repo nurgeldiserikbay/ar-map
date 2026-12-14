@@ -48,3 +48,16 @@ test('HTTP bounds concurrent map uploads separately and keeps reads available',a
  assert.throws(()=>createMapServer({db:{query(){}},maxUploads:0}),TypeError);
  assert.throws(()=>createMapServer({db:{query(){}},maxConcurrent:2,maxUploads:3}),TypeError);
 });
+
+test('CORS preflight consumes peer budget without calling database',async t=>{
+ const {createRequestGuard,createPeerLimiter}=await import('./request-limits.mjs');
+ const db={query(){assert.fail('DB called')}};
+ const server=createMapServer({db,corsOrigins:new Set(['https://game.example']),requestGuard:createRequestGuard({db,peerLimiter:createPeerLimiter({limit:1})})});
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));
+ t.after(()=>new Promise(r=>{server.closeAllConnections();server.close(r)}));
+ const url='http://127.0.0.1:'+server.address().port+'/v1/spaces/s/maps/m/head';
+ const options={method:'OPTIONS',headers:{origin:'https://game.example','access-control-request-method':'GET','access-control-request-headers':'authorization'}};
+ const first=await fetch(url,options);assert.equal(first.status,204);assert.equal(first.headers.get('access-control-allow-origin'),'https://game.example');
+ const second=await fetch(url,options);assert.equal(second.status,429);assert.equal(second.headers.get('retry-after'),'60');
+ assert.deepEqual(await second.json(),{code:'RATE_LIMITED'});
+});

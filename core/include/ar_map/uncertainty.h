@@ -18,6 +18,16 @@ ar_status ar_cov_validate(const ar_cov6* c);
 ar_status ar_cov_transform(const ar_pose* parent_from_old,const ar_cov6* c,ar_cov6* out);
 ar_status ar_cov_compose_independent(const ar_pose* a,const ar_cov6* ca,const ar_cov6* cb,ar_cov6* out);
 ar_status ar_cov_point(const ar_vec3* parent_point,const ar_cov6* c,ar_cov3* out);
+/* Center-relative point uncertainty ellipsoid. Axes are columns of the
+   row-major orthonormal right-handed basis; radii sorted descending.
+   numerical_rank uses the existing relative 1e-12 cutoff; tiny positive
+   modes are retained in radii. squared_radius is an explicit positive
+   dimensionless multiplier (e.g. a caller-selected chi-square quantile).
+   Gaussian coverage requires independently calibrated covariance and correct
+   degrees of freedom; this function does not assert probability coverage.
+   Degenerate eigenspaces have no unique orientation. Output unchanged on failure. */
+typedef struct { double radii[3]; double axes[9]; uint32_t numerical_rank; } ar_ellipsoid3;
+ar_status ar_cov_ellipsoid3(const ar_cov3* covariance,double squared_radius,ar_ellipsoid3* out);
 /* Propagate local point and uncertain pose into parent coordinates.
    Pose is left tangent in parent, point covariance in local frame (m^2).
    Cross covariance is explicitly supplied (zero only for known independence).
@@ -41,6 +51,15 @@ ar_status ar_cov_convert_basis(ar_basis from,ar_basis to,const ar_cov6* c,ar_cov
    Cross covariance must use the stated tangent convention for each input. */
 ar_status ar_cov_compose_correlated(const ar_pose* a,const ar_cov6* ca,const ar_cov6* cb,const ar_cross6* cross_cov,ar_cov6* out);
 ar_status ar_cov_innovation_correlated(const ar_cov6* a,const ar_cov6* b,const ar_cross6* cross_cov,ar_cov6* out);
+/* Predict fixed-tangent uncertainty from one baseline, not recursively from
+   the previous prediction. Model xi(t)=xi0+t*b+independent diffusion.
+   b is constant random bias rate (m/s, rad/s); cross is E[xi0 b^T].
+   q_time is covariance per second, q_path per metre of travelled path.
+   Elapsed seconds and total path length are nonnegative; no hidden defaults.
+   Diffusion terms must be independent of each other and of baseline/bias.
+   No frame change, correction, or physical calibration implied.
+   Output unchanged on failure. */
+ar_status ar_cov_predict_drift6(const ar_cov6* baseline,const ar_cov6* bias_rate,const ar_cross6* baseline_bias_cross,const ar_cov6* q_time,const ar_cov6* q_path,double elapsed_s,double path_m,ar_cov6* out);
 /* Covariance intersection for two calibrated full-rank estimates expressed
    in the SAME linearized 6D tangent, common frame/revision/linearization.
    Explicit weight on A in [0,1]. Not SE(3) pose averaging; caller performs

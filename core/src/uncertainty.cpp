@@ -44,7 +44,22 @@ template<int N> bool spectral(const double* data,Eigen<N>& e){
  }
  return true;
 }
-bool spectrum(const M& c,Spectrum& e){return spectral<6>(c.v,e);}
+bool spectrum(const M& c,Spectrum& e){
+ // A global eigenvalue tolerance must not hide impossible marginal variances
+ // or correlations between axes with very different physical scales.
+ double sd[6]{};
+ for(int i=0;i<6;++i){
+  const double v=c.v[i*6+i];if(!std::isfinite(v)||v<0)return false;
+  sd[i]=std::sqrt(v);
+ }
+ for(int i=0;i<6;++i)for(int j=0;j<6;++j){
+  const double v=c.v[i*6+j];if(!std::isfinite(v))return false;
+  if(sd[i]==0||sd[j]==0){if(v!=0)return false;continue;}
+  const double rho=(v/std::max(sd[i],sd[j]))/std::min(sd[i],sd[j]);
+  if(!std::isfinite(rho)||std::abs(rho)>1+rankTol)return false;
+ }
+ return spectral<6>(c.v,e);
+}
 bool psd(const M& c){Spectrum e{};return spectrum(c,e);}
 ar_status distance(const M& c,const double r[6],int rank,double nullTol,double& value){
  if(rank<1||rank>6||!std::isfinite(nullTol)||nullTol<0)return AR_INVALID;
@@ -175,6 +190,43 @@ ar_status ar_cov_point(const ar_vec3* p,const ar_cov6* c,ar_cov3* out){
  }
  *out=r;return AR_OK;
 }
+ar_status ar_cov_ellipsoid3(const ar_cov3* covariance,double squared_radius,ar_ellipsoid3* out){
+ if(!covariance||!out||!std::isfinite(squared_radius)||squared_radius<=0)return AR_INVALID;
+ // Validate in correlation units as well as native units; a large variance
+ // must not conceal an impossible correlation in small axes.
+ double sd[3]{},normalized[9]{};
+ for(int i=0;i<3;++i){
+  const double v=covariance->v[i*3+i];if(!std::isfinite(v)||v<0)return AR_INVALID;
+  sd[i]=std::sqrt(v);
+ }
+ for(int i=0;i<3;++i)for(int j=0;j<3;++j){
+  const double v=covariance->v[i*3+j];if(!std::isfinite(v))return AR_INVALID;
+  if(sd[i]==0||sd[j]==0){if(v!=0)return AR_INVALID;continue;}
+  const double rho=(v/std::max(sd[i],sd[j]))/std::min(sd[i],sd[j]);
+  if(!std::isfinite(rho)||std::abs(rho)>1+rankTol)return AR_INVALID;
+  normalized[i*3+j]=rho;
+ }
+ Eigen<3> valid{},e{};
+ if(!spectral<3>(normalized,valid)||!spectral<3>(covariance->v,e))return AR_INVALID;
+ int order[3]{0,1,2};
+ std::stable_sort(order,order+3,[&](int a,int b){return e.positive[a]>e.positive[b];});
+ ar_ellipsoid3 result{};result.numerical_rank=static_cast<uint32_t>(e.rank);
+ for(int i=0;i<3;++i){
+  const int k=order[i];
+  // Square roots before multiplying avoid unnecessary overflow of variance
+  // times quantile. A nonrepresentable positive radius is a range error.
+  const double radius=(std::sqrt(e.scale)*std::sqrt(e.positive[k]))*std::sqrt(squared_radius);
+  if(!std::isfinite(radius)||(e.positive[k]>0&&radius==0))return AR_RANGE;
+  result.radii[i]=radius;
+  int pivot=0;for(int j=1;j<3;++j)if(std::abs(e.v[j][k])>std::abs(e.v[pivot][k]))pivot=j;
+  const double sign=e.v[pivot][k]<0?-1:1;
+  for(int j=0;j<3;++j)result.axes[j*3+i]=sign*e.v[j][k];
+ }
+ const auto& a=result.axes;
+ const double determinant=a[0]*(a[4]*a[8]-a[5]*a[7])-a[1]*(a[3]*a[8]-a[5]*a[6])+a[2]*(a[3]*a[7]-a[4]*a[6]);
+ if(determinant<0)for(int j=0;j<3;++j)result.axes[j*3+2]=-result.axes[j*3+2];
+ *out=result;return AR_OK;
+}
 ar_status ar_cov_point_correlated(const ar_pose* pose,const ar_vec3* local,const ar_cov6* pc,const ar_cov3* lc,const ar_cross63* crossCov,ar_cov3* out){
  if(!pose||!local||!pc||!lc||!crossCov||!out)return AR_INVALID;
  ar_vec3 parent{};const auto status=ar_apply(pose,local,&parent);if(status!=AR_OK)return status;
@@ -236,6 +288,23 @@ ar_status ar_cov_innovation_correlated(const ar_cov6* a,const ar_cov6* b,const a
  M r{};const auto status=joint_propagate(*a,*b,*crossCov,h,r);
  if(status==AR_OK)*out=r;
  return status;
+}
+ar_status ar_cov_predict_drift6(const ar_cov6* baseline,const ar_cov6* bias,const ar_cross6* crossCov,const ar_cov6* qt,const ar_cov6* qp,double elapsed,double path,ar_cov6* out){
+ if(!baseline||!bias||!crossCov||!qt||!qp||!out||!std::isfinite(elapsed)||!std::isfinite(path)||elapsed<0||path<0||(elapsed==0&&path>0))return AR_INVALID;
+ // From the original baseline: H=[I,tI] captures persistent bias, including
+ // its known correlation with the baseline. Independent white diffusion is
+ // Hq=[sqrt(t)I,sqrt(path)I], not a fresh bias on each frame.
+ double h[6][12]{},hq[6][12]{};
+ const double st=std::sqrt(elapsed),sp=std::sqrt(path);
+ for(int i=0;i<6;++i){h[i][i]=1;h[i][i+6]=elapsed;hq[i][i]=st;hq[i][i+6]=sp;}
+ M drift{},diffusion{},result{};const ar_cross6 independent{};
+ const auto a=joint_propagate(*baseline,*bias,*crossCov,h,drift);
+ if(a!=AR_OK)return a;
+ const auto b=joint_propagate(*qt,*qp,independent,hq,diffusion);
+ if(b!=AR_OK)return b;
+ for(int i=0;i<36;++i){result.v[i]=drift.v[i]+diffusion.v[i];if(!std::isfinite(result.v[i]))return AR_RANGE;}
+ if(!psd(result))return AR_RANGE;
+ *out=result;return AR_OK;
 }
 ar_status ar_cov_intersection6(const double ma[6],const ar_cov6* ca,const double mb[6],const ar_cov6* cb,double weight,double mean_out[6],ar_cov6* cov_out){
  if(!ma||!mb||!ca||!cb||!mean_out||!cov_out||!std::isfinite(weight)||weight<0||weight>1)return AR_INVALID;

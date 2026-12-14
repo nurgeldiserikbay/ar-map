@@ -10,7 +10,7 @@ BEGIN
 END $$;
 GRANT USAGE ON SCHEMA ar_map TO ar_map_attestation;
 SET LOCAL ROLE ar_map_owner;
-SET LOCAL search_path=pg_catalog,ar_map,pg_temp;
+SET LOCAL search_path=ar_map,pg_catalog,pg_temp;
 CREATE TABLE IF NOT EXISTS map_origin_required (
  project_id text PRIMARY KEY REFERENCES projects(id),
  enabled_at timestamptz NOT NULL DEFAULT clock_timestamp()

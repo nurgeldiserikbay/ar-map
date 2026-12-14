@@ -1,0 +1,159 @@
+{
+  "kind": "SYNTHETIC two-phone agreement",
+  "aHfov": 65,
+  "aPoints": 918,
+  "rows": [
+    {
+      "hfov": 55,
+      "res": "640×480",
+      "visit": "рядом с местом A",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 0.4791695049471601
+    },
+    {
+      "hfov": 55,
+      "res": "640×480",
+      "visit": "1,2 м в стороне",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 1.2582253256356357
+    },
+    {
+      "hfov": 55,
+      "res": "640×480",
+      "visit": "сбоку ~45°",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 2.873788909062177
+    },
+    {
+      "hfov": 65,
+      "res": "640×480",
+      "visit": "рядом с местом A",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 0.7222144850502897
+    },
+    {
+      "hfov": 65,
+      "res": "640×480",
+      "visit": "1,2 м в стороне",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 1.5566641581723466
+    },
+    {
+      "hfov": 65,
+      "res": "640×480",
+      "visit": "сбоку ~45°",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 2.856658903795746
+    },
+    {
+      "hfov": 75,
+      "res": "640×480",
+      "visit": "рядом с местом A",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 0.3152389344787051
+    },
+    {
+      "hfov": 75,
+      "res": "640×480",
+      "visit": "1,2 м в стороне",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 2.646406045283852
+    },
+    {
+      "hfov": 75,
+      "res": "640×480",
+      "visit": "сбоку ~45°",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 2.192192265402925
+    },
+    {
+      "hfov": 65,
+      "res": "480×360",
+      "visit": "рядом с местом A",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 0.5618731342104785
+    },
+    {
+      "hfov": 65,
+      "res": "480×360",
+      "visit": "1,2 м в стороне",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 0.7740172381122614
+    },
+    {
+      "hfov": 65,
+      "res": "480×360",
+      "visit": "сбоку ~45°",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 3.394266805321073
+    },
+    {
+      "hfov": 65,
+      "res": "960×720",
+      "visit": "рядом с местом A",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 0.4554866766819582
+    },
+    {
+      "hfov": 65,
+      "res": "960×720",
+      "visit": "1,2 м в стороне",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 1.2231252520776106
+    },
+    {
+      "hfov": 65,
+      "res": "960×720",
+      "visit": "сбоку ~45°",
+      "firstS": 0,
+      "posed": 41,
+      "frames": 41,
+      "medianCm": 3.9943010188267576
+    }
+  ],
+  "markerRows": [
+    {
+      "hfov": 55,
+      "medianCm": 0.39313608341261197,
+      "maxCm": 1.2387451186548306
+    },
+    {
+      "hfov": 65,
+      "medianCm": 0.509165018491225,
+      "maxCm": 2.657506877756049
+    },
+    {
+      "hfov": 75,
+      "medianCm": 0.6169963221911903,
+      "maxCm": 2.0418824161020606
+    }
+  ]
+}

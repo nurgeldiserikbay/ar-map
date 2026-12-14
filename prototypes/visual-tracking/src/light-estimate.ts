@@ -22,6 +22,7 @@
  * light. All synthetic until measured on phones.
  */
 import { mT, mvec, type Rt, type Vec3 } from './geometry.ts';
+import { shFromSamples, type ShRgb } from './light-sh.ts';
 
 export interface LightEstimateOptions {
   /** Grid the frame is reduced to. */
@@ -51,6 +52,13 @@ export interface LightEstimate {
     /** 0..1: contrast and how much of the sphere has been seen. */
     confidence: number;
   } | null;
+  /**
+   * Environment light as 9 spherical-harmonic coefficients × RGB (radiance,
+   * map frame; see light-sh.ts for the basis, shIrradiance for diffuse and
+   * shToLeftHanded for Babylon/Unity). Bright where the room is bright, at the
+   * level of `intensity` × `color`; unseen directions get the mean.
+   */
+  environment: ShRgb;
   /** Share of the 32 directions seen at least once. */
   coverage: number;
   frames: number;
@@ -137,6 +145,13 @@ export class LightEstimator {
       }
       const f = width / 2 / Math.tan((hfovDeg * Math.PI) / 360);
       const Rwc = mT(camFromMap.R);
+      // Normaliser: the frame's median cell, not its mean. Auto-exposure scales
+      // the whole frame, so ratios survive it; a median is not pulled up by a
+      // window in the frame, which would flatten the window and darken its surroundings.
+      const lums: number[] = [];
+      for (let k = 0; k < cn.length; k++) if (cn[k]) lums.push((0.2126 * cr[k]! + 0.7152 * cg[k]! + 0.0722 * cb[k]!) / cn[k]!);
+      lums.sort((x, y) => x - y);
+      const norm = Math.max(lums[lums.length >> 1]!, 1e-4);
       for (let k = 0; k < cn.length; k++) {
         if (!cn[k]) continue;
         const cx = ((k % cols) + 0.5) * (width / cols);
@@ -154,8 +169,7 @@ export class LightEstimator {
           }
         }
         const lum = (0.2126 * cr[k]! + 0.7152 * cg[k]! + 0.0722 * cb[k]!) / cn[k]!;
-        // Relative to this frame's mean: auto-exposure scales the whole frame, ratios survive it.
-        const rel = lum / Math.max(l, 1e-4);
+        const rel = lum / norm;
         this.dirL[best] = this.dirL[best]! + rel;
         this.dirW[best] = this.dirW[best]! + 1;
         if (rel > this.dirPeak[best]!) this.dirPeak[best] = rel;
@@ -202,7 +216,15 @@ export class LightEstimator {
         main = { dir, contrast, confidence };
       }
     }
-    return { intensity, color: [color[0] / cm, color[1] / cm, color[2] / cm], main, coverage, frames: this.frames };
+    const col: [number, number, number] = [color[0] / cm, color[1] / cm, color[2] / cm];
+    const meanV = seen.length ? seen.reduce((a, s) => a + s.v, 0) / seen.length : 0;
+    const rad = DIRS.map((_, i) => {
+      if (this.dirW[i]! <= 0.5 || meanV <= 0) return null;
+      const k = (intensity * this.dirL[i]!) / this.dirW[i]! / meanV;
+      return [k * col[0], k * col[1], k * col[2]] as [number, number, number];
+    });
+    const environment = shFromSamples(DIRS, seen.length ? rad : DIRS.map(() => [intensity * col[0], intensity * col[1], intensity * col[2]] as [number, number, number]));
+    return { intensity, color: col, main, environment, coverage, frames: this.frames };
   }
 
   reset(): void {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { LightEstimator } from '../src/light-estimate.ts';
+import { shEvaluate } from '../src/light-sh.ts';
 import { lookAtCV } from '../sim/trajectory.ts';
 import { mT, mvec, type Rt, type Vec3 } from '../src/geometry.ts';
 
@@ -65,6 +66,11 @@ describe('light estimate from the camera', () => {
     expect(e.coverage).toBeGreaterThan(0.5);
     expect(e.intensity).toBeGreaterThan(0.3);
     expect(e.intensity).toBeLessThan(0.7);
+    // Environment SH: brighter towards the window than away from it.
+    const toward = shEvaluate(e.environment, windowDir)[0];
+    const away = shEvaluate(e.environment, [-windowDir[0], -windowDir[1], -windowDir[2]])[0];
+    expect(toward).toBeGreaterThan(1.4 * away);
+    expect(e.environment[0]![0] / 0.282095 / (4 * Math.PI)).toBeGreaterThan(0.5 * e.intensity);
   });
 
   it('survives auto-exposure changing from frame to frame', () => {

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:" />
+    <title>AR Map · демо без телефона</title>
+    <style>
+      :root { font-family: system-ui, sans-serif; color-scheme: dark; }
+      body { margin: 0; background: #111; color: #eee; }
+      main { padding: 12px; max-width: 1200px; margin: 0 auto; }
+      .views { display: flex; flex-wrap: wrap; gap: 12px; }
+      canvas { background: #000; border-radius: 8px; max-width: 100%; height: auto; }
+      #status { white-space: pre-line; font-size: 14px; margin: 8px 0; font-variant-numeric: tabular-nums; min-height: 3em; }
+      button, select { font-size: 16px; padding: 8px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+      button.primary { background: #2563eb; border-color: #2563eb; }
+      small, li { color: #aaa; font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h2>AR Map · демо без телефона</h2>
+      <p>Синтетическая комната с диваном и столом. Камера ходит по ней и снимает кадры, а AR Map прямо в этом браузере ведёт трекинг, строит карту и находит стены и мебель. Рядом со столом стоит виртуальный подарок: стол закрывает его, когда должен, свет и тень берутся из оценки света. Справа план комнаты, каким его видит AR Map, и путь до подарка.</p>
+      <p>
+        <button id="run" class="primary">Запустить</button>
+        <button id="restart">Заново, другой шум</button>
+        <select id="speed"><option value="0.5">0,5×</option><option value="1" selected>1×</option><option value="3">3×</option></select>
+        <label><input type="checkbox" id="showPts" /> точки карты</label>
+      </p>
+      <div id="status"></div>
+      <div class="views">
+        <canvas id="cam" width="640" height="480"></canvas>
+        <canvas id="plan" width="420" height="480"></canvas>
+      </div>
+      <ul>
+        <li>План: белые линии — найденные стены, оранжевые рамки — найденная мебель, зелёное — свободный пол, жёлтая линия — путь до подарка (красный), синяя — путь камеры. Пунктир — правда симуляции.</li>
+        <li>Только синтетика. Ничего не говорит о работе на телефоне. Камера не используется, данные никуда не отправляются.</li>
+      </ul>
+    </main>
+    <script type="module" src="./src/demo-page.ts"></script>
+  </body>
+</html>

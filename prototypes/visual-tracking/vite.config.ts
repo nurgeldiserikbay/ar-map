@@ -15,7 +15,7 @@ export default defineConfig(({ mode }) => ({
     target: 'es2022',
     sourcemap: true,
     chunkSizeWarningLimit: 800,
-    // Two pages: the demo (index.html) and the device test bench (lab.html).
-    rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), lab: fileURLToPath(new URL('./lab.html', import.meta.url)) } },
+    // Pages: the phone demo (index.html), the device test bench (lab.html) and the synthetic demo without a phone (demo.html).
+    rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), lab: fileURLToPath(new URL('./lab.html', import.meta.url)), demo: fileURLToPath(new URL('./demo.html', import.meta.url)) } },
   },
 }));

@@ -1,0 +1,41 @@
+name: Map origin policy
+on:
+  pull_request:
+    paths: ['server/deploy/install-map-origin-policy.sql', 'server/db/**', 'server/src/map-origin*', '.github/workflows/map-origin-policy.yml']
+  push:
+    branches: [main]
+    paths: ['server/deploy/install-map-origin-policy.sql', 'server/db/**', 'server/src/map-origin*', '.github/workflows/map-origin-policy.yml']
+permissions:
+  contents: read
+jobs:
+  policy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: armap
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: armap
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U armap -d armap"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: armap
+      PGPASSWORD: test-only-password
+      PGDATABASE: armap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - run: bash server/deploy/migrate.sh
+      - run: |
+          psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-map-origin-policy.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-map-origin-policy.sql
+          psql -X -v ON_ERROR_STOP=1 -f server/db/test_map_origin_policy.sql
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26'
+      - run: node --test server/src/map-origin.test.mjs

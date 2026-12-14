@@ -60,6 +60,17 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  const raw=Buffer.from(await head.arrayBuffer());assert.equal(raw.toString(),JSON.stringify(draft));assert.equal(head.headers.get('x-map-sha256'),createHash('sha256').update(raw).digest('hex'));
  assert.equal((await readdir(cacheDir)).length,1);
  const cached=await call(path+'/head',owner.token);assert.equal(cached.status,200);assert.deepEqual(Buffer.from(await cached.arrayBuffer()),raw);
+ // A valid project session without membership cannot read private maps, including
+ // warm-cache and conditional requests. Never return revision metadata on denial.
+ const etag='"'+createHash('sha256').update(raw).digest('hex')+'"';
+ for(const [suffix,headers] of [['/head',{}],['/head',{'if-none-match':etag}],['/anchors',{}],['/changes',{}],['/stream',{}]]){
+  const denied=await call(path+suffix,limited.token,'GET',undefined,headers);
+  assert.equal(denied.status,403,'private map '+suffix);
+  assert.equal(denied.headers.get('etag'),null);
+  assert.equal(denied.headers.get('x-map-revision'),null);
+  assert.equal(denied.headers.get('x-map-sha256'),null);
+  assert.deepEqual(await denied.json(),{code:'ACCESS_DENIED'});
+ }
  const context={spaceId,mapId,frameId,mapRevision:published.revisionId,generation:1};
  const client=createAnchorClient({baseUrl:base,context,getToken:async()=>player.token});
  const observer=createAnchorClient({baseUrl:base,context,getToken:async()=>owner.token});
@@ -111,7 +122,8 @@ test('actual restricted PostgreSQL and HTTP: two players, map, anchor, feed, rev
  assert.deepEqual((await newObserver.resolve(stableAnchor.anchorId)).pose.t,[1,2,3]);
  assert.equal((await call(path+'/merges',player.token,'POST',merge,{'idempotency-key':'merge'})).status,409);
  assert.equal((await call('/v1/session',player.token,'DELETE')).status,204);
- assert.equal((await call(path+'/head',player.token)).status,403);
+ const revoked=await call(path+'/head',player.token,'GET',undefined,{'if-none-match':'"'+createHash('sha256').update(JSON.stringify(mergedBody)).digest('hex')+'"'});
+ assert.equal(revoked.status,403);assert.equal(revoked.headers.get('etag'),null);assert.deepEqual(await revoked.json(),{code:'ACCESS_DENIED'});
  await assert.rejects(client.resolve(anchor.anchorId),{code:'UNAUTHORIZED'});
  await assert.rejects(playerSync.refresh(),{code:'UNAUTHORIZED'});assert.deepEqual(playerSync.snapshot().anchors,[]);
 });

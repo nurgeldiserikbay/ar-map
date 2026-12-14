@@ -33,6 +33,15 @@ export interface MapBuildConfig {
   anchoredOnly: boolean;
   /** Keep at most this many keyframes (oldest dropped). */
   maxKeyframes: number;
+  /**
+   * Coarse points (σ above `fineSigmaM`, e.g. far from the marker after drift
+   * correction) are exported only where no fine point lies within
+   * `coarseGapM`: they extend the map to the rest of the room without
+   * diluting the accurate part (the draft format has no σ to weight them by).
+   * 0 = export every point up to `maxSigmaM`.
+   */
+  fineSigmaM: number;
+  coarseGapM: number;
 }
 
 export const DEFAULT_MAP_BUILD: MapBuildConfig = {
@@ -43,6 +52,8 @@ export const DEFAULT_MAP_BUILD: MapBuildConfig = {
   maxOutlierRatio: 0.3,
   anchoredOnly: true,
   maxKeyframes: 500,
+  fineSigmaM: 0.05,
+  coarseGapM: 0.5,
 };
 
 export interface BuiltLandmark {
@@ -87,7 +98,7 @@ export interface MapBuildStats {
   rejected: number;
   exported: number;
   /** Why the retained landmarks were not exported. */
-  filtered: { notAnchored: number; fewObservations: number; outliers: number; sigmaUnknown: number; sigmaTooLarge: number; outOfBounds: number };
+  filtered: { notAnchored: number; fewObservations: number; outliers: number; sigmaUnknown: number; sigmaTooLarge: number; outOfBounds: number; coarseNearFine: number };
 }
 
 export interface DraftOptions {
@@ -230,7 +241,7 @@ export class MapBuilder {
 
   /** Full local map (for the device, the bench and review); exported = landmarks passing the filters. */
   build(): LocalMap {
-    const filtered: MapBuildStats['filtered'] = { notAnchored: 0, fewObservations: 0, outliers: 0, sigmaUnknown: 0, sigmaTooLarge: 0, outOfBounds: 0 };
+    const filtered: MapBuildStats['filtered'] = { notAnchored: 0, fewObservations: 0, outliers: 0, sigmaUnknown: 0, sigmaTooLarge: 0, outOfBounds: 0, coarseNearFine: 0 };
     const landmarks: BuiltLandmark[] = [];
     const sigmaRad = this.cfg.sigmaPx / this.cfg.focalPx;
     for (const r of [...this.lms.values()].sort((a, b) => a.localId - b.localId)) {
@@ -244,13 +255,41 @@ export class MapBuilder {
       if (why) filtered[why]++;
       else landmarks.push(l);
     }
+    const kept = this.thinCoarse(landmarks, filtered);
     const keyframes = [...this.kfs.values()].sort((a, b) => a.tMs - b.tMs);
     return {
       convention: 'RH_Y_UP',
-      landmarks,
+      landmarks: kept,
       keyframes,
-      stats: { seen: this.nSeen.size, retained: this.lms.size, rejected: this.nRejected, exported: landmarks.length, filtered },
+      stats: { seen: this.nSeen.size, retained: this.lms.size, rejected: this.nRejected, exported: kept.length, filtered },
     };
+  }
+
+  /** Drop coarse points that have a fine point within coarseGapM (grid hash, O(n)). */
+  private thinCoarse(ls: BuiltLandmark[], filtered: MapBuildStats['filtered']): BuiltLandmark[] {
+    const { fineSigmaM, coarseGapM } = this.cfg;
+    if (!(coarseGapM > 0)) return ls;
+    const key = (x: number, y: number, z: number) => `${x},${y},${z}`;
+    const cell = (v: number) => Math.floor(v / coarseGapM);
+    const grid = new Map<string, Vec3[]>();
+    for (const l of ls) {
+      if (l.sigmaM! > fineSigmaM) continue;
+      const k = key(cell(l.X[0]), cell(l.X[1]), cell(l.X[2]));
+      (grid.get(k) ?? grid.set(k, []).get(k)!).push(l.X);
+    }
+    return ls.filter((l) => {
+      if (l.sigmaM! <= fineSigmaM) return true;
+      const [cx, cy, cz] = [cell(l.X[0]), cell(l.X[1]), cell(l.X[2])];
+      for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++)
+            for (const X of grid.get(key(cx + dx, cy + dy, cz + dz)) ?? [])
+              if (Math.hypot(X[0] - l.X[0], X[1] - l.X[1], X[2] - l.X[2]) < coarseGapM) {
+                filtered.coarseNearFine++;
+                return false;
+              }
+      return true;
+    });
   }
 
   /** Export to map-draft-v1. Throws when nothing passes the filters (an empty map is not a valid reference). */

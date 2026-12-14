@@ -1,6 +1,6 @@
 {
   "kind": "SYNTHETIC place print vs map relocalisation",
-  "draftBytes": 177345,
+  "draftBytes": 99081,
   "printBytes": 31072,
   "rows": [
     {
@@ -10,21 +10,21 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 0.6171568242697191
+        "medianErrCm": 0.716783799370915
       },
       "a2": {
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 0.387251367402809
+        "medianErrCm": 0.42651417761795174
       },
       "b": {
-        "firstS": 1,
-        "posed": 31,
+        "firstS": 1.1,
+        "posed": 30,
         "frames": 41,
-        "medianErrCm": 1.3066119237968556,
-        "yawErrDeg": 0.645625986580626,
-        "ms": 368.36349500001234
+        "medianErrCm": 1.1010988623214153,
+        "yawErrDeg": 0.03829072374196585,
+        "ms": 448.62718900000164
       }
     },
     {
@@ -40,15 +40,15 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 1.7802280047035035
+        "medianErrCm": 1.3298114112914732
       },
       "b": {
-        "firstS": 1.8,
-        "posed": 23,
+        "firstS": 1.6,
+        "posed": 25,
         "frames": 41,
-        "medianErrCm": 5.794203751137449,
-        "yawErrDeg": 1.8929543408423797,
-        "ms": 641.7025980000035
+        "medianErrCm": 3.344934074103477,
+        "yawErrDeg": 1.3568482425296224,
+        "ms": 562.8390369999925
       }
     },
     {
@@ -64,15 +64,15 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 1.5797852921417677
+        "medianErrCm": 1.7413086524800767
       },
       "b": {
-        "firstS": 1.8,
-        "posed": 23,
+        "firstS": 1.9,
+        "posed": 22,
         "frames": 41,
-        "medianErrCm": 5.689830625044932,
-        "yawErrDeg": 0.9357375279804501,
-        "ms": 606.2575280000456
+        "medianErrCm": 2.63053436102759,
+        "yawErrDeg": 0.534667071388867,
+        "ms": 647.716975000003
       }
     },
     {
@@ -88,7 +88,7 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 2.077419788604412
+        "medianErrCm": 2.080649273809526
       },
       "b": {
         "firstS": null,
@@ -96,7 +96,7 @@
         "frames": 41,
         "medianErrCm": null,
         "yawErrDeg": null,
-        "ms": 1363.2627879999345
+        "ms": 1411.6711589999977
       }
     },
     {
@@ -106,13 +106,13 @@
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 6.423005065726126
+        "medianErrCm": 11.970206278458594
       },
       "a2": {
         "firstS": 0,
         "posed": 41,
         "frames": 41,
-        "medianErrCm": 5.518306117340099
+        "medianErrCm": 4.906158434634803
       },
       "b": {
         "firstS": null,
@@ -120,7 +120,7 @@
         "frames": 41,
         "medianErrCm": null,
         "yawErrDeg": null,
-        "ms": 1329.802395000006
+        "ms": 1251.1663490000064
       }
     }
   ]

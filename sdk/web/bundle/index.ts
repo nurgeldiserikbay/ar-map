@@ -51,6 +51,7 @@ export {
   type PrintOptions,
   type PrintRelocOptions,
 } from '../../../prototypes/visual-tracking/src/place-print.ts';
+export { MOVER_LABELS, moverClasses, moverMask, dilateMask, onMover, stripMovers, type MoverMask } from '../../../prototypes/visual-tracking/src/movers.ts';
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
 export {

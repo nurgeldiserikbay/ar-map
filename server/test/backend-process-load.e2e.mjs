@@ -14,8 +14,10 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
  for(const [raw,user] of [[process.env.AR_MAP_TEST_API_URL,'ar_map_api_test'],[process.env.AR_MAP_TEST_IDENTITY_URL,'ar_map_identity_test']]){
   const u=new URL(raw);assert.ok(['127.0.0.1','localhost','[::1]'].includes(u.hostname));assert.equal(u.pathname,'/armap');assert.equal(u.username,user);
  }
+ const cacheMode=process.env.AR_MAP_PROCESS_LOAD_CACHE??'off';
+ assert.ok(['off','file'].includes(cacheMode));
  const identity=createDbPool(process.env.AR_MAP_TEST_IDENTITY_URL);
- const child=fork(fileURLToPath(new URL('./process-load-api.mjs',import.meta.url)),[],{stdio:['ignore','ignore','ignore','ipc'],env:{AR_MAP_PROCESS_LOAD_TEST:'1',AR_MAP_TEST_API_URL:process.env.AR_MAP_TEST_API_URL}});
+ const child=fork(fileURLToPath(new URL('./process-load-api.mjs',import.meta.url)),[],{stdio:['ignore','ignore','ignore','ipc'],env:{AR_MAP_PROCESS_LOAD_TEST:'1',AR_MAP_PROCESS_LOAD_CACHE:cacheMode,AR_MAP_TEST_API_URL:process.env.AR_MAP_TEST_API_URL}});
  let exited=false;const exitPromise=new Promise(resolve=>child.once('exit',()=>{exited=true;resolve();}));child.on('error',()=>{});
  t.after(async()=>{try{if(!exited){child.kill('SIGTERM');const timer=setTimeout(()=>child.kill('SIGKILL'),3000);try{await exitPromise;}finally{clearTimeout(timer);}}}finally{await identity.end();}});
  function command(message){return new Promise((resolve,reject)=>{
@@ -57,7 +59,7 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
   const result=await runLoad({fixture:'disposable-load-v1',url:urls[0],spaceId,mapId,generation:1,tokens:players.map(p=>p.token),rate,seconds:10,concurrency:8,timeoutMs:5000});
   const after=await command({kind:'sample'}),measurementMs=performance.now()-started;
   assert.ok(after.cpu.user>=before.cpu.user&&after.cpu.system>=before.cpu.system);
-  const report={result,api:{before:before.memory,after:after.memory,cpuUserMicros:after.cpu.user-before.cpu.user,cpuSystemMicros:after.cpu.system-before.cpu.system,measurementMs}};
+  const report={cacheMode,result,api:{before:before.memory,after:after.memory,cpuUserMicros:after.cpu.user-before.cpu.user,cpuSystemMicros:after.cpu.system-before.cpu.system,measurementMs}};
   t.diagnostic('AR_MAP_PROCESS_LOAD_STEP '+JSON.stringify(report));
   reports.push(report);
   assert.equal(result.scheduled,rate*10);assert.equal(result.failed,0);assert.equal(result.dropped,0);assert.equal(result.success,rate*10);

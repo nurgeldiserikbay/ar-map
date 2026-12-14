@@ -7,6 +7,10 @@ on:
 jobs:
   postgres:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        cache: ['off', 'file']
     services:
       postgres:
         image: postgres:16
@@ -76,5 +80,6 @@ jobs:
       - run: node --test server/test/backend-process-load.e2e.mjs
         env:
           AR_MAP_PROCESS_LOAD_TEST: '1'
+          AR_MAP_PROCESS_LOAD_CACHE: ${{ matrix.cache }}
           AR_MAP_TEST_API_URL: postgresql://ar_map_api_test:ci-api-only-password@127.0.0.1:5432/armap
           AR_MAP_TEST_IDENTITY_URL: postgresql://ar_map_identity_test:ci-identity-only-password@127.0.0.1:5432/armap

@@ -57,9 +57,9 @@ test('CORS: explicit allowlist, no credentials, preflight checked before auth',a
  r=await fetch(base+'/v1/spaces/s/maps/m/head',{headers:{authorization,origin:'https://evil.example'}});
  assert.equal(r.headers.get('access-control-allow-origin'),null);
 });
-test('stream slot is taken only after the first page is authorized',async t=>{
+test('pending stream authorization reserves capacity and releases it on denial',async t=>{
  const slow='Bearer '+'s'.repeat(43),slowKey=createHash('sha256').update('s'.repeat(43)).digest('hex');
- let release,entered;const gate=new Promise(r=>release=r),waiting=new Promise(r=>entered=r);
+ let release,entered;const gate=new Promise(r=>release=r),waiting=new Promise(r=>entered=r);t.after(()=>release());
  const feed={status:'ok',mapRevision:'r1',frameId:'f',generation:'1',cursor:'0',events:[],hasMore:false};
  const base=await listen(t,{streamOptions:{maxStreams:1,maxPerToken:1,pollMs:10,lifetimeMs:2000},db:{query:async(sql,p)=>{
   if(p[0]===slowKey){entered();await gate;throw Object.assign(Error('private'),{code:'42501'})}
@@ -67,10 +67,11 @@ test('stream slot is taken only after the first page is authorized',async t=>{
  }}});
  const url=base+'/v1/spaces/s/maps/m/stream?generation=1&cursor=0';
  const denied=fetch(url,{headers:{authorization:slow}});await waiting;
- const ok=await fetch(url,{headers:{authorization}});assert.equal(ok.status,200); // pending unauthorized request holds no slot
- const reader=ok.body.getReader();await reader.read();
- release();assert.equal((await denied).status,403);
- await reader.cancel();
+ try{
+  const busy=await fetch(url,{headers:{authorization}});assert.equal(busy.status,503);await busy.arrayBuffer();
+ }finally{release();const response=await denied;assert.equal(response.status,403);await response.arrayBuffer();}
+ const ok=await fetch(url,{headers:{authorization}});assert.equal(ok.status,200);
+ const reader=ok.body.getReader();await reader.read();await reader.cancel();
 });
 test('map head supports ETag/If-None-Match without reading the body',async t=>{
  const body=Buffer.from('{"x":1}'),d=createHash('sha256').update(body).digest('hex');const seen=[];

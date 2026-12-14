@@ -29,6 +29,7 @@ export {
 export { buildNavGrid, canStand, findPath, lineWalkable, type NavGrid, type NavOptions, type NavPath } from '../../../prototypes/visual-tracking/src/room-nav.ts';
 export { roomChanges, type RoomChange, type RoomChanges } from '../../../prototypes/visual-tracking/src/room-changes.ts';
 export { roomOccluderMesh, type OccluderMesh, type OccluderOptions } from '../../../prototypes/visual-tracking/src/room-occluder.ts';
+export { HandOcclusion, maskBlobs, blobDepths, pickOccluders, paintMask, foregroundClasses, categoryToMask, occluderCard, type MaskBlob, type HandOcclusionOptions, type HandOcclusionFrame, type OccluderCard } from '../../../prototypes/visual-tracking/src/hand-occluder.ts';
 export { roomColliders, insideBox, type BoxCollider, type ColliderOptions } from '../../../prototypes/visual-tracking/src/room-colliders.ts';
 export {
   scanCoverage,
@@ -54,6 +55,7 @@ export {
 export { MOVER_LABELS, moverClasses, moverMask, dilateMask, onMover, stripMovers, type MoverMask } from '../../../prototypes/visual-tracking/src/movers.ts';
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
+export { LightEstimator, type LightEstimate, type LightEstimateOptions } from '../../../prototypes/visual-tracking/src/light-estimate.ts';
 export {
   alignMapToEnu,
   enuFromMap,

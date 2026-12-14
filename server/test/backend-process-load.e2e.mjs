@@ -40,14 +40,15 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
   const r=await request(replica,path,token,method,body,extra);assert.equal(r.status,status,method+' '+path);return r.body;
  }
  const owner=await issueVerifiedSession({db:identity,principal:{projectId:'process-load-e2e',actorId:'process-owner'}});
- const players=await Promise.all(Array.from({length:64},(_,i)=>issueVerifiedSession({db:identity,principal:{projectId:'process-load-e2e',actorId:'process-player-'+i}})));
+ const players=await Promise.all(Array.from({length:48},(_,i)=>issueVerifiedSession({db:identity,principal:{projectId:'process-load-e2e',actorId:'process-player-'+i}})));
  const {spaceId}=await checked(0,'/v1/spaces',owner.token,'POST',{scope:'home'},201),root='/v1/spaces/'+spaceId;
- for(let i=0;i<64;i++)await checked(0,root+'/members/process-player-'+i,owner.token,'PUT',{role:'contributor'},200);
+ for(let i=0;i<48;i++)await checked(0,root+'/members/process-player-'+i,owner.token,'PUT',{role:'contributor'},200);
  const {mapId,frameId}=await checked(0,root+'/maps',owner.token,'POST',{},201),path=root+'/maps/'+mapId;
  const draft={schema:1,spaceId,mapId,baseRevision:null,frameId,convention:'RH_Y_UP',producer:'device',descriptorAlgorithm:null,landmarks:Array.from({length:10000},(_,i)=>({id:'p'+i,position:[i%100,Math.floor(i/100),0],descriptor:null,observations:2}))};
  const receipt=await checked(0,path+'/drafts',players[0].token,'POST',draft,202,{'idempotency-key':'load-map','x-map-generation':'0'});
  await checked(0,path+'/review',owner.token,'POST',{candidateId:receipt.candidateId,accept:true},200);
  const published=await checked(0,path+'/publish',owner.token,'POST',{candidateId:receipt.candidateId,expectedRevision:null,expectedGeneration:0},200);
+ // 48 membership writes plus space/map creation and review/publish fit the owner's 60/min budget.
  // Three bounded steps, each below the per-actor and per-peer budgets.
  // Total 1050 requests, 30 seconds of scheduled traffic, no automatic retries.
  const reports=[];

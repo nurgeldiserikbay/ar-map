@@ -51,9 +51,10 @@ function build() {
   // Round-trip through the stored form so both sides start from the same numbers.
   const kfs = keyframes().map(out);
   const asRt = (v: { R: number[]; c: number[] }): Rt => {
-    const R = v.R as Rt['R'];
+    const R = v.R;
     const c = v.c;
-    return { R, t: [-(R[0] * c[0]! + R[1] * c[1]! + R[2] * c[2]!), -(R[3] * c[0]! + R[4] * c[1]! + R[5] * c[2]!), -(R[6] * c[0]! + R[7] * c[1]! + R[8] * c[2]!)] };
+    const row = (i: number) => -(R[3 * i]! * c[0]! + R[3 * i + 1]! * c[1]! + R[3 * i + 2]! * c[2]!);
+    return { R: R as Rt['R'], t: [row(0), row(1), row(2)] };
   };
   const kfRt = kfs.map(asRt);
   const half = scanCoverage(kfRt.slice(0, 8), pts);

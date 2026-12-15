@@ -11,6 +11,8 @@
   <ItemGroup>
     <Compile Include="../com.armap.sdk/Runtime/Core/**/*.cs" />
     <Compile Include="*.cs" />
+    <!-- Engine-free tests that also run inside Unity (package Tests/Editor/Core). -->
+    <Compile Include="../com.armap.sdk/Tests/Editor/Core/*.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using ArMap.Sdk;
 using NUnit.Framework;
 
@@ -144,10 +145,12 @@ namespace ArMap.Sdk.CoreTests
 
         /// <summary>The gyroscope path end to end (plumbing, bias learning); the accuracy gain is measured on the replays.</summary>
         [Test]
-        public void GyroscopeAidedTurn()
+        public void GyroscopeAidedTurn() => Turn(null);
+
+        private static void Turn(ArfrRecorder recorder)
         {
             Assert.That(NativeTracker.SupportsGyro, Is.True);
-            using var src = new NativeTrackingSource(MarkerId, Size, W, H);
+            using var src = new NativeTrackingSource(MarkerId, Size, W, H) { Recorder = recorder };
             src.EnableImu(NativeTracker.CameraFromDevice(0));
             const double pitch = -1.0;
             Func<double, double> yawAt = t => 0.1 + (t < 2 ? 0 : 0.35 * Math.Sin((t - 2) * 2.5));
@@ -175,6 +178,97 @@ namespace ArMap.Sdk.CoreTests
             TestContext.WriteLine($"gyro turn: worst camera position error {worst * 100:F2} cm");
             Assert.That(worst, Is.LessThan(0.03));
         }
+
+        /// <summary>
+        /// A device recording (frames, markers, IMU, answers) read back and pushed through a fresh tracker gives the very
+        /// same poses: the file holds everything the tracker got. The file is kept for core/tools/tracker_replay
+        /// (printed path) and removed otherwise.
+        /// </summary>
+        [Test]
+        public void RecordingReplaysToTheSamePoses()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "armap-test-turn.arfr");
+            using (var rec = new ArfrRecorder(System.IO.File.Create(path), "unit turn"))
+            {
+                Turn(rec);
+                Assert.That(rec.Frames, Is.EqualTo(90));
+                Assert.That(rec.Full, Is.False);
+            }
+            TestContext.WriteLine("recording: " + path);
+            var b = System.IO.File.ReadAllBytes(path);
+            Assert.That(System.Text.Encoding.ASCII.GetString(b, 0, 6), Is.EqualTo("ARFR2\n"));
+            int jl = BitConverter.ToInt32(b, 6);
+            string head = System.Text.Encoding.UTF8.GetString(b, 10, jl);
+            using var doc = System.Text.Json.JsonDocument.Parse(head);
+            var h = doc.RootElement;
+            Assert.That(h.GetProperty("scenario").GetString(), Is.EqualTo("unitturn"));
+            Assert.That(h.GetProperty("groundTruth").GetBoolean(), Is.False);
+            Assert.That(h.GetProperty("frames").GetInt32(), Is.EqualTo(90));
+            Assert.That(h.GetProperty("width").GetInt32(), Is.EqualTo(W));
+            var cfd = h.GetProperty("imu").GetProperty("cameraFromDevice").EnumerateArray().Select(x => x.GetDouble()).ToArray();
+            var k = h.GetProperty("K");
+            var kk = new CameraIntrinsics(k.GetProperty("fx").GetDouble(), k.GetProperty("fy").GetDouble(), k.GetProperty("cx").GetDouble(), k.GetProperty("cy").GetDouble(), W, H);
+
+            using var t = new NativeTracker(h.GetProperty("markerId").GetInt32(), h.GetProperty("markerSizeM").GetDouble(), W, H);
+            t.EnableImu(cfd, (long)Math.Round(h.GetProperty("imu").GetProperty("offsetMs").GetDouble() * 1000));
+            int pos = 10 + jl, imuTotal = 0;
+            double D() { double v = BitConverter.ToDouble(b, pos); pos += 8; return v; }
+            for (int f = 0; f < 90; f++)
+            {
+                long us = (long)Math.Round(D() * 1000);
+                for (int i = 0; i < 12; i++) Assert.That(D(), Is.EqualTo(0.0), "no ground truth");
+                bool ran = b[pos++] == 1;
+                int nm = BitConverter.ToInt32(b, pos); pos += 4;
+                var markers = new System.Collections.Generic.List<ArucoMarker>();
+                for (int m = 0; m < nm; m++)
+                {
+                    int id = BitConverter.ToInt32(b, pos); pos += 4;
+                    var c = new Px[4];
+                    for (int q = 0; q < 4; q++) { double x = D(); c[q] = new Px(x, D()); }
+                    markers.Add(new ArucoMarker(id, c, 0));
+                }
+                int ni = BitConverter.ToInt32(b, pos); pos += 4;
+                var imu = new System.Collections.Generic.List<ImuReading>();
+                for (int i = 0; i < ni; i++)
+                {
+                    long ius = (long)Math.Round(D() * 1000);
+                    var g = new V3(D(), D(), D());
+                    imu.Add(new ImuReading(ius, g, new V3(D(), D(), D())));
+                }
+                imuTotal += ni;
+                t.PushImu(imu);
+                var grey = new byte[W * H];
+                Array.Copy(b, pos, grey, 0, grey.Length);
+                pos += grey.Length;
+                bool posed = b[pos++] == 1;
+                int state = b[pos++];
+                var rec = new double[12];
+                for (int i = 0; i < 12; i++) rec[i] = D();
+                var r = t.Push(us, grey, W, H, W, kk, ran ? markers : null);
+                Assert.That(r.HasPose, Is.EqualTo(posed), $"frame {f}");
+                Assert.That((int)r.State, Is.EqualTo(state), $"frame {f}");
+                Assert.That(ArfrRecorder.CamFromMapCv(r.MapFromCamera), Is.EqualTo(rec), $"frame {f}: same pose");
+            }
+            Assert.That(pos, Is.EqualTo(b.Length), "nothing after the last frame");
+            Assert.That(imuTotal, Is.GreaterThan(800), "the IMU stream is in the file");
+            if (Environment.GetEnvironmentVariable("AR_MAP_KEEP_RECORDING") == null) System.IO.File.Delete(path);
+        }
+
+        [Test]
+        public void RecorderNeedsASeekableStreamAndStopsAtTheLimit()
+        {
+            Assert.Throws<ArgumentException>(() => new ArfrRecorder(new NonSeekable()));
+            using var ms = new System.IO.MemoryStream();
+            using (var rec = new ArfrRecorder(ms, "small", maxBytes: 200_000))
+            {
+                using var src = new NativeTrackingSource(MarkerId, Size, W, H) { Recorder = rec };
+                for (int i = 0; i < 5; i++) src.Step(i * 50, Render(new V3(0, 0.9, 0.55), 0.1, -1.0, true), W, H, K);
+                Assert.That(rec.Frames, Is.EqualTo(2), "two 77 KB frames fit under 200 KB");
+                Assert.That(rec.Full, Is.True);
+            }
+        }
+
+        private sealed class NonSeekable : System.IO.MemoryStream { public override bool CanSeek => false; }
 
         [Test]
         public void ImuInputIsChecked()

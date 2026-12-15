@@ -239,6 +239,18 @@ room-loop 6,6 → 4,4 см, interruption 1,7 → 1,1 см; walk-3m 3,85 → 4,13
 гироскопа 7,89 → 7,86 см. Вместе с гироскопом в BA (PR 205) room-scan 7,54 → 5,79 см. twin-walls не меняется:
 петля там так и не находится.
 
+## Запись с телефона и разбор на компьютере
+
+Чтобы улучшать трекер на настоящих данных (twin-walls, масштаб по акселерометру), запись с телефона прогоняется тем же
+`tracker_replay`, что и синтетика. Unity: `ArMapNativeCamera.StartRecording()` → пройти по комнате → `StopRecording()`;
+файл `armap-ДАТА.arfr` в `Application.persistentDataPath` (Android: `adb pull /sdcard/Android/data/<пакет>/files/`).
+Формат ARFR2 (`prototypes/visual-tracking/bench/export-frames.ts`), в заголовке `"device":true,"groundTruth":false`;
+вместо истинной позы нули, в слоте эталона — ответ трекера на телефоне. `tracker_replay` в этом режиме печатает покрытие,
+состояния, время кадра на этой машине и расстояние до ответа телефона (одна и та же сборка → 0, тест
+`NativeTrackingSourceTests.RecordingReplaysToTheSamePoses` проверяет это побайтно). Без истинной позы точность
+меряется по маркеру: начать и закончить запись, глядя на маркер (ошибка возврата = сдвиг позы по карте относительно позы
+по маркеру).
+
 ## Дальше (после проверки заголовка)
 
 1. Компонент Unity поверх `NativeTracker` (обёртка C# и сборка Android arm64-v8a уже есть: #189, #190).

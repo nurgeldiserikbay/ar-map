@@ -6,6 +6,8 @@
 // jsCos), so the results are the same numbers as the TypeScript, not just close.
 #include "ar_map/vision.h"
 
+#include "vision_internal.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -529,6 +531,72 @@ void accumulate(const Pnp& P, const double* T, double gate, double huber, double
 
 }  // namespace
 
+namespace ar_map_internal {
+
+ar_status pnp_refine(const double* K, uint32_t n, const double* X, const double* p, const double* wt, const double* init,
+                     const double* opts, double* T_out, uint8_t* inliers, double* H_out, double* stats, double* depths) {
+  if (!K || !init || !opts || !T_out || !H_out || !stats || !depths || (n && (!X || !p || !wt || !inliers))) return AR_INVALID;
+  const Pnp P{K, static_cast<int>(n), X, p, wt};
+  const int iters = static_cast<int>(opts[0]);
+  const double huber = opts[1];
+  const double inlierPx = opts[2];
+  double T[12];
+  std::memcpy(T, init, sizeof T);
+  double H[36], g[6];
+  double gate = kInf;
+  for (int it = 0; it < iters; it++) {
+    if (it == 3) gate = std::max(4 * inlierPx, 8.0);
+    accumulate(P, T, gate, huber, H, g);
+    double Hd[36], ng[6], d[6];
+    std::memcpy(Hd, H, sizeof Hd);
+    for (int i = 0; i < 6; i++) Hd[i * 7] = Hd[i * 7] * (1 + 1e-6) + 1e-9;
+    for (int i = 0; i < 6; i++) ng[i] = -g[i];
+    if (!solveSPD6(Hd, ng, d)) break;
+    double dR[9], R2[9], t2[3];
+    expSO3(d, dR);
+    mmul(dR, T, R2);
+    orthonormalize(R2, T);
+    mvec(dR, T + 9, t2);
+    T[9] = t2[0] + d[3];
+    T[10] = t2[1] + d[4];
+    T[11] = t2[2] + d[5];
+    if (hypot3(d[0], d[1], d[2]) < 1e-7 && hypot3(d[3], d[4], d[5]) < 1e-7) break;
+  }
+  // Inliers, RMS and the median depth.
+  double se = 0;
+  int cnt = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    double ex, ey, x[3];
+    const bool in = residual(P, T, static_cast<int>(i), ex, ey, x) && hypot2(ex, ey) <= inlierPx;
+    inliers[i] = in ? 1 : 0;
+    if (!in) continue;
+    se += ex * ex + ey * ey;
+    depths[cnt++] = x[2];
+  }
+  accumulate(P, T, inlierPx, huber, H, g);
+  double conditioning = 0, relStd = kInf;
+  if (cnt >= 3) {
+    std::sort(depths, depths + cnt);
+    const double zm = depths[cnt >> 1];
+    const double S[6] = {1, 1, 1, zm, zm, zm};
+    double Hn[36];
+    for (int i = 0; i < 6; i++)
+      for (int j = 0; j < 6; j++) Hn[i * 6 + j] = (H[i * 6 + j] / (S[i] * S[j])) * (1.0 / cnt / (K[0] * K[0]));
+    const double e = minEigen6(Hn);
+    conditioning = std::isnan(e) ? e : std::max(0.0, e);
+    relStd = conditioning > 0 ? 1 / (K[0] * std::sqrt(conditioning * cnt)) : kInf;
+  }
+  std::memcpy(T_out, T, sizeof T);
+  std::memcpy(H_out, H, sizeof H);
+  stats[0] = cnt;
+  stats[1] = cnt ? std::sqrt(se / cnt) : kInf;
+  stats[2] = conditioning;
+  stats[3] = relStd;
+  return AR_OK;
+}
+
+}  // namespace ar_map_internal
+
 extern "C" {
 
 ar_status ar_klt_track(const float* prev, const int32_t* prev_dims, uint32_t prev_levels, const float* next,
@@ -698,66 +766,11 @@ ar_status ar_corners_detect(const float* gd, int32_t w, int32_t h, const double*
 ar_status ar_pnp_refine(const double* K, uint32_t n, const double* X, const double* p, const double* wt, const double* init,
                         const double* opts, double* T_out, uint8_t* inliers, double* H_out, double* stats) {
   if (!K || !init || !opts || !T_out || !H_out || !stats || (n && (!X || !p || !wt || !inliers))) return AR_INVALID;
-  const Pnp P{K, static_cast<int>(n), X, p, wt};
-  const int iters = static_cast<int>(opts[0]);
-  const double huber = opts[1];
-  const double inlierPx = opts[2];
-  double T[12];
-  std::memcpy(T, init, sizeof T);
-  double H[36], g[6];
-  double gate = kInf;
-  for (int it = 0; it < iters; it++) {
-    if (it == 3) gate = std::max(4 * inlierPx, 8.0);
-    accumulate(P, T, gate, huber, H, g);
-    double Hd[36], ng[6], d[6];
-    std::memcpy(Hd, H, sizeof Hd);
-    for (int i = 0; i < 6; i++) Hd[i * 7] = Hd[i * 7] * (1 + 1e-6) + 1e-9;
-    for (int i = 0; i < 6; i++) ng[i] = -g[i];
-    if (!solveSPD6(Hd, ng, d)) break;
-    double dR[9], R2[9], t2[3];
-    expSO3(d, dR);
-    mmul(dR, T, R2);
-    orthonormalize(R2, T);
-    mvec(dR, T + 9, t2);
-    T[9] = t2[0] + d[3];
-    T[10] = t2[1] + d[4];
-    T[11] = t2[2] + d[5];
-    if (hypot3(d[0], d[1], d[2]) < 1e-7 && hypot3(d[3], d[4], d[5]) < 1e-7) break;
-  }
-  // Inliers, RMS and the median depth.
   double* depths = static_cast<double*>(std::malloc(sizeof(double) * (n ? n : 1)));
   if (!depths) return AR_RANGE;
-  double se = 0;
-  int cnt = 0;
-  for (uint32_t i = 0; i < n; i++) {
-    double ex, ey, x[3];
-    const bool in = residual(P, T, static_cast<int>(i), ex, ey, x) && hypot2(ex, ey) <= inlierPx;
-    inliers[i] = in ? 1 : 0;
-    if (!in) continue;
-    se += ex * ex + ey * ey;
-    depths[cnt++] = x[2];
-  }
-  accumulate(P, T, inlierPx, huber, H, g);
-  double conditioning = 0, relStd = kInf;
-  if (cnt >= 3) {
-    std::sort(depths, depths + cnt);
-    const double zm = depths[cnt >> 1];
-    const double S[6] = {1, 1, 1, zm, zm, zm};
-    double Hn[36];
-    for (int i = 0; i < 6; i++)
-      for (int j = 0; j < 6; j++) Hn[i * 6 + j] = (H[i * 6 + j] / (S[i] * S[j])) * (1.0 / cnt / (K[0] * K[0]));
-    const double e = minEigen6(Hn);
-    conditioning = std::isnan(e) ? e : std::max(0.0, e);
-    relStd = conditioning > 0 ? 1 / (K[0] * std::sqrt(conditioning * cnt)) : kInf;
-  }
+  const ar_status s = ar_map_internal::pnp_refine(K, n, X, p, wt, init, opts, T_out, inliers, H_out, stats, depths);
   std::free(depths);
-  std::memcpy(T_out, T, sizeof T);
-  std::memcpy(H_out, H, sizeof H);
-  stats[0] = cnt;
-  stats[1] = cnt ? std::sqrt(se / cnt) : kInf;
-  stats[2] = conditioning;
-  stats[3] = relStd;
-  return AR_OK;
+  return s;
 }
 
 }  // extern "C"

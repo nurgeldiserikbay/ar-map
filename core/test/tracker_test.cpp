@@ -1,0 +1,483 @@
+// Native checks of the tracker handle (ar_map/tracker.h), phase 1: lifecycle,
+// input validation (outputs and state unchanged on failure), timestamps,
+// reset, independent handles, and the marker pose on exact projections.
+#include "ar_map/tracker.h"
+
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <vector>
+
+// Allocation check: on glibc without sanitizers this executable interposes malloc and friends and counts calls
+// while a flag is set. push_frame must not allocate (tracker.h). Elsewhere the check is skipped (and says so).
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#if defined(__has_feature)
+#if !__has_feature(address_sanitizer) && !__has_feature(memory_sanitizer) && !__has_feature(thread_sanitizer)
+#define AR_COUNT_ALLOCS 1
+#endif
+#else
+#define AR_COUNT_ALLOCS 1
+#endif
+#endif
+
+#ifdef AR_COUNT_ALLOCS
+extern "C" void* __libc_malloc(size_t);
+extern "C" void* __libc_calloc(size_t, size_t);
+extern "C" void* __libc_realloc(void*, size_t);
+extern "C" void* __libc_memalign(size_t, size_t);
+static bool g_counting = false;
+static long g_allocs = 0;
+extern "C" void* malloc(size_t n) {
+  if (g_counting) g_allocs++;
+  return __libc_malloc(n);
+}
+extern "C" void* calloc(size_t a, size_t b) {
+  if (g_counting) g_allocs++;
+  return __libc_calloc(a, b);
+}
+extern "C" void* realloc(void* p, size_t n) {
+  if (g_counting) g_allocs++;
+  return __libc_realloc(p, n);
+}
+extern "C" void* memalign(size_t a, size_t n) {
+  if (g_counting) g_allocs++;
+  return __libc_memalign(a, n);
+}
+#endif
+
+namespace {
+void check(bool b, const char* what) {
+  if (!b) {
+    std::cerr << "tracker: " << what << "\n";
+    std::exit(1);
+  }
+}
+
+ar_tracker_config_v1 config() {
+  ar_tracker_config_v1 c{};
+  c.struct_size = sizeof c;
+  c.version = 1;
+  c.marker_id = 7;
+  c.max_width = 640;
+  c.max_height = 480;
+  c.max_markers = 8;
+  c.marker_size_m = 0.15;
+  return c;
+}
+
+struct Cam {
+  double pos[3];  // map
+  double yaw;     // about map +Y, radians (0: looking along -Z)
+  double pitch;   // about camera +X (negative: looking down)
+};
+
+// map_from_camera rotation (graphics axes) as a row-major matrix: R = Ry(yaw) · Rx(pitch).
+void rot(const Cam& c, double R[9]) {
+  const double cy = std::cos(c.yaw), sy = std::sin(c.yaw), cp = std::cos(c.pitch), sp = std::sin(c.pitch);
+  const double Ry[9] = {cy, 0, sy, 0, 1, 0, -sy, 0, cy};
+  const double Rx[9] = {1, 0, 0, 0, cp, -sp, 0, sp, cp};
+  for (int r = 0; r < 3; r++)
+    for (int k = 0; k < 3; k++) {
+      R[r * 3 + k] = 0;
+      for (int j = 0; j < 3; j++) R[r * 3 + k] += Ry[r * 3 + j] * Rx[j * 3 + k];
+    }
+}
+
+// Marker corners (map: TL, TR, BR, BL at y = 0) projected through the camera, pixels.
+ar_tracker_marker_v1 seen(int id, const Cam& c, double fx, double cx, double cy, double size = 0.15) {
+  const double h = size / 2;
+  const double X[4][3] = {{-h, 0, -h}, {h, 0, -h}, {h, 0, h}, {-h, 0, h}};
+  double R[9];
+  rot(c, R);
+  ar_tracker_marker_v1 m{};
+  m.id = id;
+  for (int i = 0; i < 4; i++) {
+    const double d[3] = {X[i][0] - c.pos[0], X[i][1] - c.pos[1], X[i][2] - c.pos[2]};
+    // camera (graphics) = Rᵀ d; CV = (x, -y, -z)
+    const double gx = R[0] * d[0] + R[3] * d[1] + R[6] * d[2];
+    const double gy = R[1] * d[0] + R[4] * d[1] + R[7] * d[2];
+    const double gz = R[2] * d[0] + R[5] * d[1] + R[8] * d[2];
+    m.corners[2 * i] = fx * gx / -gz + cx;
+    m.corners[2 * i + 1] = fx * -gy / -gz + cy;
+  }
+  return m;
+}
+
+struct Frame {
+  std::vector<uint8_t> px;
+  std::vector<ar_tracker_marker_v1> markers;
+  ar_tracker_frame_v1 f{};
+  Frame(int64_t t, uint32_t w = 320, uint32_t h = 240) : px(static_cast<size_t>(w) * h, 128) {
+    f.struct_size = sizeof f;
+    f.version = 1;
+    f.timestamp_us = t;
+    f.format = AR_PIXEL_GRAY8;
+    f.width = w;
+    f.height = h;
+    f.stride_bytes = w;
+    f.data_len = px.size();
+    f.data = px.data();
+    f.fx = f.fy = 300;
+    f.cx = w / 2.0;
+    f.cy = h / 2.0;
+    f.markers_detected = 1;
+  }
+  ar_tracker_frame_v1* with(std::vector<ar_tracker_marker_v1> m) {
+    markers = std::move(m);
+    f.marker_count = static_cast<uint32_t>(markers.size());
+    f.markers = markers.empty() ? nullptr : markers.data();
+    return &f;
+  }
+};
+
+ar_tracker_result_v1 result() {
+  ar_tracker_result_v1 r;
+  std::memset(&r, 0xAB, sizeof r);  // sentinel: must stay untouched on failure
+  r.struct_size = sizeof r;
+  r.version = 1;
+  return r;
+}
+
+bool same(const ar_tracker_result_v1& a, const ar_tracker_result_v1& b) { return std::memcmp(&a, &b, sizeof a) == 0; }
+
+const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
+
+void lifecycle() {
+  check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
+  check(ar_tracker_capabilities() == AR_TRACKER_CAP_MARKER_POSE, "capabilities: marker pose only");
+  ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
+  auto c = config();
+  check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");
+  check(ar_tracker_create(&c, nullptr) == AR_INVALID, "null out");
+  auto bad = c;
+  bad.struct_size = sizeof c - 8;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "struct size");
+  bad = c; bad.version = 2;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "version");
+  bad = c; bad.marker_id = 250;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "marker id");
+  bad = c; bad.marker_size_m = 0;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "marker size");
+  bad = c; bad.marker_size_m = NAN;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "marker size nan");
+  bad = c; bad.max_width = 8192;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "max width");
+  bad = c; bad.max_markers = 0;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "max markers");
+  bad = c; bad.flags = 1;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "flags reserved");
+  check(t == reinterpret_cast<ar_tracker*>(0x1), "out unchanged after failures");
+  check(ar_tracker_create(&c, &t) == AR_OK && t != nullptr, "create");
+  check(ar_tracker_reset(nullptr) == AR_INVALID, "reset null");
+  ar_tracker_destroy(t);
+  ar_tracker_destroy(nullptr);  // no-op
+}
+
+void invalid_frames() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  Frame ok(1000);
+  auto r = result();
+  auto before = r;
+  struct Case {
+    const char* what;
+    void (*edit)(ar_tracker_frame_v1&);
+  };
+  const Case cases[] = {
+      {"frame struct size", [](ar_tracker_frame_v1& f) { f.struct_size -= 8; }},
+      {"frame version", [](ar_tracker_frame_v1& f) { f.version = 0; }},
+      {"format", [](ar_tracker_frame_v1& f) { f.format = 2; }},
+      {"null data", [](ar_tracker_frame_v1& f) { f.data = nullptr; }},
+      {"too wide", [](ar_tracker_frame_v1& f) { f.width = 641; f.stride_bytes = 641; }},
+      {"too small", [](ar_tracker_frame_v1& f) { f.width = 8; }},
+      {"stride < width", [](ar_tracker_frame_v1& f) { f.stride_bytes = f.width - 1; }},
+      {"short buffer", [](ar_tracker_frame_v1& f) { f.data_len -= 1; }},
+      {"stride overflow vs length", [](ar_tracker_frame_v1& f) { f.stride_bytes = 0xFFFFFFFFu; }},
+      {"fx <= 0", [](ar_tracker_frame_v1& f) { f.fx = 0; }},
+      {"cy nan", [](ar_tracker_frame_v1& f) { f.cy = NAN; }},
+      {"markers_detected 2", [](ar_tracker_frame_v1& f) { f.markers_detected = 2; }},
+      {"markers without detector", [](ar_tracker_frame_v1& f) { f.markers_detected = 0; }},
+      {"too many markers", [](ar_tracker_frame_v1& f) { f.marker_count = 9; }},
+      {"null markers", [](ar_tracker_frame_v1& f) { f.markers = nullptr; }},
+  };
+  for (const auto& k : cases) {
+    Frame fr(1000);
+    auto* f = fr.with({seen(7, kCam, 300, 160, 120)});
+    k.edit(*f);
+    check(ar_tracker_push_frame(t, f, &r) == AR_INVALID, k.what);
+    check(same(r, before), k.what);
+  }
+  {
+    Frame fr(1000);
+    auto* f = fr.with({seen(7, kCam, 300, 160, 120)});
+    f->markers = fr.markers.data();
+    fr.markers[0].corners[3] = INFINITY;
+    check(ar_tracker_push_frame(t, f, &r) == AR_INVALID && same(r, before), "corner inf");
+  }
+  {
+    auto bad = r;
+    bad.struct_size = 4;
+    check(ar_tracker_push_frame(t, ok.with({}), &bad) == AR_INVALID, "result struct size");
+    check(ar_tracker_push_frame(nullptr, ok.with({}), &r) == AR_INVALID && same(r, before), "null tracker");
+    check(ar_tracker_push_frame(t, nullptr, &r) == AR_INVALID && same(r, before), "null frame");
+    check(ar_tracker_push_frame(t, ok.with({}), nullptr) == AR_INVALID, "null result");
+  }
+  // Padded rows: stride > width with the exact minimal length is fine.
+  {
+    Frame fr(1000, 320, 240);
+    fr.f.stride_bytes = 336;
+    fr.px.assign(static_cast<size_t>(336) * 239 + 320, 128);
+    fr.f.data = fr.px.data();
+    fr.f.data_len = fr.px.size();
+    check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK, "padded stride");
+  }
+  ar_tracker_destroy(t);
+}
+
+double dist(const ar_vec3& a, const double b[3]) { return std::sqrt((a.x - b[0]) * (a.x - b[0]) + (a.y - b[1]) * (a.y - b[1]) + (a.z - b[2]) * (a.z - b[2])); }
+
+// Angle between the result's rotation and the camera's, radians.
+double angle(const ar_quat& q, const Cam& c) {
+  double R[9];
+  rot(c, R);
+  const double x = q.x, y = q.y, z = q.z, w = q.w;
+  const double Q[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+                       2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+                       2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)};
+  double tr = 0;
+  for (int i = 0; i < 3; i++)
+    for (int k = 0; k < 3; k++) tr += Q[k * 3 + i] * R[k * 3 + i];
+  return std::acos(std::fmin(1, std::fmax(-1, (tr - 1) / 2)));
+}
+
+void marker_pose_and_states() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  // Before any marker: initializing, no pose.
+  Frame f0(1000);
+  check(ar_tracker_push_frame(t, f0.with({}), &r) == AR_OK, "empty frame");
+  check(r.state == AR_TRACK_INITIALIZING && r.pose_valid == 0 && r.source == AR_POSE_NONE, "initializing");
+  check(r.reproj_rms_px < 0 && r.position_std_m < 0 && r.rotation_std_rad < 0, "unknown is negative");
+  check(r.map_from_camera.q.w == 1 && r.map_from_camera.t.x == 0, "no pose = identity placeholder");
+  // Another id only: still nothing.
+  Frame f1(2000);
+  check(ar_tracker_push_frame(t, f1.with({seen(3, kCam, 300, 160, 120)}), &r) == AR_OK && r.state == AR_TRACK_INITIALIZING, "other id");
+  // The defining marker: exact pose.
+  Frame f2(3000);
+  check(ar_tracker_push_frame(t, f2.with({seen(3, kCam, 300, 160, 120), seen(7, kCam, 300, 160, 120)}), &r) == AR_OK, "marker frame");
+  check(r.state == AR_TRACK_TRACKING && r.pose_valid == 1 && r.source == AR_POSE_MARKER && r.marker_used == 1, "tracking");
+  check(r.timestamp_us == 3000 && r.inliers == 4, "timestamp, inliers");
+  check(dist(r.map_from_camera.t, kCam.pos) < 1e-7, "position");
+  check(angle(r.map_from_camera.q, kCam) < 1e-7, "rotation");
+  check(r.reproj_rms_px >= 0 && r.reproj_rms_px < 1e-6, "rms");
+  // Same timestamp again: invalid, state unchanged (next valid frame still continues from 3000).
+  Frame dup(3000);
+  auto before = r;
+  check(ar_tracker_push_frame(t, dup.with({}), &r) == AR_INVALID && same(r, before), "repeated timestamp");
+  Frame back(2500);
+  check(ar_tracker_push_frame(t, back.with({}), &r) == AR_INVALID && same(r, before), "timestamp back");
+  // Marker gone: lost (phase 1 has no map), never a pose.
+  Frame f3(4000);
+  check(ar_tracker_push_frame(t, f3.with({}), &r) == AR_OK && r.state == AR_TRACK_LOST && r.pose_valid == 0, "lost");
+  Frame f4(5000);
+  f4.f.markers_detected = 0;
+  check(ar_tracker_push_frame(t, f4.with({}), &r) == AR_OK && r.state == AR_TRACK_LOST, "detector not run");
+  // Two copies of the defining marker: refused (lost), not guessed.
+  Frame f5(6000);
+  Cam other = kCam;
+  other.pos[0] += 0.4;
+  check(ar_tracker_push_frame(t, f5.with({seen(7, kCam, 300, 160, 120), seen(7, other, 300, 160, 120)}), &r) == AR_OK && r.pose_valid == 0, "duplicate marker");
+  // Corners off by 3 px: still a pose (tracking or limited by the fit).
+  Frame f6(7000);
+  auto m = seen(7, kCam, 300, 160, 120);
+  m.corners[0] += 3; m.corners[3] -= 3; m.corners[4] += 3; m.corners[7] -= 3;
+  check(ar_tracker_push_frame(t, f6.with({m}), &r) == AR_OK && r.pose_valid == 1, "noisy marker posed");
+  check(r.state == AR_TRACK_LIMITED || r.state == AR_TRACK_TRACKING, "noisy state");
+  // Reset: initializing again, and an older timestamp is accepted.
+  check(ar_tracker_reset(t) == AR_OK, "reset");
+  Frame f7(10);
+  check(ar_tracker_push_frame(t, f7.with({}), &r) == AR_OK && r.state == AR_TRACK_INITIALIZING, "after reset");
+  ar_tracker_destroy(t);
+}
+
+// Hostile but finite inputs: never a pose, never NaN, never a crash.
+void adversarial() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  int64_t ts = 1000;
+  auto expect_no_pose = [&](ar_tracker_frame_v1* f, const char* what) {
+    f->timestamp_us = ts += 1000;
+    check(ar_tracker_push_frame(t, f, &r) == AR_OK, what);
+    check(r.pose_valid == 0 && r.source == AR_POSE_NONE && r.marker_used == 0, what);
+    check(r.map_from_camera.q.w == 1 && std::isfinite(r.reproj_rms_px), what);
+  };
+  const auto good = seen(7, kCam, 300, 160, 120);
+  {
+    Frame fr(0);
+    auto m = good;
+    for (int i = 0; i < 8; i += 2) { m.corners[i] = good.corners[0]; m.corners[i + 1] = good.corners[1]; }
+    expect_no_pose(fr.with({m}), "all corners equal");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    m.corners[2] = m.corners[0]; m.corners[3] = m.corners[1];
+    expect_no_pose(fr.with({m}), "duplicate corner");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    std::swap(m.corners[2], m.corners[4]); std::swap(m.corners[3], m.corners[5]);
+    expect_no_pose(fr.with({m}), "crossed corners");
+  }
+  {
+    Frame fr(0);  // the marker's back: the same corners wound the other way round
+    auto m = good;
+    std::swap(m.corners[2], m.corners[6]); std::swap(m.corners[3], m.corners[7]);
+    expect_no_pose(fr.with({m}), "back side");
+  }
+  {
+    Frame fr(0);  // camera below the floor looking up at the marker's back
+    const Cam under{{0.2, -1.0, 0.3}, 0.1, 1.2};
+    expect_no_pose(fr.with({seen(7, under, 300, 160, 120)}), "seen from below");
+  }
+  {
+    Frame fr(0);  // 60 m away: a few pixels wide
+    const Cam far{{0, 60, 0.5}, 0, -1.5};
+    expect_no_pose(fr.with({seen(7, far, 300, 160, 120)}), "tiny marker");
+  }
+  {
+    Frame fr(0);  // almost a line
+    auto m = good;
+    for (int i = 0; i < 4; i++) m.corners[2 * i + 1] = 100 + 0.01 * i + (i == 2 ? 0.5 : 0);
+    expect_no_pose(fr.with({m}), "near collinear");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    for (double& v : m.corners) v *= 1e300;
+    expect_no_pose(fr.with({m}), "huge corners");
+  }
+  {
+    Frame fr(0);
+    fr.f.fx = fr.f.fy = 1e300;
+    expect_no_pose(fr.with({good}), "huge focal length");
+  }
+  {
+    Frame fr(0);
+    fr.f.fx = fr.f.fy = 1e-300;
+    expect_no_pose(fr.with({good}), "tiny focal length");
+  }
+  {
+    Frame fr(0);
+    fr.f.cx = 1e300; fr.f.cy = -1e300;
+    expect_no_pose(fr.with({good}), "huge principal point");
+  }
+  {
+    Frame fr(0);  // stride beyond the row padding budget
+    fr.f.stride_bytes = fr.f.width + 4097;
+    fr.f.data_len = UINT64_MAX;
+    auto before = r;
+    fr.f.timestamp_us = ts += 1000;
+    check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_INVALID && same(r, before), "stride budget");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    m.id = 250;
+    auto before = r;
+    fr.f.timestamp_us = ts += 1000;
+    check(ar_tracker_push_frame(t, fr.with({m}), &r) == AR_INVALID && same(r, before), "marker id range");
+  }
+  ar_tracker_destroy(t);
+}
+
+// Corners come in the marker's own order, whatever the camera's roll or side: the pose follows.
+void physical_corner_order() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  const double yaws[] = {0, 1.5707963267948966, 3.141592653589793, -2.2};
+  int64_t ts = 0;
+  for (double yaw : yaws) {
+    const Cam cam{{0.8 * std::sin(yaw), 1.1, 0.8 * std::cos(yaw)}, yaw, -0.8};
+    Frame fr(ts += 1000);
+    check(ar_tracker_push_frame(t, fr.with({seen(7, cam, 300, 160, 120)}), &r) == AR_OK && r.state == AR_TRACK_TRACKING, "rolled marker");
+    check(dist(r.map_from_camera.t, cam.pos) < 1e-7 && angle(r.map_from_camera.q, cam) < 1e-7, "rolled marker pose");
+  }
+  ar_tracker_destroy(t);
+}
+
+void no_allocation() {
+#ifdef AR_COUNT_ALLOCS
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  Frame a(1000), b(2000), d(3000);
+  auto* fa = a.with({seen(3, kCam, 300, 160, 120), seen(7, kCam, 300, 160, 120)});
+  auto* fb = b.with({});
+  auto m = seen(7, kCam, 300, 160, 120);
+  m.corners[0] += 3;
+  auto* fd = d.with({m});
+  g_allocs = 0;
+  g_counting = true;
+  const bool ok = ar_tracker_push_frame(t, fa, &r) == AR_OK && r.pose_valid == 1 && ar_tracker_push_frame(t, fb, &r) == AR_OK &&
+                  ar_tracker_push_frame(t, fd, &r) == AR_OK && r.pose_valid == 1;
+  g_counting = false;
+  check(ok, "frames for the allocation check");
+  check(g_allocs == 0, "push_frame allocated memory");
+  // The counter works at all.
+  g_counting = true;
+  void* p = std::malloc(16);
+  g_counting = false;
+  std::free(p);
+  check(g_allocs == 1, "allocation counter");
+  ar_tracker_destroy(t);
+#else
+  std::cout << "tracker: allocation check skipped (needs glibc without sanitizers)\n";
+#endif
+}
+
+void independent_handles() {
+  auto c = config();
+  auto c2 = c;
+  c2.marker_id = 3;
+  c2.marker_size_m = 0.2;
+  ar_tracker *a = nullptr, *b = nullptr;
+  check(ar_tracker_create(&c, &a) == AR_OK && ar_tracker_create(&c2, &b) == AR_OK && a != b, "two handles");
+  auto ra = result(), rb = result();
+  const Cam camB{{-0.2, 1.0, 1.1}, -0.3, -0.7};
+  for (int i = 1; i <= 3; i++) {
+    Frame fa(i * 1000), fb(i * 1000);
+    check(ar_tracker_push_frame(a, fa.with({seen(7, kCam, 300, 160, 120), seen(3, camB, 300, 160, 120, 0.2)}), &ra) == AR_OK, "a");
+    check(ar_tracker_push_frame(b, fb.with({seen(7, kCam, 300, 160, 120), seen(3, camB, 300, 160, 120, 0.2)}), &rb) == AR_OK, "b");
+    check(dist(ra.map_from_camera.t, kCam.pos) < 1e-7 && dist(rb.map_from_camera.t, camB.pos) < 1e-7, "each handle its own marker");
+  }
+  // Resetting one does not touch the other.
+  check(ar_tracker_reset(a) == AR_OK, "reset a");
+  Frame fb(3000);  // repeated timestamp on b is still invalid: b kept its history
+  check(ar_tracker_push_frame(b, fb.with({}), &rb) == AR_INVALID, "b unaffected by a's reset");
+  ar_tracker_destroy(a);
+  ar_tracker_destroy(b);
+}
+}  // namespace
+
+int main() {
+  lifecycle();
+  invalid_frames();
+  marker_pose_and_states();
+  independent_handles();
+  adversarial();
+  physical_corner_order();
+  no_allocation();
+  std::cout << "tracker: ok\n";
+  return 0;
+}

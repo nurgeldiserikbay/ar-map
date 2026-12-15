@@ -148,8 +148,8 @@ const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
 
 void lifecycle() {
   check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
-  check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO),
-        "capabilities: marker pose + visual odometry + gyroscope");
+  check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS),
+        "capabilities: marker pose + visual odometry + gyroscope + map points");
   ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
   auto c = config();
   check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");
@@ -455,6 +455,49 @@ void render_floor(const Cam& c, double fx, double cx, double cy, Frame& fr) {
 }
 
 // Phase 2: the map keeps the pose after the marker leaves the view (visual odometry), without allocating.
+// Map read-out after the floor walk: the points lie on the floor (y = 0); count query, partial copy, refusals.
+void map_points(ar_tracker* t) {
+  uint32_t n = 12345;
+  check(ar_tracker_map_points(t, nullptr, 0, &n) == AR_OK && n > 50, "map points: count");
+  std::vector<ar_tracker_map_point_v1> pts(n + 4);
+  uint32_t n2 = 0;
+#ifdef AR_COUNT_ALLOCS
+  g_allocs = 0;
+  g_counting = true;
+#endif
+  const ar_status s = ar_tracker_map_points(t, pts.data(), static_cast<uint32_t>(pts.size()), &n2);
+#ifdef AR_COUNT_ALLOCS
+  g_counting = false;
+  check(g_allocs == 0, "map points: allocated memory");
+#endif
+  check(s == AR_OK && n2 == n, "map points: copy");
+  int on_floor = 0, anchored = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    const auto& p = pts[i];
+    check(std::isfinite(p.position[0]) && std::isfinite(p.position[1]) && std::isfinite(p.position[2]), "map points: finite");
+    check((p.flags & ~AR_TRACKER_POINT_ANCHORED) == 0, "map points: flags");
+    if (std::fabs(p.position[1]) < 0.02) on_floor++;
+    if (p.flags & AR_TRACKER_POINT_ANCHORED) anchored++;
+  }
+  std::cout << "tracker: map points " << n << ", on the floor " << on_floor << ", anchored " << anchored << "\n";
+  check(on_floor >= static_cast<int>(n * 9 / 10), "map points: on the synthetic floor");
+  check(anchored > 0, "map points: some made with the marker in view");
+  // Partial copy writes exactly capacity entries, same first points, and still reports the total.
+  std::vector<ar_tracker_map_point_v1> few(5);
+  ar_tracker_map_point_v1 guard{};
+  guard.seen = 777;
+  few.push_back(guard);
+  uint32_t n3 = 0;
+  check(ar_tracker_map_points(t, few.data(), 5, &n3) == AR_OK && n3 == n, "map points: partial count");
+  check(few[5].seen == 777 && std::memcmp(few.data(), pts.data(), 5 * sizeof(ar_tracker_map_point_v1)) == 0, "map points: partial copy");
+  // Refusals leave the outputs unchanged.
+  uint32_t keep = 99;
+  check(ar_tracker_map_points(nullptr, pts.data(), 1, &keep) == AR_INVALID && keep == 99, "map points: null tracker");
+  check(ar_tracker_map_points(t, pts.data(), 1, nullptr) == AR_INVALID, "map points: null count");
+  check(ar_tracker_map_points(t, nullptr, 1, &keep) == AR_INVALID && keep == 99, "map points: null out");
+  check(ar_tracker_capabilities() & AR_TRACKER_CAP_MAP_POINTS, "map points: capability");
+}
+
 void visual_odometry() {
   auto c = config();
   ar_tracker* t = nullptr;
@@ -497,11 +540,14 @@ void visual_odometry() {
     check(false, "vo accuracy");
   }
   check(allocs == 0, "vo: push_frame allocated memory");
+  map_points(t);
   // Reset forgets the map: no pose until the marker is seen again.
   check(ar_tracker_reset(t) == AR_OK, "vo reset");
   Frame fr(1);
   render_floor(Cam{{0.3, 1.0, 0.8}, 0, -0.95}, 300, 160, 120, fr);
   check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK && r.pose_valid == 0 && r.state == AR_TRACK_INITIALIZING, "vo: reset forgets the map");
+  uint32_t left = 1;
+  check(ar_tracker_map_points(t, nullptr, 0, &left) == AR_OK && left == 0, "map points: reset empties the map");
   ar_tracker_destroy(t);
 }
 

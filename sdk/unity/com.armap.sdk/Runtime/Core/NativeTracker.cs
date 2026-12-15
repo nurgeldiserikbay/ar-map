@@ -51,6 +51,8 @@ namespace ArMap.Sdk
         public const uint CapMarkerPose = 0x1;
         public const uint CapVisualOdometry = 0x2;
         public const uint CapGyro = 0x4;
+        public const uint CapMapPoints = 0x8;
+        public const uint PointAnchored = 0x1;
         public const uint PixelGray8 = 1;
         public const int StatusOk = 0, StatusInvalid = 1, StatusRange = 2;
 
@@ -128,6 +130,13 @@ namespace ArMap.Sdk
 
         public const int MaxImuBatch = 256;
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MapPoint
+        {
+            public double X, Y, Z;
+            public uint Seen, Flags;
+        }
+
         [DllImport(Library, EntryPoint = "ar_tracker_abi_version")] public static extern uint ar_tracker_abi_version();
         [DllImport(Library, EntryPoint = "ar_tracker_capabilities")] public static extern uint ar_tracker_capabilities();
         [DllImport(Library, EntryPoint = "ar_tracker_create")] public static extern int ar_tracker_create(ref Config config, out IntPtr tracker);
@@ -136,6 +145,7 @@ namespace ArMap.Sdk
         [DllImport(Library, EntryPoint = "ar_tracker_destroy")] public static extern void ar_tracker_destroy(IntPtr tracker);
         [DllImport(Library, EntryPoint = "ar_tracker_set_imu")] public static extern int ar_tracker_set_imu(TrackerHandle tracker, ref ImuConfig config);
         [DllImport(Library, EntryPoint = "ar_tracker_push_imu")] public static extern int ar_tracker_push_imu(TrackerHandle tracker, ref ImuBatch batch);
+        [DllImport(Library, EntryPoint = "ar_tracker_map_points")] public static extern int ar_tracker_map_points(TrackerHandle tracker, IntPtr points, uint capacity, out uint count);
 
         private static readonly (Type type, int size, (string field, int offset)[] fields)[] Expected =
         {
@@ -153,6 +163,7 @@ namespace ArMap.Sdk
                 ("Flags", 88), ("Reserved", 92) }),
             (typeof(ImuSample), 56, new[] { ("TimestampUs", 0), ("Gx", 8), ("Gz", 24), ("Ax", 32), ("Az", 48) }),
             (typeof(ImuBatch), 24, new[] { ("StructSize", 0), ("Version", 4), ("Count", 8), ("Reserved", 12), ("Samples", 16) }),
+            (typeof(MapPoint), 32, new[] { ("X", 0), ("Y", 8), ("Z", 16), ("Seen", 24), ("Flags", 28) }),
         };
 
         /// <summary>
@@ -398,6 +409,49 @@ namespace ArMap.Sdk
         }
 
         private NativeTrackerAbi.ImuSample[] _imu;
+
+        /// <summary>Whether the loaded library can copy its sparse map out (<see cref="MapPoints"/>).</summary>
+        public static bool SupportsMapPoints
+        {
+            get
+            {
+                try { return (NativeTrackerAbi.ar_tracker_capabilities() & NativeTrackerAbi.CapMapPoints) != 0; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
+        }
+
+        /// <summary>
+        /// Snapshot of the tracker's sparse map (map frame: right-handed, +Y up, metres) into <paramref name="into"/>
+        /// (cleared first), e.g. for <see cref="RoomBuilder.Build"/>. Returns how many points the map has. The map
+        /// changes every frame; call between pushes on the same thread. Allocates only when the buffer has to grow.
+        /// </summary>
+        public int MapPoints(List<RoomBuilder.MapPoint> into)
+        {
+            if (_handle.IsClosed) throw new ObjectDisposedException(nameof(NativeTracker));
+            if (into == null) throw new ArgumentNullException(nameof(into));
+            into.Clear();
+            int s = NativeTrackerAbi.ar_tracker_map_points(_handle, IntPtr.Zero, 0, out uint total);
+            if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_map_points");
+            if (_points == null || _points.Length < total) _points = new NativeTrackerAbi.MapPoint[Math.Max(256, (int)total * 5 / 4)];
+            var pin = GCHandle.Alloc(_points, GCHandleType.Pinned);
+            uint n;
+            try
+            {
+                s = NativeTrackerAbi.ar_tracker_map_points(_handle, pin.AddrOfPinnedObject(), (uint)_points.Length, out n);
+                if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_map_points");
+            }
+            finally { pin.Free(); }
+            int copy = (int)Math.Min(n, (uint)_points.Length);
+            for (int i = 0; i < copy; i++)
+            {
+                var p = _points[i];
+                into.Add(new RoomBuilder.MapPoint(new V3(p.X, p.Y, p.Z), (int)Math.Min(p.Seen, int.MaxValue)));
+            }
+            return copy;
+        }
+
+        private NativeTrackerAbi.MapPoint[] _points;
 
         /// <summary>Back to Initializing; a new pose epoch: poses from before are not comparable with later ones.</summary>
         public void Reset()

@@ -64,5 +64,15 @@ void vo_destroy(Vo* vo);
 void vo_reset(Vo* vo);
 void vo_step(Vo* vo, const VoFrame& f, VoResult* out);
 
+struct VoMapPoint {
+  double X[3];
+  int32_t seen;
+  bool anchored;
+};
+// Landmark slots in use (high-water mark) and one slot: false when the slot holds no live landmark.
+uint32_t vo_landmark_slots(const Vo* vo);
+uint32_t vo_landmarks_alive(const Vo* vo);
+bool vo_landmark(const Vo* vo, uint32_t slot, VoMapPoint* out);
+
 }  // namespace ar_map_internal
 #endif

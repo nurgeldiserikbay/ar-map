@@ -1631,6 +1631,20 @@ void vo_destroy(Vo* v) {
   std::free(v);
 }
 
+uint32_t vo_landmark_slots(const Vo* v) { return v->n_lm_used; }
+uint32_t vo_landmarks_alive(const Vo* v) { return v->n_lm_alive; }
+
+bool vo_landmark(const Vo* v, uint32_t slot, VoMapPoint* out) {
+  if (slot >= v->n_lm_used || !v->lms[slot].alive) return false;
+  const Landmark& l = v->lms[slot];
+  out->X[0] = l.X[0];
+  out->X[1] = l.X[1];
+  out->X[2] = l.X[2];
+  out->seen = l.seen;
+  out->anchored = l.anchored;
+  return true;
+}
+
 void vo_reset(Vo* v) {
   v->n_tracks = 0;
   for (uint32_t i = 0; i < kMaxTracks; i++) v->free_slots[i] = static_cast<int32_t>(kMaxTracks - 1 - i);

@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { roomColliders } from '../src/room-colliders.ts';
 import { roomOccluderMesh } from '../src/room-occluder.ts';
 import { floorSpot, type RoomGeometry, type Wall } from '../src/room-geometry.ts';
+import { buildNavGrid, canStand, findPath } from '../src/room-nav.ts';
 
 const FILE = join(import.meta.dirname, '..', '..', '..', 'sdk', 'vectors', 'room-geometry-v0.json');
 const wall = (normal: [number, number], d: number, from: [number, number], to: [number, number]): Wall => ({ normal, d, from, to, yMin: 0.1, yMax: 2.3, points: 100, rmsM: 0.01 });
@@ -54,6 +55,21 @@ function build() {
   }
   const spots: [number, number, number][] = [[0, 0, 0.3], [1.5, -1.5, 0.2], [2.9, 0, 0.3], [-2.5, -2.5, 0.2], [0, 2.5, 0.3], [0, 1.4, 0.3], [-1, -1, 0.5]];
   out.floorSpot = spots.map(([x, z, rad]) => ({ x, z, radiusM: rad, expected: floorSpot(g, x, z, rad) }));
+  const routes: [number, number, number, number][] = [[0, 0, 2.5, -2.5], [-1, 1, 2.5, -1.5], [0, -3.5, 0, 2.5], [1.5, -1.5, 0, 0], [-2.9, -2.9, 0, 0], [2.6, 2.6, -2.6, 2.6]];
+  const navCases: { name: string; opts: { agentRadiusM?: number; unknown?: number | 'blocked' } }[] = [
+    { name: 'default', opts: {} },
+    { name: 'wide-blocked', opts: { agentRadiusM: 0.3, unknown: 'blocked' } },
+  ];
+  out.nav = navCases.map(({ name, opts }) => {
+    const n = buildNavGrid(g, opts)!;
+    return {
+      name,
+      options: opts,
+      cost: [...n.cost],
+      canStand: [[0, 0], [1.5, -1.5], [2.9, 0], [0, 2.5]].map(([x, z]) => ({ x, z, expected: canStand(n, x!, z!) })),
+      paths: routes.map(([ax, az, bx, bz]) => ({ from: [ax, az], to: [bx, bz], expected: findPath(n, [ax, az], [bx, bz]) })),
+    };
+  });
   return deep(out);
 }
 

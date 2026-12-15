@@ -73,5 +73,34 @@ namespace ArMap.Sdk.Tests.Editor
             Assert.That(ArMapRoomObjects.FloorSpotAt(g, new Vector3(-2.3f, 0f, 3.3f), 0.1f), Is.EqualTo(FloorSpot.Blocked));
             Assert.That(ArMapRoomObjects.FloorSpotAt(g, new Vector3(-2.75f, 0f, 3.25f), 0.1f), Is.EqualTo(FloorSpot.Free));
         }
+
+        [Test]
+        public void PathGoesAroundTheSofaInUnityAxes()
+        {
+            // 4 x 4 m floor, all seen free, with the sofa cells blocked (ar-map x 1..2, z −2..−1 → Unity z 1..2).
+            var cells = new System.Text.StringBuilder();
+            for (int j = 0; j < 16; j++)
+                for (int i = 0; i < 16; i++)
+                {
+                    double x = -2 + (i + 0.5) * 0.25, z = -2 + (j + 0.5) * 0.25;
+                    if (cells.Length > 0) cells.Append(',');
+                    cells.Append(x > 0 && x < 1 && z > -1.5 && z < 0.5 ? 2 : 1);
+                }
+            var json = "{\"version\":\"room-geometry-v0\",\"floor\":{\"y\":0},\"ceiling\":null,\"walls\":[],\"obstacles\":[]," +
+                "\"grid\":{\"cellM\":0.25,\"x0\":-2,\"z0\":-2,\"cols\":16,\"rows\":16,\"cells\":[" + cells + "]}}";
+            var nav = RoomNavGrid.Build(RoomGeometry.FromJson(json));
+            var from = new Vector3(0.5f, 0f, -1.5f); // ar-map z 1.5: in front of the sofa
+            var to = new Vector3(0.5f, 0f, 1.75f);   // ar-map z −1.75: behind it
+            Assert.That(ArMapRoomObjects.CanStand(nav, from), Is.True);
+            Assert.That(ArMapRoomObjects.CanStand(nav, new Vector3(0.5f, 0f, 0.5f)), Is.False, "on the sofa");
+            var path = ArMapRoomObjects.FindPath(nav, from, to, 0.02f);
+            Assert.That(path, Is.Not.Null);
+            Assert.That(path.Count, Is.GreaterThanOrEqualTo(3), "a detour, not a straight line");
+            Assert.That(path.All(p => p.y == 0.02f));
+            Assert.That(Vector3.Distance(path[path.Count - 1], new Vector3(0.625f, 0.02f, 1.625f)), Is.LessThan(0.2f), "ends at the goal's cell");
+            for (int i = 1; i < path.Count; i++)
+                for (int s = 0; s <= 20; s++)
+                    Assert.That(ArMapRoomObjects.CanStand(nav, Vector3.Lerp(path[i - 1], path[i], s / 20f)), Is.True, "every step on walkable floor");
+        }
     }
 }

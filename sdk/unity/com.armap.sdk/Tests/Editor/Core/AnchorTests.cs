@@ -58,25 +58,25 @@ namespace ArMap.Sdk.Tests
         }
 
         [Test]
-        public void ForeignMapStateIsRevisionMismatch()
+        public async Task ForeignMapStateIsRevisionMismatch()
         {
             foreach (var bad in new[] { Record("a1", default, mapRevision: "r3"), Record("a1", default, generation: 3), Record("a1", default, frame: "other") })
             {
                 var s = new MarkerSpatialSession(Ctx, new Fake { Resolve = (id, ct) => Task.FromResult(bad) }, true);
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a1")).Code, Is.EqualTo(SdkErrorCode.RevisionMismatch));
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a1"))).Code, Is.EqualTo(SdkErrorCode.RevisionMismatch));
             }
         }
 
         [Test]
-        public void TransportErrorsKeepCodeAndRetryable()
+        public async Task TransportErrorsKeepCodeAndRetryable()
         {
             var s1 = new MarkerSpatialSession(Ctx, new Fake { Resolve = (id, ct) => Task.FromException<AnchorRecord>(new SdkException(SdkErrorCode.NotFound, "x")) }, true);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s1.ResolveAnchorAsync("a1")).Code, Is.EqualTo(SdkErrorCode.NotFound));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s1.ResolveAnchorAsync("a1"))).Code, Is.EqualTo(SdkErrorCode.NotFound));
             var s2 = new MarkerSpatialSession(Ctx, new Fake { Create = ct => Task.FromException<AnchorReceipt>(new SdkException(SdkErrorCode.RateLimited, "x", true)) }, true);
-            var e = Assert.ThrowsAsync<SdkException>(() => s2.CreateAnchorAsync(new AnchorCreate { Pose = Poses.Identity, IdempotencyKey = "k" }));
+            var e = (await AsyncAssert.ThrowsAsync<SdkException>(() => s2.CreateAnchorAsync(new AnchorCreate { Pose = Poses.Identity, IdempotencyKey = "k" })));
             Assert.That((e.Code, e.Retryable), Is.EqualTo((SdkErrorCode.RateLimited, true)));
             var s3 = new MarkerSpatialSession(Ctx, new Fake { Resolve = (id, ct) => Task.FromException<AnchorRecord>(new InvalidOperationException("boom")) }, true);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s3.ResolveAnchorAsync("a1")).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s3.ResolveAnchorAsync("a1"))).Code, Is.EqualTo(SdkErrorCode.Internal));
         }
 
         [Test]
@@ -88,24 +88,24 @@ namespace ArMap.Sdk.Tests
             var p = s.ResolveAnchorAsync("a1");
             await s.StopAsync();
             Assert.That(seen.IsCancellationRequested, Is.True);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => p).Code, Is.EqualTo(SdkErrorCode.Cancelled));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a1")).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => p)).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a1"))).Code, Is.EqualTo(SdkErrorCode.Cancelled));
         }
 
         [Test]
-        public void ValidatesContextInputAndToken()
+        public async Task ValidatesContextInputAndToken()
         {
             Assert.Throws<SdkException>(() => new MarkerSpatialSession(new MapContext("s", "m", "f", "r", -1), null, true));
             Assert.Throws<SdkException>(() => new MarkerSpatialSession(new MapContext("s", "m", "bad id", "r", 0), null, true));
             var s = new MarkerSpatialSession(Ctx, new Fake(), true);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(new AnchorCreate { Pose = new RigidPose(default, new Q4(0, 0, 0, 2)), IdempotencyKey = "k" })).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(new AnchorCreate { Pose = Poses.Identity, IdempotencyKey = "bad key" })).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(new AnchorCreate { Pose = new RigidPose(default, new Q4(0, 0, 0, 2)), IdempotencyKey = "k" }))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(new AnchorCreate { Pose = Poses.Identity, IdempotencyKey = "bad key" }))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
             using (var cts = new CancellationTokenSource())
             {
                 cts.Cancel();
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a1", cts.Token)).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a1", cts.Token))).Code, Is.EqualTo(SdkErrorCode.Cancelled));
             }
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.LocalizeAsync(new LocalizationRequest { SpaceId = "other" })).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.LocalizeAsync(new LocalizationRequest { SpaceId = "other" }))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
         }
 
         [Test]
@@ -190,41 +190,41 @@ namespace ArMap.Sdk.Tests
             Assert.That(a.Generation, Is.EqualTo(2));
             Assert.That(a.AnchorVersion, Is.EqualTo("1"));
             foreach (var v in new[] { "\"0\"", "\"01\"", "1", "\"9223372036854775808\"" })
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(With("anchorVersion", v)))).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Internal), v);
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(With("anchorVersion", v)))).ResolveAsync("a", default))).Code, Is.EqualTo(SdkErrorCode.Internal), v);
         }
 
         [Test]
-        public void StaleOrForeignScopeAndUnknownConventionRejected()
+        public async Task StaleOrForeignScopeAndUnknownConventionRejected()
         {
             foreach (var (k, v) in new[] { ("generation", "\"3\""), ("mapRevision", "\"r3\""), ("frameId", "\"f2\"") })
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(With(k, v)))).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.RevisionMismatch), k);
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(With(k, v)))).ResolveAsync("a", default))).Code, Is.EqualTo(SdkErrorCode.RevisionMismatch), k);
             foreach (var (k, v) in new[] { ("spaceId", "\"other\""), ("convention", "\"ENU\""), ("generation", "\"9007199254740992\""), ("generation", "2"), ("covariance6", "[]"), ("q", "[0,0,0,2]") })
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(With(k, v)))).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Internal), k + "=" + v);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(Wire.Replace("\"t\":[1,2,3]", "\"t\":[1,2,3],\"t\":[1,2,3]")))).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Internal), "duplicate key");
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(With(k, v)))).ResolveAsync("a", default))).Code, Is.EqualTo(SdkErrorCode.Internal), k + "=" + v);
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(Wire.Replace("\"t\":[1,2,3]", "\"t\":[1,2,3],\"t\":[1,2,3]")))).ResolveAsync("a", default))).Code, Is.EqualTo(SdkErrorCode.Internal), "duplicate key");
         }
 
         [Test]
-        public void StatusCodesNoRetryCancellationAndBounds()
+        public async Task StatusCodesNoRetryCancellationAndBounds()
         {
             var h = new Handler((r, b) => Json("{}", HttpStatusCode.Conflict));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(h).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Conflict));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(h).ResolveAsync("a", default))).Code, Is.EqualTo(SdkErrorCode.Conflict));
             Assert.That(h.Calls, Is.EqualTo(1));
             foreach (var (code, want, retry) in new[] { (401, SdkErrorCode.Unauthorized, false), (403, SdkErrorCode.Unauthorized, false), (404, SdkErrorCode.NotFound, false), (429, SdkErrorCode.RateLimited, false), (503, SdkErrorCode.Network, true), (302, SdkErrorCode.Network, true), (422, SdkErrorCode.InvalidArgument, false) })
             {
-                var e = Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json("{}", (HttpStatusCode)code))).ResolveAsync("a", default));
+                var e = (await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json("{}", (HttpStatusCode)code))).ResolveAsync("a", default)));
                 Assert.That((e.Code, e.Retryable), Is.EqualTo((want, retry)), code.ToString());
             }
             // Quota exhausted (no retry-after) is final; a rate limit with retry-after is transient.
-            var limited = Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => { var m = Json("{}", (HttpStatusCode)429); m.Headers.TryAddWithoutValidation("retry-after", "60"); return m; })).ResolveAsync("a", default));
+            var limited = (await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => { var m = Json("{}", (HttpStatusCode)429); m.Headers.TryAddWithoutValidation("retry-after", "60"); return m; })).ResolveAsync("a", default)));
             Assert.That((limited.Code, limited.Retryable), Is.EqualTo((SdkErrorCode.RateLimited, true)));
             using (var cts = new CancellationTokenSource())
             {
                 cts.Cancel();
                 var net = new Handler((r, b) => { Assert.Fail("network"); return null; });
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(net).ResolveAsync("a", cts.Token)).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(net).ResolveAsync("a", cts.Token))).Code, Is.EqualTo(SdkErrorCode.Cancelled));
             }
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json("{\"x\":\"" + new string('x', 17000) + "\"}"))).ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Internal));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(Wire)), "short").ResolveAsync("a", default)).Code, Is.EqualTo(SdkErrorCode.Unauthorized));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json("{\"x\":\"" + new string('x', 17000) + "\"}"))).ResolveAsync("a", default))).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => Make(new Handler((r, b) => Json(Wire)), "short").ResolveAsync("a", default))).Code, Is.EqualTo(SdkErrorCode.Unauthorized));
         }
 
         [Test]

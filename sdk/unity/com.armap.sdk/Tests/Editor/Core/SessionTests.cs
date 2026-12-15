@@ -142,7 +142,7 @@ namespace ArMap.Sdk.Tests
             Assert.That(r.States, Is.EqualTo(new[] { TrackingState.Stopped }));
             Assert.That(r.Poses, Is.Empty);
             Assert.That(r.S.Push(Ok(2)), Is.False);
-            var e = Assert.ThrowsAsync<SdkException>(() => r.S.CreateAnchorAsync(new AnchorCreate()));
+            var e = (await AsyncAssert.ThrowsAsync<SdkException>(() => r.S.CreateAnchorAsync(new AnchorCreate())));
             Assert.That(e.Code, Is.EqualTo(SdkErrorCode.Cancelled));
         }
 
@@ -166,28 +166,28 @@ namespace ArMap.Sdk.Tests
             var t = api.LocalizeAsync(new LocalizationRequest { MapId = "m" });
             s.Push(Ok(1)); s.Pump();
             Assert.That((await t).Tracking, Is.EqualTo(TrackingState.Tracking));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => api.LocalizeAsync(new LocalizationRequest { MapId = "x" })).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => api.LocalizeAsync(new LocalizationRequest { MapId = "x" }))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
             using (var cts = new CancellationTokenSource())
             {
                 var c = api.LocalizeAsync(new LocalizationRequest(), cts.Token);
                 cts.Cancel();
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => c).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => c)).Code, Is.EqualTo(SdkErrorCode.Cancelled));
             }
             var pending = api.LocalizeAsync(new LocalizationRequest());
             await api.StopAsync();
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => pending).Code, Is.EqualTo(SdkErrorCode.Cancelled));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => api.LocalizeAsync(new LocalizationRequest())).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => pending)).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => api.LocalizeAsync(new LocalizationRequest()))).Code, Is.EqualTo(SdkErrorCode.Cancelled));
         }
 
         [Test]
-        public void ServerCallsUnsupported()
+        public async Task ServerCallsUnsupported()
         {
             var s = new MarkerSpatialSession("m", "1", true);
             var create = new AnchorCreate { Pose = Poses.Identity, IdempotencyKey = "k" };
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(create)).Code, Is.EqualTo(SdkErrorCode.Unsupported));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a")).Code, Is.EqualTo(SdkErrorCode.Unsupported));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.NearbyAnchorsAsync(new NearbyQuery { RadiusM = 10 })).Code, Is.EqualTo(SdkErrorCode.Unsupported));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.CheckSceneAsync(new SceneCheckRequest())).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.CreateAnchorAsync(create))).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.ResolveAnchorAsync("a"))).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.NearbyAnchorsAsync(new NearbyQuery { RadiusM = 10 }))).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.CheckSceneAsync(new SceneCheckRequest()))).Code, Is.EqualTo(SdkErrorCode.Unsupported));
             Assert.That(s.Capabilities().Flags[Capability.SharedAnchors].Status, Is.EqualTo(Availability.Unavailable));
         }
     }

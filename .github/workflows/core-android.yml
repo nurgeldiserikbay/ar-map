@@ -85,8 +85,9 @@ jobs:
           done
           TGZ="com.armap.sdk-${VER}-${GITHUB_SHA::8}.tgz"
           tar -C upm -czf "$TGZ" package
-          tar -tzf "$TGZ" | grep -q 'package/Plugins/Android/arm64-v8a/libar_map_core.so$'
-          tar -tzf "$TGZ" | grep -q 'package/package.json$'
+          tar -tzf "$TGZ" > upm-list.txt   # list to a file: grep -q on a pipe would cut tar off (pipefail)
+          grep -q 'package/Plugins/Android/arm64-v8a/libar_map_core.so$' upm-list.txt
+          grep -q 'package/package.json$' upm-list.txt
           sha256sum "$TGZ" | tee "$TGZ.sha256"
           echo "TGZ=$TGZ" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v7

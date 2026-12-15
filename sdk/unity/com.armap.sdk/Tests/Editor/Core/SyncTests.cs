@@ -73,37 +73,37 @@ namespace ArMap.Sdk.Tests
         }
 
         [Test]
-        public void EditInputValidatedFirstReceiptsCheckedConflictNotRetried()
+        public async Task EditInputValidatedFirstReceiptsCheckedConflictNotRetried()
         {
             var none = new HttpAnchorTransport("https://example.invalid", Ctx, ct => Task.FromResult(Token), new Script());
             foreach (var (id, v) in new[] { ("a/b", "1"), ("a", "0"), ("a", "01"), ("a", "") })
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => none.DeleteAsync(id, v, default)).Code, Is.EqualTo(SdkErrorCode.InvalidArgument), id + v);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => none.UpdateAsync("a", "1", new RigidPose(default, new Q4(0, 0, 0, 2)), default)).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => none.DeleteAsync(id, v, default))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument), id + v);
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => none.UpdateAsync("a", "1", new RigidPose(default, new Q4(0, 0, 0, 2)), default))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
             foreach (var receipt in new[] { "{\"anchorId\":\"b\",\"anchorVersion\":\"2\",\"deleted\":true}", "{\"anchorId\":\"a\",\"anchorVersion\":\"2\",\"deleted\":false}", "{\"anchorId\":\"a\",\"anchorVersion\":\"x\",\"deleted\":true}" })
             {
                 var tr = new HttpAnchorTransport("https://example.invalid", Ctx, ct => Task.FromResult(Token), new Script(S("/anchors/a", receipt)));
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => tr.DeleteAsync("a", "1", default)).Code, Is.EqualTo(SdkErrorCode.Internal), receipt);
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => tr.DeleteAsync("a", "1", default))).Code, Is.EqualTo(SdkErrorCode.Internal), receipt);
             }
             var c = new Script(S("/anchors/a", "{}", 409));
             var conflict = new HttpAnchorTransport("https://example.invalid", Ctx, ct => Task.FromResult(Token), c);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => conflict.UpdateAsync("a", "1", Poses.Identity, default)).Code, Is.EqualTo(SdkErrorCode.Conflict));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => conflict.UpdateAsync("a", "1", Poses.Identity, default))).Code, Is.EqualTo(SdkErrorCode.Conflict));
             Assert.That(c.Done, Is.True);
         }
 
         [Test]
-        public void ConflictReasonParsedOnlyWhenKnown()
+        public async Task ConflictReasonParsedOnlyWhenKnown()
         {
-            ConflictReason? ReasonOf(string body)
+            async Task<ConflictReason?> ReasonOf(string body)
             {
                 var tr = new HttpAnchorTransport("https://example.invalid", Ctx, ct => Task.FromResult(Token), new Script(S("/anchors/a", body, 409)));
-                var e = Assert.ThrowsAsync<SdkException>(() => tr.UpdateAsync("a", "1", Poses.Identity, default));
+                var e = (await AsyncAssert.ThrowsAsync<SdkException>(() => tr.UpdateAsync("a", "1", Poses.Identity, default)));
                 Assert.That((e.Code, e.Retryable), Is.EqualTo((SdkErrorCode.Conflict, false)), body);
                 return e.Reason;
             }
-            Assert.That(ReasonOf("{\"code\":\"CONFLICT\",\"reason\":\"STALE_VERSION\"}"), Is.EqualTo(ConflictReason.StaleVersion));
-            Assert.That(ReasonOf("{\"code\":\"CONFLICT\",\"reason\":\"IDEMPOTENCY_CONFLICT\"}"), Is.EqualTo(ConflictReason.IdempotencyConflict));
+            Assert.That(await ReasonOf("{\"code\":\"CONFLICT\",\"reason\":\"STALE_VERSION\"}"), Is.EqualTo(ConflictReason.StaleVersion));
+            Assert.That(await ReasonOf("{\"code\":\"CONFLICT\",\"reason\":\"IDEMPOTENCY_CONFLICT\"}"), Is.EqualTo(ConflictReason.IdempotencyConflict));
             foreach (var body in new[] { "{\"code\":\"CONFLICT\"}", "{\"code\":\"CONFLICT\",\"reason\":\"SOMETHING_NEW\"}", "not json", "{\"reason\":\"" + new string('x', 400) + "\"}" })
-                Assert.That(ReasonOf(body), Is.Null, body);
+                Assert.That(await ReasonOf(body), Is.Null, body);
             Assert.That(new SdkException(SdkErrorCode.Internal, "x", false, null, ConflictReason.StaleVersion).Reason, Is.Null);
         }
 
@@ -132,7 +132,7 @@ namespace ArMap.Sdk.Tests
                 Poll("0", Ev("1", "a", "2", "update"), feedCursor: "1"), S("/anchors/a", Anchor("a", "2")), Poll("1"));
             var c = Sync(h);
             await c.RefreshAsync(default);
-            var e = Assert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default));
+            var e = (await AsyncAssert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default)));
             Assert.That((e.Code, e.Retryable), Is.EqualTo((SdkErrorCode.Network, true)));
             Assert.That((c.Snapshot().Status, c.Snapshot().Cursor, c.Snapshot().Anchors.Count), Is.EqualTo((AnchorSyncStatus.Stale, (string)null, 0)));
             Assert.That((await c.RefreshAsync(default)).Cursor, Is.EqualTo("1"));
@@ -151,25 +151,25 @@ namespace ArMap.Sdk.Tests
                 var h = new Script(First, List, Poll("0"), Poll("0"), step);
                 var c = Sync(h);
                 await c.RefreshAsync(default);
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default)).Code, Is.EqualTo(code));
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default))).Code, Is.EqualTo(code));
                 Assert.That((c.Snapshot().Status, c.Snapshot().Anchors.Count), Is.EqualTo((status, 0)));
                 Assert.That(h.Done, Is.True);
             }
         }
 
         [Test]
-        public void ForeignPoseSequenceGapAndMalformedCursorFailClosed()
+        public async Task ForeignPoseSequenceGapAndMalformedCursorFailClosed()
         {
             foreach (var bad in new[] { Feed("2", Ev("2", "a", "2", "update")), Feed("01") })
             {
                 var c = Sync(new Script(First, List, S("/changes?generation=1&cursor=0&limit=50", bad)));
-                Assert.That(Assert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default)).Code, Is.EqualTo(SdkErrorCode.Internal), bad);
+                Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default))).Code, Is.EqualTo(SdkErrorCode.Internal), bad);
                 Assert.That(c.Snapshot().Anchors, Is.Empty);
             }
             var foreign = Sync(new Script(First, S("/anchors?limit=50", "{\"anchors\":[" + Anchor("a").Replace("\"spaceId\":\"s\"", "\"spaceId\":\"foreign\"") + "],\"cursor\":null}")));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => foreign.RefreshAsync(default)).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => foreign.RefreshAsync(default))).Code, Is.EqualTo(SdkErrorCode.Internal));
             var unordered = Sync(new Script(First, S("/anchors?limit=50", "{\"anchors\":[" + Anchor("b") + "," + Anchor("a") + "],\"cursor\":null}")));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => unordered.RefreshAsync(default)).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => unordered.RefreshAsync(default))).Code, Is.EqualTo(SdkErrorCode.Internal));
         }
 
         [Test]
@@ -177,7 +177,7 @@ namespace ArMap.Sdk.Tests
         {
             var two = "{\"anchors\":[" + Anchor("a") + "," + Anchor("b") + "],\"cursor\":null}";
             var c = new HttpSpatialSyncClient("https://example.invalid", Ctx, ct => Task.FromResult(Token), new Script(First, S("/anchors?limit=50", two)), maxAnchors: 1);
-            var e = Assert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default));
+            var e = (await AsyncAssert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default)));
             Assert.That((e.Code, e.Retryable), Is.EqualTo((SdkErrorCode.Internal, false)));
             Assert.That(e.Message, Does.Contain("capacity"));
             await Task.CompletedTask;
@@ -190,12 +190,12 @@ namespace ArMap.Sdk.Tests
             var h = new Script(First) { Gate = async ct => { using (ct.Register(() => gate.TrySetCanceled())) await gate.Task; } };
             var c = Sync(h);
             var pending = c.RefreshAsync(default);
-            var busy = Assert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default));
+            var busy = (await AsyncAssert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default)));
             Assert.That((busy.Code, busy.Retryable), Is.EqualTo((SdkErrorCode.Conflict, true)));
             c.Close();
-            Assert.That(Assert.ThrowsAsync<SdkException>(async () => await pending).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(async () => await pending)).Code, Is.EqualTo(SdkErrorCode.Cancelled));
             Assert.That(c.Snapshot().Status, Is.EqualTo(AnchorSyncStatus.Closed));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default)).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => c.RefreshAsync(default))).Code, Is.EqualTo(SdkErrorCode.Cancelled));
             await Task.CompletedTask;
         }
 
@@ -252,9 +252,9 @@ namespace ArMap.Sdk.Tests
             var d = await s.DeleteAnchorAsync("a", "2");
             Assert.That((a.AnchorVersion, d.AnchorVersion), Is.EqualTo(("2", "3")));
             Assert.That(tr.Log, Is.EqualTo(new[] { "update a 1", "delete a 2" }));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.DeleteAnchorAsync("a", "0")).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.DeleteAnchorAsync("a", "0"))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
             var plain = new MarkerSpatialSession(Ctx, new PlainAnchors(), true);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => plain.DeleteAnchorAsync("a", "1")).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => plain.DeleteAnchorAsync("a", "1"))).Code, Is.EqualTo(SdkErrorCode.Unsupported));
         }
 
         private sealed class PlainAnchors : IAnchorTransport
@@ -277,9 +277,9 @@ namespace ArMap.Sdk.Tests
             Assert.That(sync.Calls, Is.EqualTo(1));
             var stale = await s.SyncAnchorsAsync();
             Assert.That((stale.Status, stale.Cursor, stale.Anchors.Count), Is.EqualTo((AnchorSyncStatus.Stale, (string)null, 0)));
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => s.SyncAnchorsAsync()).Code, Is.EqualTo(SdkErrorCode.RevisionMismatch));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.SyncAnchorsAsync())).Code, Is.EqualTo(SdkErrorCode.RevisionMismatch));
             var none = new MarkerSpatialSession(Ctx, null, true);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => none.SyncAnchorsAsync()).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => none.SyncAnchorsAsync())).Code, Is.EqualTo(SdkErrorCode.Unsupported));
         }
 
         [Test]
@@ -331,7 +331,7 @@ namespace ArMap.Sdk.Tests
             gate.SetResult(Ready(Rec("a")));
             for (int i = 0; i < 5; i++) { t.Pump(); await Task.Delay(1); }
             Assert.That(late, Is.Empty);
-            Assert.That(Assert.ThrowsAsync<SdkException>(() => t.SyncAnchorsAsync()).Code, Is.EqualTo(SdkErrorCode.Cancelled));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => t.SyncAnchorsAsync())).Code, Is.EqualTo(SdkErrorCode.Cancelled));
         }
 
         [Test]

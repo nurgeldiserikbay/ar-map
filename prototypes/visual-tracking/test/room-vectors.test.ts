@@ -40,7 +40,7 @@ function room(): RoomGeometry {
   };
 }
 
-const r = (x: number) => Math.round(x * 1e9) / 1e9;
+const r = (x: number) => Math.round(x * 1e9) / 1e9 + 0; // + 0: JSON has no −0
 const deep = (v: unknown): unknown => (typeof v === 'number' ? r(v) : Array.isArray(v) ? v.map(deep) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, deep(x)])) : v);
 
 function build() {

@@ -125,18 +125,7 @@ namespace ArMap.Sdk.Unity
         public void PushFrame(Color32[] pixels, int width, int height, double nowMs, Quaternion cameraRotationUnity, bool bottomUp = true)
         {
             Build();
-            int n = width * height;
-            if (pixels == null || pixels.Length < n) throw new ArgumentException("pixels must hold width*height colours");
-            if (_grey == null || _grey.Length != n) _grey = new byte[n];
-            for (int y = 0; y < height; y++)
-            {
-                int src = (bottomUp ? height - 1 - y : y) * width, dst = y * width;
-                for (int x = 0; x < width; x++)
-                {
-                    var c = pixels[src + x];
-                    _grey[dst + x] = (byte)((int)(c.r * 0.299 + c.g * 0.587 + c.b * 0.114 + 0.5) & 0xff);
-                }
-            }
+            _grey = UnityConvert.ToGrey(pixels, width, height, bottomUp, _grey);
             LastMarkers = Detector.DetectGray(width, height, _grey);
             var k = CameraIntrinsics.FromHfov(width, height, horizontalFovDeg * Math.PI / 180);
             var sessionFromCamera = new RigidPose(new V3(0, 0, 0), EngineFrames.FromUnity(UnityConvert.ToQ4(cameraRotationUnity)));

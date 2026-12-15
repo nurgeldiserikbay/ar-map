@@ -160,6 +160,7 @@ uint32_t ar_tracker_abi_version(void);
 #define AR_TRACKER_CAP_MARKER_POSE 0x1u /* pose from the defining marker (phase 1) */
 #define AR_TRACKER_CAP_VISUAL_ODOMETRY 0x2u /* pose from the tracked map without the marker (phase 2) */
 #define AR_TRACKER_CAP_GYRO 0x4u /* ar_tracker_set_imu / ar_tracker_push_imu (gyroscope-aided prediction) */
+#define AR_TRACKER_CAP_MAP_POINTS 0x8u /* ar_tracker_map_points (sparse map read-out) */
 uint32_t ar_tracker_capabilities(void);
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out);
@@ -222,6 +223,31 @@ ar_status ar_tracker_set_imu(ar_tracker* tracker, const ar_tracker_imu_config_v1
    malformed batch, a non-finite or out-of-range value, or a timestamp not
    strictly after the previous sample's. */
 ar_status ar_tracker_push_imu(ar_tracker* tracker, const ar_tracker_imu_batch_v1* batch);
+
+/* ---- Map read-out (AR_TRACKER_CAP_MAP_POINTS), additive to ABI 1 ---------
+
+   Copies the tracker's current sparse map: the 3D points (landmarks) it
+   tracks with, in the map frame (right-handed, +Y up, metres; the marker
+   defines it). For room geometry, colliders and occlusion on the app side.
+   The map changes every frame (new points, BA, loop corrections), so this is
+   a snapshot; call it between push_frame calls on the same thread.
+
+   *count receives the number of points in the map; min(capacity, *count)
+   are written to out in an unspecified but stable order. capacity 0 (out
+   may then be NULL) only asks for the count. Never allocates. AR_INVALID
+   (outputs unchanged) for a NULL tracker or count, or out NULL with
+   capacity > 0. */
+
+#define AR_TRACKER_POINT_ANCHORED 0x1u /* made or re-verified while the marker was in view */
+
+typedef struct {
+  double position[3];    /* map frame, metres */
+  uint32_t seen;         /* frames the point was used in (few = less reliable) */
+  uint32_t flags;        /* AR_TRACKER_POINT_* */
+} ar_tracker_map_point_v1;
+
+ar_status ar_tracker_map_points(const ar_tracker* tracker, ar_tracker_map_point_v1* out, uint32_t capacity,
+                                uint32_t* count);
 #ifdef __cplusplus
 }
 #endif

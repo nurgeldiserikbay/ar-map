@@ -112,6 +112,21 @@ namespace ArMap.Sdk.CoreTests
             Assert.That(mapFrames, Is.EqualTo(60), "without the marker the map carries the pose");
             TestContext.WriteLine($"worst camera position error {worst * 100:F2} cm");
             Assert.That(worst, Is.LessThan(0.03));
+
+            // The sparse map comes out on the floor (y = 0) and RoomBuilder finds that floor.
+            Assert.That(NativeTracker.SupportsMapPoints, Is.True);
+            var pts = new System.Collections.Generic.List<RoomBuilder.MapPoint>();
+            int n = src.MapPoints(pts);
+            Assert.That(n, Is.EqualTo(pts.Count).And.GreaterThan(50));
+            int onFloor = 0;
+            foreach (var p in pts) if (Math.Abs(p.X.Y) < 0.02) onFloor++;
+            TestContext.WriteLine($"map points {n}, on the floor {onFloor}");
+            Assert.That(onFloor, Is.GreaterThanOrEqualTo(n * 9 / 10));
+            var room = RoomBuilder.Build(pts, new RoomBuilder.Options { FloorY = 0, MinSeen = 1 });
+            Assert.That(room.FloorY, Is.Not.Null);
+            Assert.That(Math.Abs(room.FloorY.Value), Is.LessThan(0.01));
+            Assert.That(room.Walls, Is.Empty);
+            Assert.That(room.Grid.Cells, Has.Some.EqualTo(RoomGeometry.Free));
         }
 
         /// <summary>Body rate of the graphics camera (= the device frame for CameraFromDevice(0)), rad/s.</summary>

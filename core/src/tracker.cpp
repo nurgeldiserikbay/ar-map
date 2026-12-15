@@ -84,6 +84,9 @@ static_assert(sizeof(ar_tracker_imu_config_v1) == 96 && AR_OFF(ar_tracker_imu_co
                   AR_OFF(ar_tracker_imu_config_v1, imu_minus_camera_us, 80) && AR_OFF(ar_tracker_imu_config_v1, flags, 88) &&
                   AR_OFF(ar_tracker_imu_config_v1, reserved, 92),
               "imu config layout");
+static_assert(sizeof(ar_tracker_map_point_v1) == 32 && AR_OFF(ar_tracker_map_point_v1, position, 0) &&
+                  AR_OFF(ar_tracker_map_point_v1, seen, 24) && AR_OFF(ar_tracker_map_point_v1, flags, 28),
+              "map point layout");
 static_assert(sizeof(ar_tracker_imu_sample_v1) == 56 && AR_OFF(ar_tracker_imu_sample_v1, timestamp_us, 0) &&
                   AR_OFF(ar_tracker_imu_sample_v1, gyro_rad_s, 8) && AR_OFF(ar_tracker_imu_sample_v1, accel_m_s2, 32),
               "imu sample layout");
@@ -507,7 +510,7 @@ extern "C" {
 uint32_t ar_tracker_abi_version(void) { return AR_TRACKER_ABI_VERSION; }
 
 uint32_t ar_tracker_capabilities(void) {
-  return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO;
+  return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS;
 }
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out) {
@@ -650,6 +653,24 @@ ar_status ar_tracker_push_imu(ar_tracker* t, const ar_tracker_imu_batch_v1* b) {
   }
   t->has_imu_ts = true;
   t->last_imu_ts = b->samples[b->count - 1].timestamp_us;
+  return AR_OK;
+}
+
+ar_status ar_tracker_map_points(const ar_tracker* t, ar_tracker_map_point_v1* out, uint32_t capacity, uint32_t* count) {
+  if (!t || !count || (!out && capacity > 0)) return AR_INVALID;
+  uint32_t n = 0;
+  const uint32_t slots = ar_map_internal::vo_landmark_slots(t->vo);
+  ar_map_internal::VoMapPoint p;
+  for (uint32_t s = 0; s < slots && n < capacity; s++) {
+    if (!ar_map_internal::vo_landmark(t->vo, s, &p)) continue;
+    ar_tracker_map_point_v1& o = out[n++];
+    o.position[0] = p.X[0];
+    o.position[1] = p.X[1];
+    o.position[2] = p.X[2];
+    o.seen = p.seen > 0 ? static_cast<uint32_t>(p.seen) : 0u;
+    o.flags = p.anchored ? AR_TRACKER_POINT_ANCHORED : 0u;
+  }
+  *count = ar_map_internal::vo_landmarks_alive(t->vo);
   return AR_OK;
 }
 

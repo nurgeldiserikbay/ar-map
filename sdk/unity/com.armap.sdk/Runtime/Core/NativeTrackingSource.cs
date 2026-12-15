@@ -79,6 +79,9 @@ namespace ArMap.Sdk
         /// <summary>IMU readings stamped up to the next frame's capture time (see <see cref="NativeTracker.PushImu"/>).</summary>
         public void PushImu(IReadOnlyList<ImuReading> samples) => Tracker.PushImu(samples);
 
+        /// <summary>Snapshot of the sparse map (map frame) for <see cref="RoomBuilder.Build"/>; see <see cref="NativeTracker.MapPoints"/>.</summary>
+        public int MapPoints(List<RoomBuilder.MapPoint> into) => Tracker.MapPoints(into);
+
         /// <summary>The session sample for one tracker answer (as sdk/web vo-source.ts).</summary>
         public static FrameSample ToSample(double captureMonotonicMs, NativeTrackerResult r)
         {

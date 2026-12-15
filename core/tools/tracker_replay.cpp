@@ -6,6 +6,11 @@
 // ARFR2 files (export-frames --imu) also carry the IMU stream: it is given to the tracker (ar_tracker_set_imu /
 // push_imu) unless --no-imu, so the same file measures the tracker with and without the gyroscope.
 //
+// Device recordings (sdk/unity ArfrRecorder: the phone's own camera, markers and IMU) carry no ground truth
+// ("groundTruth":false in the header); the reference slot then holds the tracker's answer on the phone, and the
+// native errors printed are the distance to that answer (same library and input: should be ~0 unless the builds
+// differ), plus coverage, states and frame time on this machine.
+//
 // Prints coverage (frames with a pose), position / rotation error against ground truth for the native and the TS
 // tracker, and the native states. Errors use the camera centre (metres) and the rotation angle (degrees) of
 // cam_from_map, the same measures as prototypes/visual-tracking/bench/metrics.ts.
@@ -163,7 +168,8 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "ar_tracker_create failed\n");
     return 1;
   }
-  const bool use_imu = v2 && !no_imu;
+  const bool has_gt = head.find("\"groundTruth\":false") == std::string::npos;
+  const bool use_imu = v2 && !no_imu && head.find("\"cameraFromDevice\":[") != std::string::npos;
   if (use_imu) {
     ar_tracker_imu_config_v1 ic{};
     ic.struct_size = sizeof ic;
@@ -221,7 +227,10 @@ int main(int argc, char** argv) {
     rd.get<uint8_t>();
     const Rt tsT = rd.rt();
     if (!rd.ok) break;
-    if (tsPose) ts.add(tsT, gt);
+    if (tsPose) {
+      if (has_gt) ts.add(tsT, gt);
+      else ts.posed++;
+    }
 
     ar_tracker_frame_v1 f{};
     f.struct_size = sizeof f;
@@ -248,10 +257,15 @@ int main(int argc, char** argv) {
     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count());
     if (s != AR_OK) continue;  // e.g. a repeated timestamp (scenario 'repeated-frames'): refused, as specified
     if (r.state < 4) states[r.state]++;
-    if (r.pose_valid) nat.add(from_result(r.map_from_camera), gt);
+    if (r.pose_valid) {
+      if (has_gt) nat.add(from_result(r.map_from_camera), gt);
+      else if (tsPose) nat.add(from_result(r.map_from_camera), tsT);
+      else nat.posed++;
+    }
     if (trace) {
-      const double en = r.pose_valid ? 100 * pos_err(from_result(r.map_from_camera), gt) : NAN;
-      const double et = tsPose ? 100 * pos_err(tsT, gt) : NAN;
+      const Rt& ref = has_gt ? gt : tsT;
+      const double en = r.pose_valid && (has_gt || tsPose) ? 100 * pos_err(from_result(r.map_from_camera), ref) : NAN;
+      const double et = tsPose && has_gt ? 100 * pos_err(tsT, gt) : NAN;
       std::fprintf(stderr, "%8.0f ms  state %u src %u mk %u inl %3u  native %6.2f cm  ts %6.2f cm\n", tMs, r.state, r.source,
                    r.marker_used, r.inliers, en, et);
     }
@@ -262,15 +276,18 @@ int main(int argc, char** argv) {
     return 1;
   }
   if (json) {
-    std::printf("{\n  \"scenario\": \"%s\", \"frames\": %d,\n  \"states\": {\"initializing\": %d, \"tracking\": %d, \"limited\": %d, \"lost\": %d},\n",
-                scenario.c_str(), frames, states[0], states[1], states[2], states[3]);
+    std::printf("{\n  \"scenario\": \"%s\", \"frames\": %d, \"groundTruth\": %s,\n  \"states\": {\"initializing\": %d, \"tracking\": %d, \"limited\": %d, \"lost\": %d},\n",
+                scenario.c_str(), frames, has_gt ? "true" : "false", states[0], states[1], states[2], states[3]);
     print_stats("native", nat, frames, true, false);
-    print_stats("ts", ts, frames, true, false);
+    if (has_gt) print_stats("ts", ts, frames, true, false);
+    else std::printf("  \"device\": {\"posed\": %d, \"coverage\": %.4f},\n", ts.posed, frames ? static_cast<double>(ts.posed) / frames : 0);
     std::printf("  \"frameMs\": {\"p50\": %.3f, \"p95\": %.3f, \"max\": %.3f}\n}\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
   } else {
     std::printf("%s: %d frames; native states init %d tracking %d limited %d lost %d\n", scenario.c_str(), frames, states[0], states[1], states[2], states[3]);
+    if (!has_gt) std::printf("device recording, no ground truth: native errors are vs the answer recorded on the device\n");
     print_stats("native", nat, frames, false, false);
-    print_stats("ts", ts, frames, false, true);
+    if (has_gt) print_stats("ts", ts, frames, false, true);
+    else std::printf("device  posed %4d/%d\n", ts.posed, frames);
     std::printf("native push_frame  p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
   }
   return 0;

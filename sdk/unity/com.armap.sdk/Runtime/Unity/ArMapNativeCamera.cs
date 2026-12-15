@@ -177,11 +177,44 @@ namespace ArMap.Sdk.Unity
         /// <summary>Forget the map (e.g. a new room); the next pose opens a new epoch.</summary>
         public void ResetTracking() => Source?.Reset();
 
+        /// <summary>Path of the recording in progress or the last one finished (null: none).</summary>
+        public string RecordingPath { get; private set; }
+        public bool Recording => Source?.Recorder != null;
+
+        /// <summary>
+        /// Start writing what the tracker gets (camera image, markers, gyroscope) and answers to a frame file under
+        /// Application.persistentDataPath, for replay on a computer (core/tools/tracker_replay). Large: about
+        /// 0.3 MB per 640×480 frame; stops by itself at <paramref name="maxMegabytes"/>. The file shows the user's
+        /// room: it stays on the phone unless the user sends it. Returns the path, or null when the tracker is not available.
+        /// Enable the gyroscope before starting if it should be in the file.
+        /// </summary>
+        public string StartRecording(int maxMegabytes = 512)
+        {
+            if (Source == null) return null;
+            StopRecording();
+            string path = System.IO.Path.Combine(Application.persistentDataPath, "armap-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".arfr");
+            Source.Recorder = new ArfrRecorder(System.IO.File.Create(path), "device", (long)maxMegabytes << 20);
+            RecordingPath = path;
+            return path;
+        }
+
+        /// <summary>Finish the recording file (frame count written). Returns frames written.</summary>
+        public int StopRecording()
+        {
+            var r = Source?.Recorder;
+            if (r == null) return 0;
+            Source.Recorder = null;
+            int n = r.Frames;
+            r.Dispose();
+            return n;
+        }
+
         private void OnDestroy()
         {
             if (Texture != null) { Texture.Stop(); Destroy(Texture); }
             if (contentRoot != null) contentRoot.Unbind();
             _ = Session?.StopAsync();
+            StopRecording();
             Source?.Dispose();
             Source = null;
         }

@@ -18,6 +18,13 @@ bool can_describe(int w, int h, double x, double y);
 // Rotated BRIEF at (x, y) of a pre-blurred image; caller checks can_describe.
 void describe(const float* g, int w, int h, double x, double y, uint32_t out[kDescWords]);
 double orientation(const float* g, int w, double x, double y);
+// descriptor.ts describeAffine / canDescribeAffine: the BRIEF pattern mapped through A = [a, b, c, d] (pattern offset
+// (u, v) → pixel offset (a·u + b·v, c·u + d·v)) instead of the orientation (plane-rectified descriptors).
+void describe_affine(const float* g, int w, int h, double x, double y, const double* A, uint32_t out[kDescWords]);
+bool can_describe_affine(int w, int h, double x, double y, const double* A);
+// Hamming distance between describe_affine(...) and ref, word by word; stops once it exceeds bound (the value
+// returned is then only known to be > bound).
+int affine_distance(const float* g, int w, int h, double x, double y, const double* A, const uint32_t* ref, int bound);
 
 int hamming(const uint32_t* a, const uint32_t* b);
 

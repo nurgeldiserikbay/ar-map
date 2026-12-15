@@ -95,6 +95,10 @@ struct Landmark {
   uint32_t desc[kDescWords];  // brief256-v1 at creation (for relocalisation)
   int64_t recorr_us;  // the reacquisition whose late correction moved it (recorrect_after_reacq), 0: none
   int64_t kf;         // keyframe that made it (Vo::next_kf at creation), −1: none
+  // Plane-rectified descriptor (plane-desc.ts), when the neighbouring map points show a flat surface around it.
+  bool has_plane;
+  double pl_u[3], pl_v[3], pl_n[3], pl_s;
+  uint32_t pl_desc[kDescWords];
   bool alive, anchored;
 };
 
@@ -318,6 +322,46 @@ double min_eigen_sym3(const double* A) {
   return q + 2 * p * std::cos(phi + 2 * kPi / 3);
 }
 
+// Symmetric 3×3 eigen decomposition (cyclic Jacobi): values ascending, vectors as rows of V.
+void sym_eigen3(const double* A, double* vals, double* V) {
+  double a[9];
+  std::memcpy(a, A, sizeof a);
+  double v[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // columns are eigenvectors
+  for (int sweep = 0; sweep < 30; sweep++) {
+    const double off = a[1] * a[1] + a[2] * a[2] + a[5] * a[5];
+    if (off < 1e-30) break;
+    for (int p = 0; p < 2; p++)
+      for (int q = p + 1; q < 3; q++) {
+        const double apq = a[p * 3 + q];
+        if (std::fabs(apq) < 1e-300) continue;
+        const double theta = (a[q * 3 + q] - a[p * 3 + p]) / (2 * apq);
+        const double t = (theta >= 0 ? 1.0 : -1.0) / (std::fabs(theta) + std::sqrt(theta * theta + 1));
+        const double c = 1 / std::sqrt(t * t + 1), sn = t * c;
+        for (int k = 0; k < 3; k++) {  // A ← A·J
+          const double akp = a[k * 3 + p], akq = a[k * 3 + q];
+          a[k * 3 + p] = c * akp - sn * akq;
+          a[k * 3 + q] = sn * akp + c * akq;
+        }
+        for (int k = 0; k < 3; k++) {  // A ← Jᵀ·A
+          const double apk = a[p * 3 + k], aqk = a[q * 3 + k];
+          a[p * 3 + k] = c * apk - sn * aqk;
+          a[q * 3 + k] = sn * apk + c * aqk;
+        }
+        for (int k = 0; k < 3; k++) {
+          const double vkp = v[k * 3 + p], vkq = v[k * 3 + q];
+          v[k * 3 + p] = c * vkp - sn * vkq;
+          v[k * 3 + q] = sn * vkp + c * vkq;
+        }
+      }
+  }
+  int idx[3] = {0, 1, 2};
+  std::sort(idx, idx + 3, [&](int x, int y) { return a[x * 4] < a[y * 4]; });
+  for (int i = 0; i < 3; i++) {
+    vals[i] = a[idx[i] * 4];
+    for (int k = 0; k < 3; k++) V[i * 3 + k] = v[k * 3 + idx[i]];
+  }
+}
+
 }  // namespace
 
 struct Vo {
@@ -420,6 +464,7 @@ struct Vo {
 namespace {
 
 const float* blurred_level0(Vo* v, const VoFrame& f);
+void describe_plane(Vo* v, const VoFrame& f, const double* T, Landmark& l, double x, double y, double depth);
 
 uint32_t corner_cells(uint32_t w, uint32_t h) {
   const uint32_t cell = 10;  // smallest grid cell used (relocalisation: max(10, w/20); new tracks: max(12, w/13))
@@ -743,6 +788,13 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     Track& t = v->tracks[i];
     if (t.lm >= 0) {
       refine_landmark(v, K, t, T, marker_visible);
+      // The surface is usually clear only once the map around has filled in: the plane-rectified descriptor is
+      // taken at a later observation (throttled: a neighbour search per try).
+      Landmark& l = v->lms[t.lm];
+      if (!l.has_plane && l.seen % 16 == 4) {
+        const double z = T[6] * l.X[0] + T[7] * l.X[1] + T[8] * l.X[2] + T[11];
+        if (z > 0.1) describe_plane(v, f, T, l, t.x, t.y, z);
+      }
       continue;
     }
     if (!t.has_birth) {
@@ -809,6 +861,7 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     describe(blurred_level0(v, f), static_cast<int>(f.width), static_cast<int>(f.height), t.x, t.y, l.desc);
     v->n_lm_alive++;
     t.lm = id;
+    describe_plane(v, f, T, l, t.x, t.y, zb);
     created++;
   }
   if (created) {
@@ -893,6 +946,110 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
     t.outlier_run = 0;
   }
   return true;
+}
+
+// plane-desc.ts surfaceNormal: smallest principal axis of the map points within radius of X, when they are clearly
+// planar (λmin ≤ flatness·λmid) and X itself lies on that plane.
+bool surface_normal(const Vo* v, const double* X, double radius, uint32_t min_points, double flatness, double* n) {
+  const double r2 = radius * radius;
+  double c[3] = {0, 0, 0};
+  uint32_t cnt = 0;
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    const Landmark& l = v->lms[i];
+    if (!l.alive) continue;
+    const double d[3] = {l.X[0] - X[0], l.X[1] - X[1], l.X[2] - X[2]};
+    if (dot3(d, d) > r2) continue;
+    for (int k = 0; k < 3; k++) c[k] += l.X[k];
+    cnt++;
+  }
+  if (cnt < min_points) return false;
+  for (double& x : c) x /= cnt;
+  double C[9] = {0};
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    const Landmark& l = v->lms[i];
+    if (!l.alive) continue;
+    const double d0[3] = {l.X[0] - X[0], l.X[1] - X[1], l.X[2] - X[2]};
+    if (dot3(d0, d0) > r2) continue;
+    const double d[3] = {l.X[0] - c[0], l.X[1] - c[1], l.X[2] - c[2]};
+    for (int a = 0; a < 3; a++)
+      for (int b = 0; b < 3; b++) C[a * 3 + b] += d[a] * d[b];
+  }
+  double vals[3], V[9];
+  sym_eigen3(C, vals, V);
+  if (!(vals[1] > 0) || vals[0] > flatness * vals[1]) return false;
+  const double nl = len3(V);
+  for (int k = 0; k < 3; k++) n[k] = V[k] / nl;
+  const double off = std::fabs(n[0] * (X[0] - c[0]) + n[1] * (X[1] - c[1]) + n[2] * (X[2] - c[2]));
+  return off <= 0.15 * radius;
+}
+
+void cross3(const double* a, const double* b, double* o) {
+  o[0] = a[1] * b[2] - a[2] * b[1];
+  o[1] = a[2] * b[0] - a[0] * b[2];
+  o[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// plane-desc.ts planeAffine: local affine plane → image at X (pattern offset (a, b) ↦ pixel offset); false when seen
+// too obliquely (|cos| < 0.25) or behind.
+bool plane_affine(const double* K, const double* T, const Landmark& l, double* A) {
+  double Xc[3];
+  rt_apply(T, l.X, Xc);
+  const double z = Xc[2];
+  if (!(z > 0.05)) return false;
+  double nc[3], ray[3];
+  mat_vec(T, l.pl_n, nc);
+  const double nr = len3(Xc);
+  for (int k = 0; k < 3; k++) ray[k] = Xc[k] / nr;
+  if (std::fabs(dot3(nc, ray)) < 0.25) return false;
+  double ru[3], rv[3];
+  mat_vec(T, l.pl_u, ru);
+  mat_vec(T, l.pl_v, rv);
+  for (int k = 0; k < 3; k++) {
+    ru[k] *= l.pl_s;
+    rv[k] *= l.pl_s;
+  }
+  const auto jx = [&](const double* w) { return (K[0] / z) * (w[0] - (Xc[0] / z) * w[2]); };
+  const auto jy = [&](const double* w) { return (K[1] / z) * (w[1] - (Xc[1] / z) * w[2]); };
+  A[0] = jx(ru);
+  A[1] = jx(rv);
+  A[2] = jy(ru);
+  A[3] = jy(rv);
+  return true;
+}
+
+// tracker.ts describePlane: the plane-rectified descriptor of a landmark seen at (x, y) from T at this depth.
+void describe_plane(Vo* v, const VoFrame& f, const double* T, Landmark& l, double x, double y, double depth) {
+  double n[3];
+  if (!surface_normal(v, l.X, std::max(0.3, 0.15 * depth), 7, 0.3, n)) return;
+  double C[3];
+  center(T, C);
+  if (n[0] * (C[0] - l.X[0]) + n[1] * (C[1] - l.X[1]) + n[2] * (C[2] - l.X[2]) < 0)
+    for (double& q : n) q = -q;
+  // planeFrame: u horizontal (up × n) on walls, world X in the plane on floors and ceilings.
+  const double up[3] = {0, 1, 0}, zz[3] = {0, 0, 1};
+  double u[3], w[3];
+  cross3(up, n, u);
+  if (len3(u) < 0.3) cross3(n, zz, u);
+  double nu = len3(u);
+  for (double& q : u) q /= nu;
+  cross3(n, u, w);
+  nu = len3(w);
+  for (double& q : w) q /= nu;
+  Landmark tmp = l;
+  std::memcpy(tmp.pl_u, u, sizeof u);
+  std::memcpy(tmp.pl_v, w, sizeof w);
+  std::memcpy(tmp.pl_n, n, sizeof n);
+  tmp.pl_s = depth / f.K[0];
+  double A[4];
+  if (!plane_affine(f.K, T, tmp, A)) return;
+  const int iw = static_cast<int>(f.width), ih = static_cast<int>(f.height);
+  if (!can_describe_affine(iw, ih, x, y, A)) return;
+  std::memcpy(l.pl_u, u, sizeof u);
+  std::memcpy(l.pl_v, w, sizeof w);
+  std::memcpy(l.pl_n, n, sizeof n);
+  l.pl_s = tmp.pl_s;
+  describe_affine(blurred_level0(v, f), iw, ih, x, y, A, l.pl_desc);
+  l.has_plane = true;
 }
 
 // Keyframe by id, or nullptr when it has left the ring.
@@ -1044,18 +1201,29 @@ void apply_correction(Vo* v, const Keyframe& base, const double* Tcur, const dou
 
 // tracker.ts guidedMatch (plain BRIEF): each landmark projecting into the image is compared with the corners within
 // radius_px of its predicted pixel (best must beat the second by `ratio`, distance ≤ 64); a corner keeps its best.
-void guided_match(Vo* v, const double* K, const double* T, uint32_t w, uint32_t h, uint32_t nq, const int32_t* lms,
-                  uint32_t nl, double radius_px, double ratio) {
+void guided_match(Vo* v, const double* K, const double* T, const float* bl, uint32_t w, uint32_t h, uint32_t nq,
+                  const int32_t* lms, uint32_t nl, double radius_px, double ratio) {
   for (uint32_t i = 0; i < nq; i++) v->g_lm[i] = -1;
   for (uint32_t j = 0; j < nl; j++) {
     const Landmark& l = v->lms[lms[j]];
     double u, q, z;
     if (!project(K, T, l.X, 1e-6, &u, &q, &z) || !in_image(w, h, u, q, 4)) continue;
+    // Plane-rectified comparison where the landmark has one and its surface faces the camera.
+    double A[4];
+    const bool plane = l.has_plane && plane_affine(K, T, l, A);
     int best = -1, bd = 1 << 30, second = 1 << 30;
     for (uint32_t i = 0; i < nq; i++) {
       const double dx = v->q_xy[2 * i] - u, dy = v->q_xy[2 * i + 1] - q;
       if (dx * dx + dy * dy > radius_px * radius_px) continue;
-      const int d = hamming(v->q_desc + kDescWords * i, l.desc);
+      int d;
+      if (plane && can_describe_affine(static_cast<int>(w), static_cast<int>(h), v->q_xy[2 * i], v->q_xy[2 * i + 1], A)) {
+        // Past min(second, 76) a candidate changes nothing: it is not the best, and a second best ≥ 76 always passes
+        // the ratio test of a best ≤ 64 (0.85 · 76 > 64).
+        d = affine_distance(bl, static_cast<int>(w), static_cast<int>(h), v->q_xy[2 * i], v->q_xy[2 * i + 1], A, l.pl_desc,
+                            std::min(second, 76));
+      } else {
+        d = hamming(v->q_desc + kDescWords * i, l.desc);
+      }
       if (d < bd) {
         second = bd;
         bd = d;
@@ -1122,7 +1290,7 @@ bool try_loop(Vo* v, const VoFrame& f, const double* T, double* Tout) {
   const double path_max = std::max(0.0, v->odometer - kf_odo);
   const double gate_rad = (kLoopGateDeg + kLoopGateDegPerM * path_max) * kDeg;
   const double radius = std::min(kLoopSearchPx, std::max(8.0, K[0] * (gate_rad + (kLoopGateM + kLoopGatePerM * path_max) / std::max(0.5, depth))));
-  guided_match(v, K, T, w, h, nq, v->cand, nc, radius, 0.85);
+  guided_match(v, K, T, bl, w, h, nq, v->cand, nc, radius, 0.85);
   uint32_t n = 0;
   for (uint32_t i = 0; i < nq; i++) {
     if (v->g_lm[i] < 0) continue;

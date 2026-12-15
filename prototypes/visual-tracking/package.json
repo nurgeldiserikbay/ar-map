@@ -26,7 +26,8 @@
     "geobench": "tsx bench/geometry-run.ts",
     "labsummary": "tsx bench/lab-summary.ts",
     "printbench": "tsx bench/print-run.ts",
-    "multibench": "tsx bench/multidevice-run.ts"
+    "multibench": "tsx bench/multidevice-run.ts",
+    "export-frames": "tsx bench/export-frames.ts"
   },
   "devDependencies": {
     "@types/node": "^22.0.0",

@@ -1,0 +1,60 @@
+name: Native tracker replay (synthetic)
+# Exports synthetic scenarios from the TS simulator (prototypes/visual-tracking `npm run export-frames`) and replays
+# them through the native C++ tracker (core/tools/tracker_replay): coverage and error against ground truth, next to
+# the TS tracker on the very same frames. Synthetic only: says nothing about A51 / Note 13 Pro.
+on:
+  push:
+    branches: [main]
+    paths: ['core/**', 'prototypes/visual-tracking/**', 'prototypes/marker-core/src/**', '.github/workflows/native-replay.yml']
+  pull_request:
+    paths: ['core/**', 'prototypes/visual-tracking/**', 'prototypes/marker-core/src/**', '.github/workflows/native-replay.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Install
+        run: |
+          (cd prototypes/marker-core && npm ci)
+          (cd prototypes/visual-tracking && npm ci)
+      - name: Build the replay tool
+        run: |
+          cmake -S core -B build/core -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/core --target tracker_replay -j
+      - name: Export and replay
+        run: |
+          set -euo pipefail
+          mkdir -p replay
+          for s in walk-1m walk-3m interruption; do
+            (cd prototypes/visual-tracking && npm run -s export-frames -- --scenario "$s" --out "$GITHUB_WORKSPACE/replay/$s.arfr")
+            build/core/tracker_replay "replay/$s.arfr" --json | tee "replay/$s.json"
+            build/core/tracker_replay "replay/$s.arfr"
+            rm "replay/$s.arfr"
+          done
+      - name: Check (phase 1, marker only)
+        run: |
+          python3 - <<'PY'
+          import json, glob, sys
+          bad = []
+          for f in sorted(glob.glob('replay/*.json')):
+              r = json.load(open(f))
+              n = r['native']
+              # Phase 1 poses only from the marker: it must pose whenever the marker is usable, and those poses must
+              # be good. Coverage and the gap to the TS tracker are reported, not gated, until visual odometry lands.
+              if n['posed'] == 0: bad.append(f"{r['scenario']}: native never posed")
+              elif n['posP95Cm'] > 10: bad.append(f"{r['scenario']}: native p95 {n['posP95Cm']:.1f} cm > 10 cm")
+              print(f"{r['scenario']}: native {n['coverage']*100:.0f}% p95 {n['posP95Cm']:.2f} cm | ts {r['ts']['coverage']*100:.0f}% p95 {r['ts']['posP95Cm']:.2f} cm")
+          if bad: print('\n'.join(bad)); sys.exit(1)
+          PY
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-replay-${{ github.sha }}
+          path: replay/*.json
+          retention-days: 30

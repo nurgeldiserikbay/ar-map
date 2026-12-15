@@ -28,4 +28,7 @@ if(BUILD_TESTING)
   add_executable(tracker_test test/tracker_test.cpp)
   target_link_libraries(tracker_test PRIVATE ar_map_core)
   add_test(NAME tracker COMMAND tracker_test)
+  # Synthetic replay of exported frames (prototypes/visual-tracking `npm run export-frames`); not a ctest.
+  add_executable(tracker_replay tools/tracker_replay.cpp)
+  target_link_libraries(tracker_replay PRIVATE ar_map_core)
 endif()

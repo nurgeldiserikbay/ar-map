@@ -30,8 +30,10 @@ ready=0
 for i in $(seq 1 20); do if api -o /dev/null https://api.armap.test:18443/healthz; then ready=1; break; fi; sleep 1; done
 [[ "$ready" == 1 ]] || { echo 'Gateway did not start'; exit 1; }
 expect 'Public health blocked' 404 "$(api -o /dev/null -w '%{http_code}' https://api.armap.test:18443/healthz)"
-expect 'API authentication' 401 "$(api -o /dev/null -w '%{http_code}' https://api.armap.test:18443/v1/spaces)"
-api -D "$tmp/headers" -o /dev/null https://api.armap.test:18443/v1/spaces
+expect 'API authentication' 401 "$(api -o "$tmp/api-body" -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' https://api.armap.test:18443/v1/spaces)"
+node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1]));if(x.code!=="AUTH_REQUIRED")process.exit(1)' "$tmp/api-body"
+expect 'Unsupported API method' 405 "$(api -o /dev/null -w '%{http_code}' https://api.armap.test:18443/v1/spaces)"
+api -D "$tmp/headers" -o /dev/null -H 'Content-Type: application/json' -d '{}' https://api.armap.test:18443/v1/spaces
 grep -qi '^strict-transport-security: max-age=86400' "$tmp/headers"
 # Client without a certificate must not reach the identity endpoint.
 code="$(identity -o /dev/null -w '%{http_code}' -X POST https://identity.armap.test:18444/v1/session/exchange || true)"
@@ -39,7 +41,8 @@ printf 'No client certificate: HTTP %s\n' "$code"
 [[ "$code" == 000 || "$code" == 400 || "$code" == 496 ]]
 # Certificate accepted, but the application still rejects an invalid assertion.
 expect 'Identity method restriction' 405 "$(identity --cert "$tmp/client.crt" --key "$tmp/client.key" -o /dev/null -w '%{http_code}' https://identity.armap.test:18444/v1/session/exchange)"
-code="$(identity --cert "$tmp/client.crt" --key "$tmp/client.key" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' https://identity.armap.test:18444/v1/session/exchange)"
+code="$(identity --cert "$tmp/client.crt" --key "$tmp/client.key" -o "$tmp/identity-body" -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' https://identity.armap.test:18444/v1/session/exchange)"
 printf 'Invalid assertion with trusted client cert: HTTP %s\n' "$code"
-[[ "$code" == 400 || "$code" == 401 ]]
+expect 'Malformed assertion body' 400 "$code"
+node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1]));if(x.code!=="REQUEST")process.exit(1)' "$tmp/identity-body"
 echo GATEWAY_TLS_MTLS_RUNTIME_OK

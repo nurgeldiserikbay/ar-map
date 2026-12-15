@@ -56,7 +56,7 @@ services:
       dockerfile: server/Dockerfile
     environment:
       NODE_ENV: production
-      HOST: 0.0.0.0
+      HOST: 127.0.0.1
       PORT: "8080"
       MAP_FORBID_DIRECT_ISSUANCE: "1"
       DATABASE_URL: postgresql://local_api:${LOCAL_API_PASSWORD}@db.armap.test:5432/armap_development
@@ -75,7 +75,7 @@ services:
     command: [node, src/identity-main.mjs]
     environment:
       NODE_ENV: production
-      IDENTITY_HOST: 0.0.0.0
+      IDENTITY_HOST: 127.0.0.1
       IDENTITY_PORT: "8081"
       IDENTITY_DATABASE_URL: postgresql://local_exchange:${LOCAL_EXCHANGE_PASSWORD}@db.armap.test:5432/armap_development
       IDENTITY_ISSUERS_JSON: ${LOCAL_ISSUER}
@@ -112,9 +112,11 @@ for service in api identity; do
   ready=0
   for i in $(seq 1 45); do
     if compose exec -T "$service" node -e 'fetch("http://127.0.0.1:"+process.argv[1]+"/readyz",{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))' "$port"; then ready=1; break; fi
+    cid="$(compose ps -aq "$service")"
+    if [[ -n "$cid" && "$(docker --context default inspect --format '{{.State.Running}}' "$cid")" == false ]]; then break; fi
     sleep 2
   done
-  [[ "$ready" == 1 ]] || { compose logs --tail=40 "$service"; exit 1; }
+  [[ "$ready" == 1 ]] || { compose logs --tail=40 api identity; exit 1; }
 done
 [[ "$(compose exec -T db psql -X -U armap -d armap_development -Atc "select count(distinct a.usename) from pg_stat_activity a join pg_stat_ssl s using(pid) where a.usename in ('local_api','local_exchange') and s.ssl")" == 2 ]]
 echo LOCAL_SYNTHETIC_TLS_SMOKE_OK

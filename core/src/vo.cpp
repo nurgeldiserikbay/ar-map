@@ -9,6 +9,7 @@
 #include <new>
 
 #include "ar_map/vision.h"
+#include "ba_internal.h"
 #include "vision_internal.h"
 
 namespace ar_map_internal {
@@ -36,6 +37,13 @@ constexpr int64_t kMarkerGapUs = 400000;
 constexpr int64_t kMaxPredictUs = 250000;
 constexpr double kConflictGateM = 0.15, kConflictGatePerM = 0.15;
 constexpr double kConflictGateDeg = 6, kConflictGateDegPerM = 3;
+// Local bundle adjustment (tracker.ts localBA; no gyroscope here, so a turn alone never makes a window frame).
+constexpr uint32_t kBaWindow = 8;
+constexpr double kBaMinMoveM = 0.1;
+constexpr int64_t kBaMaxGapUs = 700000;
+constexpr double kBaMaxStepM = 0.05, kBaMaxStepDeg = 2;
+constexpr uint32_t kBaIterations = 5;
+constexpr uint32_t kBaMaxPoints = kBaWindow * kMaxTracks, kBaMaxObs = kBaWindow * kMaxTracks;
 constexpr double kPi = 3.141592653589793;
 constexpr double kDeg = kPi / 180;
 
@@ -53,7 +61,24 @@ struct Landmark {
   double A[9], b[3];  // ray accumulator: A = Σ w (I − d dᵀ), b = Σ w (I − d dᵀ) C
   int32_t n_obs, seen, outliers, uses;
   int64_t created_us, last_seen_us;
+  uint32_t gen;      // bumped when the slot is reused, so old references can tell
+  int32_t ba_pt;     // scratch: point index in the current BA problem, or -1
+  int32_t ba_count;  // scratch: window frames that see it
   bool alive, anchored;
+};
+
+struct BaObs {
+  int32_t lm;
+  uint32_t gen;
+  double x, y;
+};
+
+struct BaFrame {
+  int64_t us;
+  double T[12];
+  bool anchored;  // the marker was in view: the frame carries the metric frame
+  uint32_t n_obs;
+  BaObs obs[kMaxTracks];
 };
 
 // ------------------------------------------------------------------ small geometry (T = R row-major, then t)
@@ -281,6 +306,19 @@ struct Vo {
   uint8_t* pinl;
   int32_t* pidx;  // track index of each mapped correspondence
 
+  // Local BA window (ring in order: oldest first) and the problem buffers.
+  BaFrame* ba;
+  uint32_t n_ba;
+  double* ba_poses;
+  uint8_t* ba_pose_fixed;
+  double* ba_points;
+  uint8_t* ba_point_fixed;
+  int32_t* ba_point_lm;
+  int32_t* ba_obs_idx;
+  double* ba_obs_xy;
+  void* ba_scratch;
+  size_t ba_scratch_cap;
+
   // Motion and session state.
   bool initialized;
   bool has_last, has_prev_pose;
@@ -324,7 +362,7 @@ void remove_landmark(Vo* v, int32_t id) {
 
 // A free landmark index, evicting the weakest unused landmark when the map is full (tracker.ts evictLandmarks).
 int32_t alloc_landmark(Vo* v) {
-  if (v->n_lm_used < kMaxLandmarks) return static_cast<int32_t>(v->n_lm_used++);
+  if (v->n_lm_used < kMaxLandmarks) return static_cast<int32_t>(v->n_lm_used++);  // fresh slot: gen 0
   int32_t best = -1;
   for (uint32_t i = 0; i < v->n_lm_used; i++) {
     const Landmark& l = v->lms[i];
@@ -636,7 +674,9 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     const int32_t id = alloc_landmark(v);
     if (id < 0) continue;
     Landmark& l = v->lms[id];
+    const uint32_t gen = l.gen + 1;
     std::memset(&l, 0, sizeof l);
+    l.gen = gen;
     std::memcpy(l.X, X, sizeof X);
     l.alive = true;
     l.anchored = marker_visible;
@@ -653,6 +693,102 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
   return created;
 }
 
+
+// tracker.ts localBA: a window of up to 8 frames taken every 10 cm (or 0.7 s), points seen twice in it are free
+// unless they carry the metric frame (made with the marker or older than the window); the two oldest frames and
+// every frame with the marker are fixed. Returns true and writes T when the adjustment is accepted.
+bool local_ba(Vo* v, const double* K, int64_t now, double* T, bool marker_in_view) {
+  if (v->n_ba) {
+    const BaFrame& last = v->ba[v->n_ba - 1];
+    double dt, dr;
+    rt_distance(last.T, T, &dt, &dr);
+    if (dt < kBaMinMoveM && now - last.us < kBaMaxGapUs) return false;
+  }
+  if (v->n_ba == kBaWindow) {
+    std::memmove(v->ba, v->ba + 1, sizeof(BaFrame) * (kBaWindow - 1));
+    v->n_ba--;
+  }
+  BaFrame& fr = v->ba[v->n_ba++];
+  fr.us = now;
+  std::memcpy(fr.T, T, sizeof fr.T);
+  fr.anchored = marker_in_view;
+  fr.n_obs = 0;
+  for (uint32_t i = 0; i < v->n_tracks; i++) {
+    const Track& t = v->tracks[i];
+    if (t.lm < 0) continue;
+    const Landmark& l = v->lms[t.lm];
+    double u, q, z;
+    if (project(K, T, l.X, 1e-6, &u, &q, &z) && std::hypot(u - t.x, q - t.y) <= kReprojPx)
+      fr.obs[fr.n_obs++] = BaObs{t.lm, l.gen, t.x, t.y};
+  }
+  if (marker_in_view || v->n_ba < 4) return false;
+
+  const uint32_t nW = v->n_ba;
+  auto valid = [&](const BaObs& o) { return v->lms[o.lm].alive && v->lms[o.lm].gen == o.gen; };
+  for (uint32_t i = 0; i < nW; i++)
+    for (uint32_t k = 0; k < v->ba[i].n_obs; k++) {
+      const BaObs& o = v->ba[i].obs[k];
+      v->lms[o.lm].ba_pt = -1;
+      v->lms[o.lm].ba_count = 0;
+    }
+  for (uint32_t i = 0; i < nW; i++)
+    for (uint32_t k = 0; k < v->ba[i].n_obs; k++)
+      if (valid(v->ba[i].obs[k])) v->lms[v->ba[i].obs[k].lm].ba_count++;
+  uint32_t nX = 0, nO = 0, nFree = 0;
+  for (uint32_t i = 0; i < nW; i++) {
+    const BaFrame& f = v->ba[i];
+    std::memcpy(v->ba_poses + 12 * i, f.T, sizeof f.T);
+    v->ba_pose_fixed[i] = (i < 2 || f.anchored) ? 1 : 0;
+    if (!v->ba_pose_fixed[i]) nFree++;
+    for (uint32_t k = 0; k < f.n_obs; k++) {
+      const BaObs& o = f.obs[k];
+      if (!valid(o)) continue;
+      Landmark& l = v->lms[o.lm];
+      if (l.ba_pt < 0) {
+        l.ba_pt = static_cast<int32_t>(nX);
+        std::memcpy(v->ba_points + 3 * nX, l.X, sizeof l.X);
+        v->ba_point_fixed[nX] = (l.anchored || l.created_us < v->ba[0].us || l.ba_count < 2) ? 1 : 0;
+        v->ba_point_lm[nX] = o.lm;
+        nX++;
+      }
+      v->ba_obs_idx[2 * nO] = static_cast<int32_t>(i);
+      v->ba_obs_idx[2 * nO + 1] = l.ba_pt;
+      v->ba_obs_xy[2 * nO] = o.x;
+      v->ba_obs_xy[2 * nO + 1] = o.y;
+      nO++;
+    }
+  }
+  double stats[4];
+  const ar_status s = ba_solve_planes(K, nW, v->ba_poses, v->ba_pose_fixed, nX, v->ba_points, v->ba_point_fixed, nO,
+                                      v->ba_obs_idx, v->ba_obs_xy, 0, nullptr, nullptr, 0, nullptr, nullptr, kAssumedSigmaPx,
+                                      kReprojPx, kBaIterations, stats, v->ba_scratch, v->ba_scratch_cap, nullptr);
+  (void)nFree;
+  if (s != AR_OK || !(stats[1] < stats[0]) || stats[3] > nO * 0.2) return false;
+  // Sanity: a local adjustment nudges; a jump means the window was ill-posed.
+  const double* Tn = v->ba_poses + 12 * (nW - 1);
+  for (uint32_t i = 0; i < 12 * nW; i++)
+    if (!std::isfinite(v->ba_poses[i])) return false;
+  for (uint32_t j = 0; j < 3 * nX; j++)
+    if (!std::isfinite(v->ba_points[j])) return false;
+  double dt, dr;
+  rt_distance(v->ba[nW - 1].T, Tn, &dt, &dr);
+  if (dt > kBaMaxStepM || dr / kDeg > kBaMaxStepDeg) return false;
+  for (uint32_t i = 0; i < nW; i++) {
+    std::memcpy(v->ba[i].T, v->ba_poses + 12 * i, sizeof v->ba[i].T);
+    orthonormalize(v->ba[i].T);
+  }
+  for (uint32_t j = 0; j < nX; j++) {
+    if (v->ba_point_fixed[j]) continue;
+    Landmark& l = v->lms[v->ba_point_lm[j]];
+    std::memcpy(l.X, v->ba_points + 3 * j, sizeof l.X);
+    // The ray accumulator holds rays from the old poses.
+    std::memset(l.A, 0, sizeof l.A);
+    std::memset(l.b, 0, sizeof l.b);
+    l.n_obs = 0;
+  }
+  std::memcpy(T, v->ba[nW - 1].T, sizeof v->ba[nW - 1].T);
+  return true;
+}
 }  // namespace
 
 Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
@@ -686,7 +822,18 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->pdepth = static_cast<double*>(std::calloc(nc, sizeof(double)));
   v->pinl = static_cast<uint8_t*>(std::calloc(nc, 1));
   v->pidx = static_cast<int32_t*>(std::calloc(nc, sizeof(int32_t)));
-  if (!v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
+  v->ba = static_cast<BaFrame*>(std::calloc(kBaWindow, sizeof(BaFrame)));
+  v->ba_poses = static_cast<double*>(std::calloc(12 * kBaWindow, sizeof(double)));
+  v->ba_pose_fixed = static_cast<uint8_t*>(std::calloc(kBaWindow, 1));
+  v->ba_points = static_cast<double*>(std::calloc(3 * kBaMaxPoints, sizeof(double)));
+  v->ba_point_fixed = static_cast<uint8_t*>(std::calloc(kBaMaxPoints, 1));
+  v->ba_point_lm = static_cast<int32_t*>(std::calloc(kBaMaxPoints, sizeof(int32_t)));
+  v->ba_obs_idx = static_cast<int32_t*>(std::calloc(2 * kBaMaxObs, sizeof(int32_t)));
+  v->ba_obs_xy = static_cast<double*>(std::calloc(2 * kBaMaxObs, sizeof(double)));
+  v->ba_scratch_cap = ba_scratch_bytes(kBaWindow, kBaMaxPoints, kBaMaxObs, kBaWindow);
+  v->ba_scratch = std::calloc(1, v->ba_scratch_cap);
+  if (!v->ba || !v->ba_poses || !v->ba_pose_fixed || !v->ba_points || !v->ba_point_fixed || !v->ba_point_lm ||
+      !v->ba_obs_idx || !v->ba_obs_xy || !v->ba_scratch || !v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
       !v->guesses || !v->klt_out || !v->klt_ok || !v->corner_scratch || !v->corner_out || !v->occ || !v->pX || !v->pp ||
       !v->pw || !v->pdepth || !v->pinl || !v->pidx) {
     vo_destroy(v);
@@ -718,6 +865,15 @@ void vo_destroy(Vo* v) {
   std::free(v->pdepth);
   std::free(v->pinl);
   std::free(v->pidx);
+  std::free(v->ba);
+  std::free(v->ba_poses);
+  std::free(v->ba_pose_fixed);
+  std::free(v->ba_points);
+  std::free(v->ba_point_fixed);
+  std::free(v->ba_point_lm);
+  std::free(v->ba_obs_idx);
+  std::free(v->ba_obs_xy);
+  std::free(v->ba_scratch);
   std::free(v);
 }
 
@@ -738,6 +894,7 @@ void vo_reset(Vo* v) {
   v->last_marker_us = 0;
   v->path_since_marker = 0;
   v->was_tracking = false;
+  v->n_ba = 0;
 }
 
 void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
@@ -973,6 +1130,8 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
                                     (r.state == kVoLimited && ref_n_inl >= kLimitedInliers + 2 &&
                                      ref_rel_std * kAssumedSigmaPx <= kMaxRelStd * kLimitedMapFactor));
     if (mappable) {
+      // 5a. Local bundle adjustment when a new window frame is taken (no marker in view).
+      if (vo.ok && !conflict && local_ba(v, K, f.ts_us, T, mk)) r.ba = true;
       // With the marker in view, map from the marker-only pose: its errors are independent frame to frame.
       const double* mapT = T;
       if (mk && !conflict) {
@@ -1004,6 +1163,7 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
     r.state = kVoNone;
     r.source = kVoSrcNone;
     v->has_prev_pose = false;
+    v->n_ba = 0;  // a frame without a pose breaks the window's chain
   }
   v->has_prev = true;
   v->has_frame_ts = true;

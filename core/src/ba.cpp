@@ -6,6 +6,7 @@
 // One malloc per call sized from the problem; nothing is allocated inside the
 // iterations, nothing is written to the caller's arrays unless the call succeeds.
 #include "ar_map/ba.h"
+#include "ba_internal.h"
 
 #include <cmath>
 #include <cstdlib>
@@ -231,12 +232,20 @@ extern "C" ar_status ar_ba_solve(const double* K, uint32_t n_poses, double* pose
                             n_priors, prior_idx, prior_rel, 0, nullptr, nullptr, sigma_px, huber_px, iterations, stats);
 }
 
-extern "C" ar_status ar_ba_solve_planes(const double* K, uint32_t n_poses, double* poses_io, const uint8_t* pose_fixed,
+size_t ar_map_internal::ba_scratch_bytes(uint32_t n_poses, uint32_t n_points, uint32_t n_obs, uint32_t n_free) {
+  const size_t nP = n_poses, nX = n_points, nO = n_obs;
+  const size_t Dn = size_t(6) * n_free;
+  return 8 * (12 * nP * 3 + 3 * nX * 3 + 4 * Dn * Dn + 6 * Dn + 9 * nX * 2 + 3 * nX + 18 * nO + 18 * nP + 64) +
+         4 * (nP + 2 * nX + 2 * nO + 2 * nX + 64) + nX + 256;
+}
+
+ar_status ar_map_internal::ba_solve_planes(const double* K, uint32_t n_poses, double* poses_io, const uint8_t* pose_fixed,
                                         uint32_t n_points, double* points_io, const uint8_t* point_fixed,
                                         uint32_t n_obs, const int32_t* obs_idx, const double* obs_xy,
                                         uint32_t n_priors, const int32_t* prior_idx, const double* prior_rel,
                                         uint32_t n_planes, const int32_t* plane_idx, const double* plane_nd,
-                                        double sigma_px, double huber_px, uint32_t iterations, double* stats) {
+                                        double sigma_px, double huber_px, uint32_t iterations, double* stats,
+                                        void* scratch, size_t cap, size_t* need) {
   if (!K || !stats || (n_poses && (!poses_io || !pose_fixed)) || (n_points && (!points_io || !point_fixed)) ||
       (n_obs && (!obs_idx || !obs_xy)) || (n_priors && (!prior_idx || !prior_rel)) ||
       (n_planes && (!plane_idx || !plane_nd)))
@@ -265,12 +274,10 @@ extern "C" ar_status ar_ba_solve_planes(const double* K, uint32_t n_poses, doubl
   int freeCount = 0;
   for (int i = 0; i < nP; i++)
     if (!pose_fixed[i]) freeCount++;
-  const size_t Dn = size_t(6) * freeCount;
-  const size_t bytes = 8 * (12 * nP * 3 + 3 * nX * 3 + 4 * Dn * Dn + 6 * Dn + 9 * nX * 2 + 3 * nX + 18 * size_t(nO) +
-                            18 * size_t(nP) + 64) +
-                       4 * (nP + 2 * size_t(nX) + 2 * size_t(nO) + 2 * nX + 64) + nX + 256;
-  Arena ar{static_cast<char*>(std::malloc(bytes)), 0, bytes};
-  if (!ar.base) return AR_RANGE;
+  const size_t bytes = ar_map_internal::ba_scratch_bytes(n_poses, n_points, n_obs, uint32_t(freeCount));
+  if (need) *need = bytes;
+  if (!scratch || cap < bytes) return AR_RANGE;
+  Arena ar{static_cast<char*>(scratch), 0, bytes};
 
   double* poses = ar.take<double>(12 * nP);
   double* points = ar.take<double>(3 * nX);
@@ -536,6 +543,26 @@ extern "C" ar_status ar_ba_solve_planes(const double* K, uint32_t n_poses, doubl
   stats[1] = cur;
   stats[2] = it;
   stats[3] = outliers;
-  std::free(ar.base);
   return AR_OK;
+}
+
+extern "C" ar_status ar_ba_solve_planes(const double* K, uint32_t n_poses, double* poses_io, const uint8_t* pose_fixed,
+                                        uint32_t n_points, double* points_io, const uint8_t* point_fixed,
+                                        uint32_t n_obs, const int32_t* obs_idx, const double* obs_xy,
+                                        uint32_t n_priors, const int32_t* prior_idx, const double* prior_rel,
+                                        uint32_t n_planes, const int32_t* plane_idx, const double* plane_nd,
+                                        double sigma_px, double huber_px, uint32_t iterations, double* stats) {
+  // First call validates and sizes the work memory (nothing written), the second solves in it.
+  size_t need = 0;
+  ar_status s = ar_map_internal::ba_solve_planes(K, n_poses, poses_io, pose_fixed, n_points, points_io, point_fixed, n_obs,
+                                                 obs_idx, obs_xy, n_priors, prior_idx, prior_rel, n_planes, plane_idx,
+                                                 plane_nd, sigma_px, huber_px, iterations, stats, nullptr, 0, &need);
+  if (s != AR_RANGE) return s;
+  void* mem = std::malloc(need);
+  if (!mem) return AR_RANGE;
+  s = ar_map_internal::ba_solve_planes(K, n_poses, poses_io, pose_fixed, n_points, points_io, point_fixed, n_obs, obs_idx,
+                                       obs_xy, n_priors, prior_idx, prior_rel, n_planes, plane_idx, plane_nd, sigma_px,
+                                       huber_px, iterations, stats, mem, need, nullptr);
+  std::free(mem);
+  return s;
 }

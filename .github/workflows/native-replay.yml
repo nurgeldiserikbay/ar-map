@@ -37,19 +37,19 @@ jobs:
             build/core/tracker_replay "replay/$s.arfr"
             rm "replay/$s.arfr"
           done
-      - name: Check (phase 2a regression gates)
+      - name: Check (phase 2 regression gates)
         run: |
           python3 - <<'PY'
           import json, glob, sys
-          # Phase 2a: visual odometry without local BA, relocalisation or loop closure (docs/native-tracker.md).
+          # Phase 2a–2b: visual odometry with local BA, without relocalisation or loop closure (docs/native-tracker.md).
           # Gates sit above today's numbers with margin; they catch regressions, they are not targets.
           # scenario: (min native coverage, max native p95 cm)
           gates = {
-              'walk-1m': (0.95, 6),
-              'walk-3m': (0.85, 30),
+              'walk-1m': (0.95, 4),
+              'walk-3m': (0.85, 10),
               'interruption': (0.60, 5),
-              'room-loop': (0.95, 8),
-              'moved-marker': (0.85, 25),  # a second copy of the marker 1.5 m away must not be snapped to
+              'room-loop': (0.95, 14),
+              'moved-marker': (0.85, 18),  # a second copy of the marker 1.5 m away must not be snapped to
           }
           bad = []
           for f in sorted(glob.glob('replay/*.json')):

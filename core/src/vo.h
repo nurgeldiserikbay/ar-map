@@ -2,8 +2,9 @@
 //
 // A minimal port of prototypes/visual-tracking/src/tracker.ts: pyramidal KLT tracks refined against their first
 // patch, pose from the tracked map points (robust Gauss–Newton from a constant-velocity prediction), marker fusion
-// with the drift gates, two-view triangulation of new points and their ray-accumulator refinement. Not ported yet:
-// RANSAC re-initialisation, IMU, relocalisation by descriptors, loop closure, local bundle adjustment, smoothing.
+// with the drift gates, two-view triangulation of new points and their ray-accumulator refinement, local bundle
+// adjustment over a keyframe window. Not ported yet: RANSAC re-initialisation, IMU, relocalisation by descriptors,
+// loop closure, smoothing.
 //
 // Every buffer is allocated in vo_create for the configured maximum frame size; vo_step allocates nothing and
 // cannot fail.
@@ -48,6 +49,7 @@ struct VoResult {
   double rms;    // reprojection RMS of the correspondences behind the pose, px
   uint32_t inliers;
   uint32_t tracks, landmarks, new_landmarks;  // diagnostics
+  bool ba;                                    // a local BA adjusted this frame
 };
 
 // nullptr when the buffers cannot be allocated.

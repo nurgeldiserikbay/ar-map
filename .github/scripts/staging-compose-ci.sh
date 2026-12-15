@@ -86,3 +86,5 @@ echo COMPOSE_TLS_RUNTIME_OK
 bash .github/scripts/staging-gateway-ci.sh
 
 source .github/scripts/staging-monitoring-ci.sh
+
+source .github/scripts/staging-release-ci.sh

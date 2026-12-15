@@ -31,3 +31,37 @@ for port in "$API_LOOPBACK_PORT" "$IDENTITY_LOOPBACK_PORT"; do
   [[ "$(curl --noproxy '*' -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:$port/metrics")" == 404 ]]
 done
 echo MONITORING_RUNTIME_OK
+
+# Real fault, real production rule duration: pause the API, not the collector.
+# Query via a disposable process in the collector namespace, independent of API.
+(
+  api_id="$(compose ps -q api)"
+  monitor_id="$(compose ps -q monitor-api)"
+  trap 'docker unpause "$api_id" >/dev/null 2>&1 || true' EXIT
+  probe(){
+    docker run --rm --network "container:$monitor_id" --read-only --cap-drop ALL --security-opt no-new-privileges --memory 128m --pids-limit 32 armap:staging node -e '
+      const want=process.argv[1];
+      const get=async path=>{const r=await fetch("http://127.0.0.1:9090"+path,{signal:AbortSignal.timeout(3000)});if(!r.ok)throw Error("HTTP "+r.status);const j=await r.json();if(j.status!=="success")throw Error("query failed");return j.data};
+      (async()=>{const u=await get("/api/v1/query?query=up");const a=await get("/api/v1/alerts");const alerts=a.alerts.filter(x=>x.labels.alertname==="ARMapMetricsUnavailable"&&x.labels.job==="armap-api"&&x.labels.severity==="critical");const up=u.result.length===1&&u.result[0].metric.job==="armap-api"?u.result[0].value[1]:"missing";console.log(JSON.stringify({up,states:alerts.map(x=>x.state)}));if(want==="firing"?up!=="0"||!alerts.some(x=>x.state==="firing"):up!=="1"||alerts.length!==0)process.exitCode=1})().catch(e=>{console.error(e.message);process.exitCode=1})' "$1"
+  }
+  await_state(){
+    local want="$1" deadline=$((SECONDS+150))
+    while (( SECONDS < deadline )); do
+      if probe "$want"; then return 0; fi
+      sleep 5
+    done
+    echo "Alert state not reached: $want" >&2
+    return 1
+  }
+  await_state recovered
+  docker pause "$api_id"
+  await_state firing
+  echo MONITOR_OUTAGE_ALERT_FIRING_OK
+  # The independent identity service remains healthy during API fault.
+  curl --noproxy '*' --fail --silent --show-error --max-time 5 "http://127.0.0.1:$IDENTITY_LOOPBACK_PORT/readyz" >/dev/null
+  query identity up | node -e 'let b="";process.stdin.on("data",x=>b+=x);process.stdin.on("end",()=>{const r=JSON.parse(b);if(r.length!==1||r[0].value[1]!=="1")process.exit(1)})'
+  docker unpause "$api_id"
+  await_state recovered
+  bash infra/staging/smoke.sh
+  echo MONITOR_OUTAGE_ALERT_RECOVERY_OK
+)

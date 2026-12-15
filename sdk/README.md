@@ -89,6 +89,8 @@ session.SubscribePose(e => {
 Привязка к Земле на улице в Unity: компонент `ArMapGeo` (Runtime/Unity). Пока игрок идёт, он собирает точки GPS (и показания компаса), сам или через `AddFix` / `AddCompass`, и находит, где лежит карта, с оценкой точности (`Alignment`: поворот, сдвиг, σ). Потом `WorldPositionOf(lat, lon)` ставит предмет в точку с координатами, `GeoOf(position)` даёт координаты точки, `NorthWorld()` — направление на север в Unity. Без компаса GPS нужен проход около 10 м. Всё считается на телефоне. Ядро без движка — `GeoAlign`, `Wgs84` (копия веб-версии, эталон `sdk/vectors/geo-align-v0.json`).
 Перевести позу в свои игровые понятия (корень ёлки в virtual-world, `PlaceFrame` в PetFriend) игра делает у себя.
 
+**AR Foundation (телефоны с ARCore/ARKit).** `ArMapArFoundationSession` (сборка `ArMap.Sdk.ARFoundation`, компилируется только если в проекте есть `com.unity.xr.arfoundation` ≥ 6.0): камеру ведёт AR Foundation, напечатанные маркеры из библиотеки `ARTrackedImageManager` привязывают AR-сессию к комнате. В инспекторе для каждого маркера указывается имя картинки, где он висит в комнате и его поворот. Результат — обычная `ISpatialSession` (STANDARD), её подхватывает `ArMapContentRoot` (положите его под trackables parent у `XROrigin`). Один маркер — привязка «без проверки», несколько согласных — «проверена», несогласные — конфликт (Limited). Логика без Unity — `WorldMarkerFusion` в ядре. На телефоне ещё не запускалось.
+
 ## Предложения к контракту (для ChatGPT)
 Пункты 1–6 закрыты в `docs/contracts/sdk-server-v1.md`. Обе обёртки переведены на эти формы (`MapContext`, `AnchorCreate`, `AnchorRecord`, `NOT_FOUND`, `NearbyQuery`, `SceneCheckRequest`).
 

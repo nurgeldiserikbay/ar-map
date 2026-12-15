@@ -1,0 +1,16 @@
+{
+    "name": "ArMap.Sdk.ARFoundation",
+    "rootNamespace": "ArMap.Sdk.ARFoundation",
+    "references": ["ArMap.Sdk.Core", "ArMap.Sdk.Unity", "Unity.XR.ARFoundation", "Unity.XR.ARSubsystems", "Unity.XR.CoreUtils"],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": ["ARMAP_ARFOUNDATION"],
+    "versionDefines": [
+        { "name": "com.unity.xr.arfoundation", "expression": "6.0.0", "define": "ARMAP_ARFOUNDATION" }
+    ],
+    "noEngineReferences": false
+}

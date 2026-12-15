@@ -1,7 +1,10 @@
 {
   "dependencies": {
     "com.armap.sdk": "file:../../../sdk/unity/com.armap.sdk",
-    "com.unity.test-framework": "1.4.6"
+    "com.unity.test-framework": "1.4.6",
+    "com.unity.xr.arfoundation": "6.3.5"
   },
-  "testables": ["com.armap.sdk"]
+  "testables": [
+    "com.armap.sdk"
+  ]
 }

@@ -52,6 +52,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql
       - name: Staging image
         run: docker build -f server/Dockerfile -t armap:staging .
+      - name: Volatile cache under staging container restrictions
+        run: bash server/deploy/cache-runtime-smoke.sh
       - name: Run both nonroot services against PostgreSQL
         run: bash server/deploy/smoke.sh
       - name: Use matching PostgreSQL 16 clients from service container

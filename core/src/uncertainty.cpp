@@ -172,7 +172,15 @@ ar_status ar_cov_validate(const ar_cov6* c){return c&&psd(*c)?AR_OK:AR_INVALID;}
 ar_status ar_cov_transform(const ar_pose* p,const ar_cov6* c,ar_cov6* out){
  if(!p||!c||!out||!psd(*c))return AR_INVALID;
  double a[6][6]{};if(!adj(*p,a))return AR_INVALID;
- auto r=propagate(a,*c);if(!psd(r))return AR_RANGE;*out=r;return AR_OK;
+ // Factor the equilibrated covariance before applying the adjoint. This
+ // avoids subtracting large nearly equal terms in A C A^T.
+ double h[6][12]{};
+ for(int i=0;i<6;++i)for(int j=0;j<6;++j)h[i][j]=a[i][j];
+ const M zero{};const ar_cross6 independent{};
+ M r{};const auto status=joint_gram(*c,zero,independent,h,r.v);
+ if(status!=AR_OK)return status;
+ if(!psd(r))return AR_RANGE;
+ *out=r;return AR_OK;
 }
 ar_status ar_cov_compose_independent(const ar_pose* a,const ar_cov6* ca,const ar_cov6* cb,ar_cov6* out){
  if(!ca||!out||!psd(*ca))return AR_INVALID;

@@ -345,6 +345,10 @@ struct Vo {
   // Motion and session state.
   bool initialized;
   bool has_last, has_prev_pose;
+  // Gyroscope rotation accumulated from the last posed frame to the previous frame (valid while every frame since
+  // then came with gyroscope data).
+  double gyro_acc[9];
+  bool gyro_acc_ok;
   double lastT[12], prevT[12];
   int64_t last_us, prev_us, last_frame_us;
   bool has_frame_ts;
@@ -1012,6 +1016,7 @@ void vo_reset(Vo* v) {
   v->initialized = false;
   v->has_last = v->has_prev_pose = false;
   v->last_us = v->prev_us = 0;
+  v->gyro_acc_ok = false;
   v->has_frame_ts = false;
   v->last_frame_us = 0;
   v->last_marker_us = 0;
@@ -1031,6 +1036,10 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
   const auto strong = [](const VoMarker& c) { return c.posed && c.rms <= kMaxMarkerRmsPx && mean_side_px(c.corners) >= kMinMarkerSidePx; };
   bool mk = strong(m);
   const bool gap = v->has_frame_ts && f.ts_us - v->last_frame_us > kMaxPredictUs;
+  // Gyroscope rotation from the last posed frame to this one.
+  double gyro_now[9];
+  const bool gyro_now_ok = f.has_gyro && v->has_last && v->gyro_acc_ok;
+  if (gyro_now_ok) mat_mul(f.gyro_dR, v->gyro_acc, gyro_now);
 
   // Pyramid of this frame; the previous one stays usable if the size did not change.
   const int prev_slot = v->cur;
@@ -1080,7 +1089,19 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
       } else {
         pred = v->lastT;
       }
+      if (gyro_now_ok) {
+        // The gyroscope knows the rotation (also across a gap); the position stays the motion model's.
+        double c[3], R[9];
+        center(pred, c);
+        mat_mul(gyro_now, v->lastT, R);
+        if (pred != pred_buf) std::memcpy(pred_buf, pred, sizeof pred_buf);
+        std::memcpy(pred_buf, R, sizeof R);
+        mat_vec(R, c, pred_buf + 9);
+        for (int i = 0; i < 3; i++) pred_buf[9 + i] = -pred_buf[9 + i];
+        pred = pred_buf;
+      }
     }
+
     // 2. KLT.
     if (same_size) track_klt(v, f, pred);
 
@@ -1336,12 +1357,17 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
     std::memcpy(v->lastT, T, sizeof v->lastT);
     v->last_us = f.ts_us;
     v->has_last = true;
+    const double I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::memcpy(v->gyro_acc, I, sizeof I);
+    v->gyro_acc_ok = true;
     std::memcpy(r.T, T, sizeof r.T);
   } else {
     r.state = kVoNone;
     r.source = kVoSrcNone;
     v->has_prev_pose = false;
     v->n_ba = 0;  // a frame without a pose breaks the window's chain
+    if (gyro_now_ok) std::memcpy(v->gyro_acc, gyro_now, sizeof gyro_now);
+    else v->gyro_acc_ok = false;
   }
   v->has_prev = true;
   v->has_frame_ts = true;

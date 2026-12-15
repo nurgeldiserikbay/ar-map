@@ -2,7 +2,9 @@ name: Phone test APK (Android, no ARCore)
 # The phone test app (examples/unity-sample PhoneTest: native tracker, room, recording) as an installable APK for
 # Android arm64-v8a. The native core is built here with the pinned NDK (as core-android.yml) and put into the package's
 # Plugins/Android/arm64-v8a, then Unity builds the APK (game-ci/unity-builder, buildMethod PhoneTestBuild.Build).
-# Artifact: armap-phone-test-<sha>. Debug-signed, for testing only. Building proves nothing about A51 / Note 13 Pro.
+# Artifact: armap-phone-test-<sha>; on main also the pre-release "phone-test" with a fixed link:
+# https://github.com/nurgeldiserikbay/ar-map/releases/download/phone-test/armap-phone-test.apk
+# Debug-signed, for testing only. Building proves nothing about A51 / Note 13 Pro.
 on:
   workflow_dispatch:
   push:
@@ -11,7 +13,7 @@ on:
   pull_request:
     paths: ['examples/unity-sample/**', '.github/workflows/phone-test-apk.yml']
 permissions:
-  contents: read
+  contents: write   # main only: the APK is published as the pre-release "phone-test" (stable download link)
 env:
   NDK_VERSION: 27.2.12479018   # pinned NDK r27c, as core-android.yml
   ANDROID_PLATFORM: android-23
@@ -94,3 +96,15 @@ jobs:
             ${{ env.APK }}
             ${{ env.APK }}.sha256
           retention-days: 30
+      - name: Publish as the phone-test pre-release (main only)
+        if: steps.lic.outputs.ok == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp "$APK" armap-phone-test.apk
+          sha256sum armap-phone-test.apk > armap-phone-test.apk.sha256
+          gh release delete phone-test --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create phone-test armap-phone-test.apk armap-phone-test.apk.sha256 -R "$GITHUB_REPOSITORY" \
+            --prerelease --target "$GITHUB_SHA" --title "Тест на телефоне (без ARCore)" \
+            --notes "Сборка ${GITHUB_SHA::8}. Android arm64, отладочная подпись, только для проверки. Маркер ArUco id 0, 15 см, на полу."

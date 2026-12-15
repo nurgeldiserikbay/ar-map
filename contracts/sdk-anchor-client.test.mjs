@@ -67,3 +67,16 @@ test('mutation receipt must advance exactly one int64 version including delete r
  const stale=make(async()=>reply({anchorId:'a',anchorVersion:'1',deleted:false}));
  await assert.rejects(stale.update({anchorId:'a',anchorVersion:'1',t:[0,0,0],q:[0,0,0,1]}),{code:'INTERNAL'});
 });
+
+test('anchor version and generation require canonical decimal strings',async()=>{
+ const invalid=['1\n','1\r','1\r\n','1\u2028','1\u2029','1\u0000','1 ','+1','01','１'];
+ const none=make(async()=>assert.fail('network'));
+ for(const v of invalid){
+  await assert.rejects(none.remove({anchorId:'a',anchorVersion:v}),{code:'INVALID_ARGUMENT'});
+  await assert.rejects(none.update({anchorId:'a',anchorVersion:v,t:wire.t,q:wire.q}),{code:'INVALID_ARGUMENT'});
+  await assert.rejects(make(async()=>reply({...wire,anchorVersion:v})).resolve('a'),{code:'INTERNAL'});
+  await assert.rejects(make(async()=>reply({anchorId:'a',anchorVersion:v,deleted:true})).remove({anchorId:'a',anchorVersion:'1'}),{code:'INTERNAL'});
+ }
+ for(const suffix of ['\n','\r','\r\n','\u2028','\u2029','\u0000',' '])await assert.rejects(make(async()=>reply({...wire,generation:'2'+suffix})).resolve('a'),{code:'INTERNAL'});
+ assert.equal((await make(async()=>reply({...wire,anchorVersion:'9223372036854775807'})).resolve('a')).anchorVersion,'9223372036854775807');
+});

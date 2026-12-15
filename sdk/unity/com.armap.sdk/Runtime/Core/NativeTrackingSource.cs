@@ -25,8 +25,18 @@ namespace ArMap.Sdk
         /// <summary>Whether the detector ran on the last frame.</summary>
         public bool DetectedLast { get; private set; }
 
+        /// <summary>
+        /// Optional: records every following frame (image, markers, IMU, answer) for replay on a computer
+        /// (<see cref="ArfrRecorder"/>). The source does not dispose it; dispose it to finish the file.
+        /// </summary>
+        public ArfrRecorder Recorder;
+
         private long _lastUs = long.MinValue;
         private int _frame;
+        private readonly int _markerId;
+        private readonly double _markerSizeM;
+        private double[] _imuCfd;
+        private long _imuOffUs;
 
         /// <param name="markerId">ARUCO_MIP_36h12 id (0..249) of the printed marker that defines the map.</param>
         /// <param name="markerSizeM">Printed side of its black square, metres.</param>
@@ -36,6 +46,8 @@ namespace ArMap.Sdk
         {
             Tracker = new NativeTracker(markerId, markerSizeM, maxWidth, maxHeight);
             Detector = new ArucoDetector();
+            _markerId = markerId;
+            _markerSizeM = markerSizeM;
         }
 
         /// <summary>
@@ -70,14 +82,28 @@ namespace ArMap.Sdk
             DetectedLast = detect;
             Last = Tracker.Push(us, grey, width, height, width, k, markers);
             _lastUs = us;
+            if (Recorder != null)
+            {
+                if (!Recorder.Started) Recorder.Begin(width, height, k, _markerId, _markerSizeM, _imuCfd, _imuOffUs);
+                Recorder.Frame(us, grey, width, height, markers, Last);
+            }
             return ToSample(captureMonotonicMs, Last);
         }
 
         /// <summary>Turn on the gyroscope input (see <see cref="NativeTracker.EnableImu"/>).</summary>
-        public void EnableImu(double[] cameraFromDevice, long imuMinusCameraUs = 0) => Tracker.EnableImu(cameraFromDevice, imuMinusCameraUs);
+        public void EnableImu(double[] cameraFromDevice, long imuMinusCameraUs = 0)
+        {
+            Tracker.EnableImu(cameraFromDevice, imuMinusCameraUs);
+            _imuCfd = (double[])cameraFromDevice.Clone();
+            _imuOffUs = imuMinusCameraUs;
+        }
 
         /// <summary>IMU readings stamped up to the next frame's capture time (see <see cref="NativeTracker.PushImu"/>).</summary>
-        public void PushImu(IReadOnlyList<ImuReading> samples) => Tracker.PushImu(samples);
+        public void PushImu(IReadOnlyList<ImuReading> samples)
+        {
+            Tracker.PushImu(samples);
+            Recorder?.AddImu(samples);
+        }
 
         /// <summary>Snapshot of the sparse map (map frame) for <see cref="RoomBuilder.Build"/>; see <see cref="NativeTracker.MapPoints"/>.</summary>
         public int MapPoints(List<RoomBuilder.MapPoint> into) => Tracker.MapPoints(into);

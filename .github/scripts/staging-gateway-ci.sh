@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
+# Called while the disposable Compose services are healthy.
+tmp="$(mktemp -d /tmp/armap-gateway-XXXXXXXX)"
+cleanup(){ docker rm -f armap-ci-gateway >/dev/null 2>&1 || true; sudo ip addr del 10.253.254.1/32 dev lo 2>/dev/null || true; rm -rf "$tmp"; }
+trap cleanup EXIT
+sudo ip addr add 10.253.254.1/32 dev lo
+export API_DOMAIN=api.armap.test IDENTITY_DOMAIN=identity.armap.test IDENTITY_PRIVATE_IP=10.253.254.1
+export API_HTTPS_PORT=18443 IDENTITY_HTTPS_PORT=18444 GATEWAY_TLS_DIR=/ci/tls
+mkdir "$tmp/tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=Gateway-CI-CA -keyout "$tmp/ca.key" -out "$tmp/ca.crt" 2>/dev/null
+for service in api identity; do
+  openssl req -newkey rsa:2048 -nodes -subj "/CN=$service.armap.test" -keyout "$tmp/tls/$service-key.pem" -out "$tmp/$service.csr" 2>/dev/null
+  printf 'subjectAltName=DNS:%s.armap.test\nextendedKeyUsage=serverAuth\n' "$service" > "$tmp/ext"
+  openssl x509 -req -in "$tmp/$service.csr" -CA "$tmp/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -days 1 -extfile "$tmp/ext" -out "$tmp/tls/$service-fullchain.pem" 2>/dev/null
+done
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=Game-CI-CA -keyout "$tmp/client-ca.key" -out "$tmp/tls/game-client-ca.pem" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj /CN=CI-game -keyout "$tmp/client.key" -out "$tmp/client.csr" 2>/dev/null
+printf 'extendedKeyUsage=clientAuth\n' > "$tmp/ext"
+openssl x509 -req -in "$tmp/client.csr" -CA "$tmp/tls/game-client-ca.pem" -CAkey "$tmp/client-ca.key" -CAcreateserial -days 1 -extfile "$tmp/ext" -out "$tmp/client.crt" 2>/dev/null
+node infra/gateway/render.mjs > "$tmp/gateway.conf"
+printf 'events {}\nhttp { include /ci/gateway.conf; }\n' > "$tmp/nginx.conf"
+docker run -d --name armap-ci-gateway --network host -v "$tmp:/ci:ro" nginx:stable nginx -c /ci/nginx.conf -g 'daemon off;'
+api(){ curl --noproxy '*' --silent --show-error --max-time 5 --connect-timeout 2 --cacert "$tmp/ca.crt" --resolve api.armap.test:18443:127.0.0.1 "$@"; }
+identity(){ curl --noproxy '*' --silent --show-error --max-time 5 --connect-timeout 2 --cacert "$tmp/ca.crt" --resolve identity.armap.test:18444:10.253.254.1 "$@"; }
+for i in $(seq 1 20); do if api -o /dev/null https://api.armap.test:18443/healthz; then break; fi; sleep 1; done
+[[ "$(api -o /dev/null -w '%{http_code}' https://api.armap.test:18443/healthz)" == 404 ]]
+[[ "$(api -o /dev/null -w '%{http_code}' https://api.armap.test:18443/v1/spaces)" == 401 ]]
+api -D "$tmp/headers" -o /dev/null https://api.armap.test:18443/v1/spaces
+grep -qi '^strict-transport-security: max-age=86400' "$tmp/headers"
+# Client without a certificate must not reach the identity endpoint.
+code="$(identity -o /dev/null -w '%{http_code}' -X POST https://identity.armap.test:18444/v1/session/exchange || true)"
+[[ "$code" == 000 || "$code" == 400 || "$code" == 496 ]]
+# Certificate accepted, but the application still rejects an invalid assertion.
+[[ "$(identity --cert "$tmp/client.crt" --key "$tmp/client.key" -o /dev/null -w '%{http_code}' https://identity.armap.test:18444/v1/session/exchange)" == 405 ]]
+code="$(identity --cert "$tmp/client.crt" --key "$tmp/client.key" -o /dev/null -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' https://identity.armap.test:18444/v1/session/exchange)"
+[[ "$code" == 400 || "$code" == 401 ]]
+echo GATEWAY_TLS_MTLS_RUNTIME_OK

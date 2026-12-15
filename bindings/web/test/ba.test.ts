@@ -108,7 +108,7 @@ describe('local BA: C++/WASM vs TypeScript reference', () => {
     expect(rotDeg).toBeLessThan(1e-9);
     expect(pointM).toBeLessThan(1e-9);
     expect(costRel).toBeLessThan(1e-9);
-  });
+  }, 30_000); // 200 solves in WASM and TS: ~5 s on a busy CI runner
 
   it('actually converges (sanity of the random windows)', () => {
     const res = solve({ ...randomProblem(7), iterations: 10 });

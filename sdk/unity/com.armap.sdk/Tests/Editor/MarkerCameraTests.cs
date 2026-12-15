@@ -54,6 +54,7 @@ namespace ArMap.Sdk.Tests.Editor
             mc.Build();
             root.Bind(mc.Session);
             mc.PushFrame(Render(23, 320, 240, 60, 0.6), 320, 240, 10, Quaternion.identity);
+            mc.Session.Pump(); // Update pumps in play mode
             root.Step(0.016f);
             Assert.That(mc.LastMarkers.Count, Is.EqualTo(1));
             Assert.That(mc.LastMarkers[0].Id, Is.EqualTo(23));

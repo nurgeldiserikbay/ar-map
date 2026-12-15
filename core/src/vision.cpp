@@ -595,21 +595,15 @@ ar_status pnp_refine(const double* K, uint32_t n, const double* X, const double*
   return AR_OK;
 }
 
-}  // namespace ar_map_internal
-
-extern "C" {
-
-ar_status ar_klt_track(const float* prev, const int32_t* prev_dims, uint32_t prev_levels, const float* next,
+ar_status klt_track(const float* prev, const int32_t* prev_dims, uint32_t prev_levels, const float* next,
                        const int32_t* next_dims, uint32_t next_levels, uint32_t n, const double* pts,
-                       const double* guesses, const double* opts, double* out, uint8_t* ok) {
+                       const double* guesses, const double* opts, double* out, uint8_t* ok, double* buf) {
   Img P[16], N[16];
   if (!readPyramid(prev, prev_dims, prev_levels, P) || !readPyramid(next, next_dims, next_levels, N)) return AR_INVALID;
   if (!opts || (n && (!pts || !guesses || !out || !ok))) return AR_INVALID;
   KltOpt o{static_cast<int>(opts[0]), static_cast<int>(opts[1]), opts[2], opts[3], opts[4]};
   if (o.r < 1 || o.r > 15 || o.iters < 0) return AR_INVALID;
   const int levels = static_cast<int>(std::min(prev_levels, next_levels));
-  double* buf = static_cast<double*>(std::malloc(sizeof(double) * 3 * tplN(o.r)));
-  if (!buf) return AR_RANGE;
   const bool fbOn = std::isfinite(o.maxFb);
   for (uint32_t i = 0; i < n; i++) {
     const double px = pts[2 * i], py = pts[2 * i + 1];
@@ -633,37 +627,18 @@ ar_status ar_klt_track(const float* prev, const int32_t* prev_dims, uint32_t pre
     q[3] = fb;
     ok[i] = fb <= o.maxFb ? 1 : 0;
   }
-  std::free(buf);
   return AR_OK;
 }
 
-uint32_t ar_tpl_record_size(uint32_t r) { return static_cast<uint32_t>(kT + 8 * tplN(static_cast<int>(r))); }
-
-ar_status ar_tpl_init(const float* g, int32_t w, int32_t h, uint32_t r, uint32_t n, const double* xy, double* slab,
-                      const int32_t* slot) {
-  if (!g || w < 2 || h < 2 || r < 1 || r > 15 || (n && (!xy || !slab || !slot))) return AR_INVALID;
-  for (uint32_t i = 0; i < n; i++)
-    if (slot[i] < 0) return AR_INVALID;
-  const Img I{g, w, h};
-  const size_t rs = ar_tpl_record_size(r);
-  for (uint32_t i = 0; i < n; i++) tplInit(I, xy[2 * i], xy[2 * i + 1], static_cast<int>(r), slab + rs * slot[i]);
-  return AR_OK;
+size_t corners_scratch_bytes(int32_t w, int32_t h, int cell) {
+  // Integral images (3 × (w+1)(h+1) doubles), candidates (3 per cell), scores (w·h floats), sort order (1 int per cell).
+  const size_t cells = static_cast<size_t>((w + cell - 1) / cell) * static_cast<size_t>((h + cell - 1) / cell);
+  return sizeof(double) * (3 * (static_cast<size_t>(w) + 1) * (static_cast<size_t>(h) + 1) + 3 * cells) +
+         sizeof(float) * static_cast<size_t>(w) * h + sizeof(int) * cells;
 }
 
-ar_status ar_tpl_align(const float* g, int32_t w, int32_t h, uint32_t r, uint32_t n, const double* xy, double* slab,
-                       const int32_t* slot, const double* opts, double* out, uint8_t* ok) {
-  if (!g || w < 2 || h < 2 || r < 1 || r > 15 || !opts || (n && (!xy || !slab || !slot || !out || !ok))) return AR_INVALID;
-  for (uint32_t i = 0; i < n; i++)
-    if (slot[i] < 0) return AR_INVALID;
-  const Img I{g, w, h};
-  const size_t rs = ar_tpl_record_size(r);
-  const int iters = static_cast<int>(opts[1]);
-  for (uint32_t i = 0; i < n; i++) ok[i] = tplAlign(I, xy[2 * i], xy[2 * i + 1], static_cast<int>(r), slab + rs * slot[i], opts[0], iters, out + 3 * i) ? 1 : 0;
-  return AR_OK;
-}
-
-ar_status ar_corners_detect(const float* gd, int32_t w, int32_t h, const double* opts, const uint8_t* occupied, uint32_t cap,
-                            double* out, uint32_t* n_out) {
+ar_status corners_detect(const float* gd, int32_t w, int32_t h, const double* opts, const uint8_t* occupied, uint32_t cap,
+                            double* out, uint32_t* n_out, void* scratch) {
   if (!gd || !opts || !out || !n_out || w < 2 || h < 2 || w > 16384 || h > 16384) return AR_INVALID;
   const int cell = static_cast<int>(opts[0]);
   const int radius = static_cast<int>(opts[1]);
@@ -676,8 +651,8 @@ ar_status ar_corners_detect(const float* gd, int32_t w, int32_t h, const double*
   // shiTomasi(): integral images of the gradient products, then the min eigenvalue per pixel.
   const int W = w + 1;
   const size_t nI = static_cast<size_t>(W) * (h + 1);
-  char* mem = static_cast<char*>(std::calloc(1, sizeof(double) * 3 * nI + sizeof(float) * w * h + sizeof(double) * 3 * cols * rows));
-  if (!mem) return AR_RANGE;
+  char* mem = static_cast<char*>(scratch);
+  std::memset(mem, 0, corners_scratch_bytes(w, h, cell));
   double* Ixx = reinterpret_cast<double*>(mem);
   double* Iyy = Ixx + nI;
   double* Ixy = Iyy + nI;
@@ -744,13 +719,17 @@ ar_status ar_corners_detect(const float* gd, int32_t w, int32_t h, const double*
     }
   }
   // Stable sort by score, descending (Array.prototype.sort is stable).
-  int* order = static_cast<int*>(std::malloc(sizeof(int) * (m ? m : 1)));
-  if (!order) {
-    std::free(mem);
-    return AR_RANGE;
+  // (Insertion sort: stable like std::stable_sort, without its temporary buffer.)
+  int* order = reinterpret_cast<int*>(S + static_cast<size_t>(w) * h);
+  for (uint32_t i = 0; i < m; i++) {
+    const int v = static_cast<int>(i);
+    uint32_t j = i;
+    while (j > 0 && cand[3 * v + 2] - cand[3 * order[j - 1] + 2] > 0) {
+      order[j] = order[j - 1];
+      j--;
+    }
+    order[j] = v;
   }
-  for (uint32_t i = 0; i < m; i++) order[i] = static_cast<int>(i);
-  std::stable_sort(order, order + m, [cand](int a, int b) { return cand[3 * b + 2] - cand[3 * a + 2] < 0; });
   const uint32_t k = maxN && maxN < m ? maxN : m;
   for (uint32_t i = 0; i < k; i++) {
     out[3 * i] = cand[3 * order[i]];
@@ -758,9 +737,62 @@ ar_status ar_corners_detect(const float* gd, int32_t w, int32_t h, const double*
     out[3 * i + 2] = cand[3 * order[i] + 2];
   }
   *n_out = k;
-  std::free(order);
-  std::free(mem);
   return AR_OK;
+}
+
+}  // namespace ar_map_internal
+
+extern "C" {
+
+ar_status ar_klt_track(const float* prev, const int32_t* prev_dims, uint32_t prev_levels, const float* next,
+                       const int32_t* next_dims, uint32_t next_levels, uint32_t n, const double* pts,
+                       const double* guesses, const double* opts, double* out, uint8_t* ok) {
+  if (!opts) return AR_INVALID;
+  const int r = static_cast<int>(opts[0]);
+  if (r < 1 || r > 15) return AR_INVALID;
+  double* buf = static_cast<double*>(std::malloc(sizeof(double) * 3 * tplN(r)));
+  if (!buf) return AR_RANGE;
+  const ar_status s = ar_map_internal::klt_track(prev, prev_dims, prev_levels, next, next_dims, next_levels, n, pts, guesses,
+                                                 opts, out, ok, buf);
+  std::free(buf);
+  return s;
+}
+
+uint32_t ar_tpl_record_size(uint32_t r) { return static_cast<uint32_t>(kT + 8 * tplN(static_cast<int>(r))); }
+
+ar_status ar_tpl_init(const float* g, int32_t w, int32_t h, uint32_t r, uint32_t n, const double* xy, double* slab,
+                      const int32_t* slot) {
+  if (!g || w < 2 || h < 2 || r < 1 || r > 15 || (n && (!xy || !slab || !slot))) return AR_INVALID;
+  for (uint32_t i = 0; i < n; i++)
+    if (slot[i] < 0) return AR_INVALID;
+  const Img I{g, w, h};
+  const size_t rs = ar_tpl_record_size(r);
+  for (uint32_t i = 0; i < n; i++) tplInit(I, xy[2 * i], xy[2 * i + 1], static_cast<int>(r), slab + rs * slot[i]);
+  return AR_OK;
+}
+
+ar_status ar_tpl_align(const float* g, int32_t w, int32_t h, uint32_t r, uint32_t n, const double* xy, double* slab,
+                       const int32_t* slot, const double* opts, double* out, uint8_t* ok) {
+  if (!g || w < 2 || h < 2 || r < 1 || r > 15 || !opts || (n && (!xy || !slab || !slot || !out || !ok))) return AR_INVALID;
+  for (uint32_t i = 0; i < n; i++)
+    if (slot[i] < 0) return AR_INVALID;
+  const Img I{g, w, h};
+  const size_t rs = ar_tpl_record_size(r);
+  const int iters = static_cast<int>(opts[1]);
+  for (uint32_t i = 0; i < n; i++) ok[i] = tplAlign(I, xy[2 * i], xy[2 * i + 1], static_cast<int>(r), slab + rs * slot[i], opts[0], iters, out + 3 * i) ? 1 : 0;
+  return AR_OK;
+}
+
+ar_status ar_corners_detect(const float* gd, int32_t w, int32_t h, const double* opts, const uint8_t* occupied, uint32_t cap,
+                            double* out, uint32_t* n_out) {
+  if (!gd || !opts || !out || !n_out || w < 2 || h < 2 || w > 16384 || h > 16384) return AR_INVALID;
+  const int cell = static_cast<int>(opts[0]);
+  if (cell < 1) return AR_INVALID;
+  void* mem = std::malloc(ar_map_internal::corners_scratch_bytes(w, h, cell));
+  if (!mem) return AR_RANGE;
+  const ar_status s = ar_map_internal::corners_detect(gd, w, h, opts, occupied, cap, out, n_out, mem);
+  std::free(mem);
+  return s;
 }
 
 ar_status ar_pnp_refine(const double* K, uint32_t n, const double* X, const double* p, const double* wt, const double* init,

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
 project(ar_map_core VERSION 0.1.0 LANGUAGES CXX)
-add_library(ar_map_core src/spatial.cpp src/uncertainty.cpp src/ba.cpp src/vision.cpp src/tracker.cpp)
+add_library(ar_map_core src/spatial.cpp src/uncertainty.cpp src/ba.cpp src/vision.cpp src/tracker.cpp src/vo.cpp)
 target_include_directories(ar_map_core PUBLIC include)
 target_compile_features(ar_map_core PUBLIC cxx_std_20)
 set_target_properties(ar_map_core PROPERTIES CXX_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)

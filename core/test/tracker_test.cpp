@@ -1,6 +1,7 @@
-// Native checks of the tracker handle (ar_map/tracker.h), phase 1: lifecycle,
-// input validation (outputs and state unchanged on failure), timestamps,
-// reset, independent handles, and the marker pose on exact projections.
+// Native checks of the tracker handle (ar_map/tracker.h): lifecycle, input
+// validation (outputs and state unchanged on failure), timestamps, reset,
+// independent handles, the marker pose on exact projections (phase 1) and
+// visual odometry over a rendered floor after the marker leaves (phase 2).
 #include "ar_map/tracker.h"
 
 #include <cmath>
@@ -145,7 +146,7 @@ const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
 
 void lifecycle() {
   check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
-  check(ar_tracker_capabilities() == AR_TRACKER_CAP_MARKER_POSE, "capabilities: marker pose only");
+  check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY), "capabilities: marker pose + visual odometry");
   ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
   auto c = config();
   check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");
@@ -415,6 +416,92 @@ void physical_corner_order() {
   ar_tracker_destroy(t);
 }
 
+
+// Textured floor seen through a moving camera (ray cast per pixel): value noise on a 3 cm grid.
+double floor_tex(double x, double z) {
+  auto h = [](int i, int j) {
+    uint32_t k = static_cast<uint32_t>(i) * 73856093u ^ static_cast<uint32_t>(j) * 19349663u;
+    k ^= k >> 13;
+    k *= 0x5bd1e995u;
+    k ^= k >> 15;
+    return static_cast<double>(k & 255);
+  };
+  const double gx = x / 0.03, gz = z / 0.03;
+  const int i = static_cast<int>(std::floor(gx)), j = static_cast<int>(std::floor(gz));
+  const double ax = gx - i, az = gz - j;
+  return (1 - az) * ((1 - ax) * h(i, j) + ax * h(i + 1, j)) + az * ((1 - ax) * h(i, j + 1) + ax * h(i + 1, j + 1));
+}
+
+void render_floor(const Cam& c, double fx, double cx, double cy, Frame& fr) {
+  double R[9];
+  rot(c, R);
+  const uint32_t w = fr.f.width, h = fr.f.height;
+  for (uint32_t v = 0; v < h; v++)
+    for (uint32_t u = 0; u < w; u++) {
+      // CV ray → graphics camera (x, −y, −z) → map.
+      const double g[3] = {(u - cx) / fx, -(v - cy) / fx, -1};
+      const double d[3] = {R[0] * g[0] + R[1] * g[1] + R[2] * g[2], R[3] * g[0] + R[4] * g[1] + R[5] * g[2],
+                           R[6] * g[0] + R[7] * g[1] + R[8] * g[2]};
+      uint8_t val = 200;  // sky (above the horizon)
+      if (d[1] < -1e-6) {
+        const double s = -c.pos[1] / d[1];
+        val = static_cast<uint8_t>(floor_tex(c.pos[0] + s * d[0], c.pos[2] + s * d[2]));
+      }
+      fr.px[static_cast<size_t>(v) * w + u] = val;
+    }
+}
+
+// Phase 2: the map keeps the pose after the marker leaves the view (visual odometry), without allocating.
+void visual_odometry() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  const int frames = 120;
+  int map_frames = 0;
+  double worst = 0;
+  long allocs = 0;
+  for (int i = 0; i < frames; i++) {
+    Cam cam{{0.0 + 0.006 * i, 1.0, 0.6 + 0.002 * i}, 0.05 * std::sin(i * 0.05), -0.95};
+    Frame fr(1000 + 50000LL * i);
+    render_floor(cam, 300, 160, 120, fr);
+    // The marker is reported for the first 40 frames, then the detector finds nothing.
+    std::vector<ar_tracker_marker_v1> m;
+    if (i < 40) m.push_back(seen(7, cam, 300, 160, 120));
+    auto* f = fr.with(m);
+#ifdef AR_COUNT_ALLOCS
+    g_allocs = 0;
+    g_counting = true;
+#endif
+    const ar_status s = ar_tracker_push_frame(t, f, &r);
+#ifdef AR_COUNT_ALLOCS
+    g_counting = false;
+    allocs += g_allocs;
+#endif
+    check(s == AR_OK, "vo frame");
+    check(r.pose_valid == 1, "vo: pose on every frame");
+    if (i >= 40) {
+      check(r.source == AR_POSE_MAP && r.marker_used == 0, "vo: pose from the map without the marker");
+      map_frames++;
+    }
+    worst = std::fmax(worst, dist(r.map_from_camera.t, cam.pos));
+  }
+  std::cout << "tracker: vo worst " << worst * 100 << " cm, inliers " << r.inliers << "\n";
+  check(map_frames == frames - 40, "vo: map frames");
+  // 0.5 m walked without the marker over a synthetic floor: centimetre level, not metres.
+  if (!(worst < 0.03)) {
+    std::cerr << "tracker: vo worst position error " << worst << " m\n";
+    check(false, "vo accuracy");
+  }
+  check(allocs == 0, "vo: push_frame allocated memory");
+  // Reset forgets the map: no pose until the marker is seen again.
+  check(ar_tracker_reset(t) == AR_OK, "vo reset");
+  Frame fr(1);
+  render_floor(Cam{{0.3, 1.0, 0.8}, 0, -0.95}, 300, 160, 120, fr);
+  check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK && r.pose_valid == 0 && r.state == AR_TRACK_INITIALIZING, "vo: reset forgets the map");
+  ar_tracker_destroy(t);
+}
+
 void no_allocation() {
 #ifdef AR_COUNT_ALLOCS
   auto c = config();
@@ -478,6 +565,7 @@ int main() {
   adversarial();
   physical_corner_order();
   no_allocation();
+  visual_odometry();
   std::cout << "tracker: ok\n";
   return 0;
 }

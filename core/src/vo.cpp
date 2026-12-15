@@ -1,0 +1,1016 @@
+// Visual odometry behind the tracker handle (see vo.h). Parameter names and values follow DEFAULT_CONFIG of
+// prototypes/visual-tracking/src/tracker.ts; the step numbers in comments are those of VisualTracker.process.
+#include "vo.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <new>
+
+#include "ar_map/vision.h"
+#include "vision_internal.h"
+
+namespace ar_map_internal {
+namespace {
+
+// tracker.ts DEFAULT_CONFIG
+constexpr int kLevels = 3;
+constexpr int kKltRadius = 4;
+constexpr int kTplRadius = 5;            // AffineTemplate default
+constexpr uint32_t kMaxTracks = 160;
+constexpr uint32_t kMaxLandmarks = 3000;
+constexpr double kCellFrac = 1.0 / 13;
+constexpr uint32_t kMinInliers = 20;
+constexpr uint32_t kLimitedInliers = 8;
+constexpr double kAssumedSigmaPx = 0.5;
+constexpr double kMaxRelStd = 0.02;
+constexpr double kLimitedMapFactor = 3.5;
+constexpr double kReprojPx = 2;
+constexpr double kMinParallaxDeg = 3;
+constexpr double kMaxTriDepthM = 20;
+constexpr double kMarkerWeight = 10;
+constexpr double kMinMarkerSidePx = 14;
+constexpr double kMaxMarkerRmsPx = 1.5;
+constexpr int64_t kMarkerGapUs = 400000;
+constexpr int64_t kMaxPredictUs = 250000;
+constexpr double kConflictGateM = 0.15, kConflictGatePerM = 0.15;
+constexpr double kConflictGateDeg = 6, kConflictGateDegPerM = 3;
+constexpr double kPi = 3.141592653589793;
+constexpr double kDeg = kPi / 180;
+
+struct Track {
+  double x, y;
+  int32_t lm;    // landmark index or -1
+  int32_t slot;  // template record
+  bool has_birth;
+  double bx, by, bT[12];  // first sighting and the pose then (for triangulation)
+  int outlier_run;
+};
+
+struct Landmark {
+  double X[3];
+  double A[9], b[3];  // ray accumulator: A = Σ w (I − d dᵀ), b = Σ w (I − d dᵀ) C
+  int32_t n_obs, seen, outliers, uses;
+  int64_t created_us, last_seen_us;
+  bool alive, anchored;
+};
+
+// ------------------------------------------------------------------ small geometry (T = R row-major, then t)
+
+void mat_mul(const double* A, const double* B, double* C) {
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) C[r * 3 + c] = A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c];
+}
+void mat_mul_bt(const double* A, const double* B, double* C) {  // A · Bᵀ
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) C[r * 3 + c] = A[r * 3] * B[c * 3] + A[r * 3 + 1] * B[c * 3 + 1] + A[r * 3 + 2] * B[c * 3 + 2];
+}
+void mat_vec(const double* A, const double* v, double* o) {
+  for (int r = 0; r < 3; r++) o[r] = A[r * 3] * v[0] + A[r * 3 + 1] * v[1] + A[r * 3 + 2] * v[2];
+}
+void mat_t_vec(const double* A, const double* v, double* o) {
+  for (int r = 0; r < 3; r++) o[r] = A[r] * v[0] + A[3 + r] * v[1] + A[6 + r] * v[2];
+}
+double dot3(const double* a, const double* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+double len3(const double* a) { return std::sqrt(dot3(a, a)); }
+
+void center(const double* T, double* c) {  // −Rᵀ t
+  mat_t_vec(T, T + 9, c);
+  for (int i = 0; i < 3; i++) c[i] = -c[i];
+}
+
+double rot_angle(const double* R) {
+  const double c = (R[0] + R[4] + R[8] - 1) / 2;
+  return std::acos(std::max(-1.0, std::min(1.0, c)));
+}
+
+void exp_so3(const double* w, double* R) {
+  const double th = len3(w);
+  if (th < 1e-12) {
+    const double I[9] = {1, -w[2], w[1], w[2], 1, -w[0], -w[1], w[0], 1};
+    std::memcpy(R, I, sizeof I);
+    return;
+  }
+  const double k[3] = {w[0] / th, w[1] / th, w[2] / th};
+  const double s = std::sin(th), c = 1 - std::cos(th);
+  const double K[9] = {0, -k[2], k[1], k[2], 0, -k[0], -k[1], k[0], 0};
+  double K2[9];
+  mat_mul(K, K, K2);
+  for (int i = 0; i < 9; i++) R[i] = (i % 4 == 0 ? 1.0 : 0.0) + s * K[i] + c * K2[i];
+}
+
+void log_so3(const double* R, double* w) {
+  const double th = rot_angle(R);
+  const double v[3] = {R[7] - R[5], R[2] - R[6], R[3] - R[1]};
+  if (th < 1e-9) {
+    for (int i = 0; i < 3; i++) w[i] = v[i] / 2;
+    return;
+  }
+  const double s = std::sin(th);
+  if (s > 1e-6) {
+    for (int i = 0; i < 3; i++) w[i] = v[i] * th / (2 * s);
+    return;
+  }
+  // Near π: axis from the diagonal.
+  double a[3] = {std::sqrt(std::max(0.0, (R[0] + 1) / 2)), std::sqrt(std::max(0.0, (R[4] + 1) / 2)),
+                 std::sqrt(std::max(0.0, (R[8] + 1) / 2))};
+  if (R[1] < 0) a[1] = -a[1];
+  if (R[2] < 0) a[2] = -a[2];
+  for (int i = 0; i < 3; i++) w[i] = a[i] * th;
+}
+
+void orthonormalize(double* R) {  // Gram–Schmidt on the rows
+  double* a = R;
+  double* b = R + 3;
+  double* c = R + 6;
+  double n = len3(a);
+  for (int i = 0; i < 3; i++) a[i] /= n;
+  const double d = dot3(a, b);
+  for (int i = 0; i < 3; i++) b[i] -= d * a[i];
+  n = len3(b);
+  for (int i = 0; i < 3; i++) b[i] /= n;
+  c[0] = a[1] * b[2] - a[2] * b[1];
+  c[1] = a[2] * b[0] - a[0] * b[2];
+  c[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// geometry.ts rtExtrapolate: the motion prev → last, repeated alpha times.
+void rt_extrapolate(const double* prev, const double* last, double alpha, double* out) {
+  double dR[9], w[3], Rs[9];
+  mat_mul_bt(last, prev, dR);
+  double Rp[3];
+  mat_vec(dR, prev + 9, Rp);
+  const double dt[3] = {last[9] - Rp[0], last[10] - Rp[1], last[11] - Rp[2]};
+  log_so3(dR, w);
+  for (double& v : w) v *= alpha;
+  exp_so3(w, Rs);
+  mat_mul(Rs, last, out);
+  orthonormalize(out);
+  double Rt[3];
+  mat_vec(Rs, last + 9, Rt);
+  for (int i = 0; i < 3; i++) out[9 + i] = Rt[i] + dt[i] * alpha;
+}
+
+// geometry.ts rtInterpolate: rotation along the geodesic, camera centre linearly.
+void rt_interpolate(const double* A, const double* B, double s, double* out) {
+  double dR[9], w[3], Rs[9];
+  mat_mul_bt(B, A, dR);
+  log_so3(dR, w);
+  for (double& v : w) v *= s;
+  exp_so3(w, Rs);
+  mat_mul(Rs, A, out);
+  orthonormalize(out);
+  double ca[3], cb[3], c[3], Rc[3];
+  center(A, ca);
+  center(B, cb);
+  for (int i = 0; i < 3; i++) c[i] = ca[i] * (1 - s) + cb[i] * s;
+  mat_vec(out, c, Rc);
+  for (int i = 0; i < 3; i++) out[9 + i] = -Rc[i];
+}
+
+void rt_inverse(const double* T, double* out) {
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) out[r * 3 + c] = T[c * 3 + r];
+  center(T, out + 9);
+}
+
+void rt_compose(const double* A, const double* B, double* out) {  // A ∘ B
+  double R[9], t[3];
+  mat_mul(A, B, R);
+  mat_vec(A, B + 9, t);
+  std::memcpy(out, R, sizeof R);
+  for (int i = 0; i < 3; i++) out[9 + i] = t[i] + A[9 + i];
+}
+
+void rt_apply(const double* T, const double* X, double* out) {
+  mat_vec(T, X, out);
+  for (int i = 0; i < 3; i++) out[i] += T[9 + i];
+}
+
+void rt_distance(const double* A, const double* B, double* dt, double* dr) {
+  double ca[3], cb[3], R[9];
+  center(A, ca);
+  center(B, cb);
+  const double d[3] = {ca[0] - cb[0], ca[1] - cb[1], ca[2] - cb[2]};
+  *dt = len3(d);
+  mat_mul_bt(A, B, R);
+  *dr = rot_angle(R);
+}
+
+bool project(const double* K, const double* T, const double* X, double min_z, double* u, double* v, double* z) {
+  double c[3];
+  rt_apply(T, X, c);
+  if (!(c[2] >= min_z)) return false;
+  *u = K[0] * c[0] / c[2] + K[2];
+  *v = K[1] * c[1] / c[2] + K[3];
+  *z = c[2];
+  return std::isfinite(*u) && std::isfinite(*v);
+}
+
+bool in_image(uint32_t w, uint32_t h, double x, double y, double border) {
+  return x >= border && y >= border && x < w - border && y < h - border;
+}
+
+// Unit viewing ray of pixel p in map axes.
+void ray_in_map(const double* K, const double* T, double x, double y, double* d) {
+  double b[3] = {(x - K[2]) / K[0], (y - K[3]) / K[1], 1};
+  const double n = len3(b);
+  for (double& v : b) v /= n;
+  mat_t_vec(T, b, d);
+}
+
+bool solve3(const double* A, const double* b, double* x) {  // Cramer, symmetric or not
+  const double det = A[0] * (A[4] * A[8] - A[5] * A[7]) - A[1] * (A[3] * A[8] - A[5] * A[6]) + A[2] * (A[3] * A[7] - A[4] * A[6]);
+  if (!(std::fabs(det) > 1e-18)) return false;
+  for (int k = 0; k < 3; k++) {
+    double M[9];
+    std::memcpy(M, A, sizeof M);
+    for (int r = 0; r < 3; r++) M[r * 3 + k] = b[r];
+    x[k] = (M[0] * (M[4] * M[8] - M[5] * M[7]) - M[1] * (M[3] * M[8] - M[5] * M[6]) + M[2] * (M[3] * M[7] - M[4] * M[6])) / det;
+  }
+  return std::isfinite(x[0]) && std::isfinite(x[1]) && std::isfinite(x[2]);
+}
+
+// Smallest eigenvalue of a symmetric 3×3 matrix (trigonometric closed form).
+double min_eigen_sym3(const double* A) {
+  const double p1 = A[1] * A[1] + A[2] * A[2] + A[5] * A[5];
+  const double q = (A[0] + A[4] + A[8]) / 3;
+  if (p1 < 1e-30) return std::min(A[0], std::min(A[4], A[8]));
+  const double p2 = (A[0] - q) * (A[0] - q) + (A[4] - q) * (A[4] - q) + (A[8] - q) * (A[8] - q) + 2 * p1;
+  const double p = std::sqrt(p2 / 6);
+  double B[9];
+  for (int i = 0; i < 9; i++) B[i] = (A[i] - (i % 4 == 0 ? q : 0)) / p;
+  const double r = (B[0] * (B[4] * B[8] - B[5] * B[7]) - B[1] * (B[3] * B[8] - B[5] * B[6]) + B[2] * (B[3] * B[7] - B[4] * B[6])) / 2;
+  const double phi = r <= -1 ? kPi / 3 : r >= 1 ? 0 : std::acos(r) / 3;
+  return q + 2 * p * std::cos(phi + 2 * kPi / 3);
+}
+
+}  // namespace
+
+struct Vo {
+  uint32_t max_w, max_h;
+  double marker_size;
+
+  // Pyramids: two slots of kLevels levels each; `cur` is the latest frame.
+  float* pyr[2];
+  int32_t dims[2][2 * kLevels];
+  uint32_t levels[2];
+  int cur;
+  bool has_prev;
+
+  Track* tracks;
+  uint32_t n_tracks;
+  Landmark* lms;
+  uint32_t n_lm_used;  // high-water mark of the landmark array
+  uint32_t n_lm_alive;
+  double* tpl;  // kMaxTracks template records
+  uint32_t tpl_rs;
+  int32_t* free_slots;
+  uint32_t n_free;
+
+  // Scratch (sized in vo_create).
+  double* klt_buf;
+  double *pts, *guesses, *klt_out;
+  uint8_t* klt_ok;
+  void* corner_scratch;
+  double* corner_out;
+  uint32_t corner_cap;
+  uint8_t* occ;
+  double *pX, *pp, *pw, *pdepth;
+  uint8_t* pinl;
+  int32_t* pidx;  // track index of each mapped correspondence
+
+  // Motion and session state.
+  bool initialized;
+  bool has_last, has_prev_pose;
+  double lastT[12], prevT[12];
+  int64_t last_us, prev_us, last_frame_us;
+  bool has_frame_ts;
+  int64_t last_marker_us;
+  double path_since_marker;
+  bool was_tracking;
+};
+
+namespace {
+
+uint32_t corner_cells(uint32_t w, uint32_t h) {
+  const uint32_t cell = 12;  // smallest cell spawnTracks uses
+  return ((w + cell - 1) / cell) * ((h + cell - 1) / cell);
+}
+
+void release_track(Vo* v, uint32_t i) {
+  Track& t = v->tracks[i];
+  if (t.lm >= 0) v->lms[t.lm].uses--;
+  v->free_slots[v->n_free++] = t.slot;
+  v->tracks[i] = v->tracks[--v->n_tracks];
+}
+
+void clear_tracks(Vo* v) {
+  while (v->n_tracks) release_track(v, v->n_tracks - 1);
+}
+
+void remove_landmark(Vo* v, int32_t id) {
+  Landmark& l = v->lms[id];
+  if (!l.alive) return;
+  l.alive = false;
+  v->n_lm_alive--;
+  for (uint32_t i = 0; i < v->n_tracks; i++)
+    if (v->tracks[i].lm == id) {
+      v->tracks[i].lm = -1;
+      l.uses--;
+    }
+}
+
+// A free landmark index, evicting the weakest unused landmark when the map is full (tracker.ts evictLandmarks).
+int32_t alloc_landmark(Vo* v) {
+  if (v->n_lm_used < kMaxLandmarks) return static_cast<int32_t>(v->n_lm_used++);
+  int32_t best = -1;
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    const Landmark& l = v->lms[i];
+    if (!l.alive) return static_cast<int32_t>(i);
+    if (l.uses > 0) continue;
+    if (best < 0) {
+      best = static_cast<int32_t>(i);
+      continue;
+    }
+    const Landmark& b = v->lms[best];
+    const int wl = l.seen < 3 ? 0 : 1, wb = b.seen < 3 ? 0 : 1;
+    if (wl < wb || (wl == wb && (l.last_seen_us < b.last_seen_us || (l.last_seen_us == b.last_seen_us && l.seen < b.seen))))
+      best = static_cast<int32_t>(i);
+  }
+  if (best >= 0) {
+    v->lms[best].alive = false;
+    v->n_lm_alive--;
+  }
+  return best;
+}
+
+void add_ray(Landmark& l, const double* K, const double* T, double x, double y) {
+  double C[3], d[3];
+  center(T, C);
+  ray_in_map(K, T, x, y, d);
+  const double e[3] = {l.X[0] - C[0], l.X[1] - C[1], l.X[2] - C[2]};
+  const double w = 1 / std::max(0.01, dot3(e, e));
+  for (int i = 0; i < 3; i++)
+    for (int j = 0; j < 3; j++) {
+      const double P = (i == j ? 1.0 : 0.0) - d[i] * d[j];
+      l.A[i * 3 + j] += w * P;
+      l.b[i] += w * P * C[j];
+    }
+  l.n_obs++;
+}
+
+// Pyramid of an 8-bit frame into slot s (image.ts Pyramid.build: copy, then 2× box downsampling).
+void build_pyramid(Vo* v, int s, const VoFrame& f) {
+  float* d = v->pyr[s];
+  const uint32_t w = f.width, h = f.height;
+  for (uint32_t y = 0; y < h; y++) {
+    const uint8_t* row = f.data + static_cast<size_t>(y) * f.stride;
+    float* o = d + static_cast<size_t>(y) * w;
+    for (uint32_t x = 0; x < w; x++) o[x] = row[x];
+  }
+  v->dims[s][0] = static_cast<int32_t>(w);
+  v->dims[s][1] = static_cast<int32_t>(h);
+  uint32_t n = 1;
+  const float* src = d;
+  float* dst = d + static_cast<size_t>(w) * h;
+  int W = static_cast<int>(w), H = static_cast<int>(h);
+  while (n < kLevels && W >= 16 && H >= 16) {
+    const int w2 = W >> 1, h2 = H >> 1;
+    for (int y = 0; y < h2; y++) {
+      const float* r0 = src + static_cast<size_t>(2 * y) * W;
+      const float* r1 = r0 + W;
+      for (int x = 0; x < w2; x++) {
+        const int c = 2 * x;
+        dst[y * w2 + x] = 0.25f * (r0[c] + r0[c + 1] + r1[c] + r1[c + 1]);
+      }
+    }
+    v->dims[s][2 * n] = w2;
+    v->dims[s][2 * n + 1] = h2;
+    src = dst;
+    dst += static_cast<size_t>(w2) * h2;
+    W = w2;
+    H = h2;
+    n++;
+  }
+  v->levels[s] = n;
+}
+
+// tracker.ts spawnTracks: a Shi–Tomasi corner per free grid cell, each with its template and birth pose.
+void spawn_tracks(Vo* v, const VoFrame& f, const double* T) {
+  if (v->n_tracks >= kMaxTracks) return;
+  const float* g = v->pyr[v->cur];
+  const int w = static_cast<int>(f.width), h = static_cast<int>(f.height);
+  const int cell = std::max(12, static_cast<int>(std::lround(w * kCellFrac)));
+  const int cols = (w + cell - 1) / cell, rows = (h + cell - 1) / cell;
+  std::memset(v->occ, 0, static_cast<size_t>(cols) * rows);
+  uint32_t filled = 0;
+  for (uint32_t i = 0; i < v->n_tracks; i++) {
+    const int cx = static_cast<int>(std::floor(v->tracks[i].x / cell)), cy = static_cast<int>(std::floor(v->tracks[i].y / cell));
+    if (cx >= 0 && cy >= 0 && cx < cols && cy < rows && !v->occ[cy * cols + cx]) {
+      v->occ[cy * cols + cx] = 1;
+      filled++;
+    }
+  }
+  if (filled >= static_cast<uint32_t>(cols * rows)) return;
+  const double opts[5] = {static_cast<double>(cell), 2, 60, 10, static_cast<double>(kMaxTracks - v->n_tracks)};
+  uint32_t n = 0;
+  if (corners_detect(g, w, h, opts, v->occ, v->corner_cap, v->corner_out, &n, v->corner_scratch) != AR_OK) return;
+  for (uint32_t i = 0; i < n && v->n_tracks < kMaxTracks && v->n_free; i++) {
+    const int32_t slot = v->free_slots[v->n_free - 1];
+    const double xy[2] = {v->corner_out[3 * i], v->corner_out[3 * i + 1]};
+    ar_tpl_init(g, w, h, kTplRadius, 1, xy, v->tpl, &slot);
+    if (v->tpl[static_cast<size_t>(slot) * v->tpl_rs] == 0) continue;  // flat patch: no template
+    v->n_free--;
+    Track& t = v->tracks[v->n_tracks++];
+    t.x = xy[0];
+    t.y = xy[1];
+    t.lm = -1;
+    t.slot = slot;
+    t.has_birth = true;
+    t.bx = xy[0];
+    t.by = xy[1];
+    std::memcpy(t.bT, T, sizeof t.bT);
+    t.outlier_run = 0;
+  }
+}
+
+// Step 2: KLT of every track from the previous frame (guess: the mapped point projected through the prediction),
+// then the drift-free refinement against the track's own template.
+void track_klt(Vo* v, const VoFrame& f, const double* pred) {
+  if (!v->n_tracks) return;
+  const int p = 1 - v->cur, c = v->cur;
+  for (uint32_t i = 0; i < v->n_tracks; i++) {
+    const Track& t = v->tracks[i];
+    v->pts[2 * i] = t.x;
+    v->pts[2 * i + 1] = t.y;
+    v->guesses[2 * i] = t.x;
+    v->guesses[2 * i + 1] = t.y;
+    double u, q, z;
+    if (t.lm >= 0 && pred && project(f.K, pred, v->lms[t.lm].X, 1e-6, &u, &q, &z) && in_image(f.width, f.height, u, q, 2)) {
+      v->guesses[2 * i] = u;
+      v->guesses[2 * i + 1] = q;
+    }
+  }
+  const double opts[5] = {kKltRadius, 15, 14, 0.75, 2};
+  if (klt_track(v->pyr[p], v->dims[p], v->levels[p], v->pyr[c], v->dims[c], v->levels[c], v->n_tracks, v->pts, v->guesses,
+                opts, v->klt_out, v->klt_ok, v->klt_buf) != AR_OK) {
+    clear_tracks(v);
+    return;
+  }
+  const float* g = v->pyr[c];
+  const int w = static_cast<int>(f.width), h = static_cast<int>(f.height);
+  const double aopts[2] = {12, 8};
+  // Walk backwards: release_track moves the last track into the freed place.
+  for (uint32_t k = v->n_tracks; k-- > 0;) {
+    const double x = v->klt_out[4 * k], y = v->klt_out[4 * k + 1];
+    if (!v->klt_ok[k] || !in_image(f.width, f.height, x, y, 3)) {
+      release_track(v, k);
+      continue;
+    }
+    Track& t = v->tracks[k];
+    const double xy[2] = {x, y};
+    double out[3];
+    uint8_t ok = 0;
+    ar_tpl_align(g, w, h, kTplRadius, 1, xy, v->tpl, &t.slot, aopts, out, &ok);
+    if (ok) {
+      t.x = out[0];
+      t.y = out[1];
+      continue;
+    }
+    // The patch changed too much (scale, occlusion edge): restart the template there.
+    t.x = x;
+    t.y = y;
+    ar_tpl_init(g, w, h, kTplRadius, 1, xy, v->tpl, &t.slot);
+    if (v->tpl[static_cast<size_t>(t.slot) * v->tpl_rs] == 0) release_track(v, k);
+  }
+}
+
+struct Refine {
+  bool ok;
+  double T[12];
+  uint32_t n_inl;
+  double rms, rel_std;
+};
+
+// Robust refinement over the first n correspondences in pX/pp/pw (inliers to pinl).
+Refine refine(Vo* v, const double* K, uint32_t n, const double* init, double inlier_px) {
+  Refine r{};
+  double H[36], stats[4];
+  const double opts[3] = {10, kReprojPx, inlier_px};
+  if (pnp_refine(K, n, v->pX, v->pp, v->pw, init, opts, r.T, v->pinl, H, stats, v->pdepth) != AR_OK) return r;
+  for (double x : r.T)
+    if (!std::isfinite(x)) return r;
+  r.ok = true;
+  r.n_inl = static_cast<uint32_t>(stats[0]);
+  r.rms = stats[1];
+  r.rel_std = stats[3];
+  return r;
+}
+
+void put_corr(Vo* v, uint32_t k, const double* X, double x, double y, double w) {
+  v->pX[3 * k] = X[0];
+  v->pX[3 * k + 1] = X[1];
+  v->pX[3 * k + 2] = X[2];
+  v->pp[2 * k] = x;
+  v->pp[2 * k + 1] = y;
+  v->pw[k] = w;
+}
+
+double mean_side_px(const double* c) {
+  double s = 0;
+  for (int i = 0; i < 4; i++) {
+    const int j = (i + 1) & 3;
+    s += std::hypot(c[2 * j] - c[2 * i], c[2 * j + 1] - c[2 * i + 1]);
+  }
+  return s / 4;
+}
+
+// tracker.ts correctDriftingLandmarks: spread the correction measured at reacquisition over the points made since
+// the marker was last seen, linearly in creation time.
+void correct_drifting(Vo* v, const double* voT, const double* trueT, int64_t now) {
+  double inv[12], full[12], I[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+  rt_inverse(trueT, inv);
+  rt_compose(inv, voT, full);
+  const int64_t t0 = v->last_marker_us;
+  const double span = std::max<double>(1, static_cast<double>(now - t0));
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    Landmark& l = v->lms[i];
+    if (!l.alive || l.anchored || l.created_us <= t0) continue;
+    const double s = std::min(1.0, std::max(0.0, (l.created_us - t0) / span));
+    double D[12], X[3];
+    rt_interpolate(I, full, s, D);
+    rt_apply(D, l.X, X);
+    std::memcpy(l.X, X, sizeof X);
+    l.anchored = true;
+    // The rays were taken in the drifted frame: restart the accumulator at the corrected point.
+    std::memset(l.A, 0, sizeof l.A);
+    std::memset(l.b, 0, sizeof l.b);
+    l.n_obs = 0;
+  }
+}
+
+uint32_t drop_drifting(Vo* v) {
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    const Landmark& l = v->lms[i];
+    if (!l.alive || l.anchored || l.created_us <= v->last_marker_us) continue;
+    remove_landmark(v, static_cast<int32_t>(i));
+    n++;
+  }
+  return n;
+}
+
+// tracker.ts refineLandmark: add the observation to the ray accumulator; move the point once the rays span enough
+// angle. Points made with the marker in view only change while it is in view.
+void refine_landmark(Vo* v, const double* K, const Track& t, const double* T, bool marker_visible) {
+  Landmark& l = v->lms[t.lm];
+  if (l.anchored && !marker_visible) return;
+  double u, q, z;
+  if (!project(K, T, l.X, 1e-6, &u, &q, &z) || std::hypot(u - t.x, q - t.y) > kReprojPx) return;
+  add_ray(l, K, T, t.x, t.y);
+  if (l.n_obs < 3) return;
+  const double e = min_eigen_sym3(l.A);
+  const double wsum = l.A[0] + l.A[4] + l.A[8];
+  const double s = std::sin(kMinParallaxDeg * kDeg);
+  if (e / (wsum / 2) < s * s / 4) return;
+  double X[3];
+  if (solve3(l.A, l.b, X)) std::memcpy(l.X, X, sizeof X);
+}
+
+// tracker.ts extendMap (room parameters): triangulate tracks with enough ray angle since their birth.
+uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visible) {
+  const double* K = f.K;
+  uint32_t created = 0;
+  for (uint32_t i = 0; i < v->n_tracks; i++) {
+    Track& t = v->tracks[i];
+    if (t.lm >= 0) {
+      refine_landmark(v, K, t, T, marker_visible);
+      continue;
+    }
+    if (!t.has_birth) {
+      // Birth forgotten while lost: the track is (re-)born at this mappable pose.
+      t.has_birth = true;
+      t.bx = t.x;
+      t.by = t.y;
+      std::memcpy(t.bT, T, sizeof t.bT);
+      continue;
+    }
+    double da[3], db[3];
+    ray_in_map(K, t.bT, t.bx, t.by, da);
+    ray_in_map(K, T, t.x, t.y, db);
+    const double par = std::acos(std::max(-1.0, std::min(1.0, dot3(da, db)))) / kDeg;
+    if (par < kMinParallaxDeg) continue;
+    // Two-ray least squares (the accumulator of add_ray with unit weights).
+    double A[9] = {0}, b[3] = {0}, ca[3], cb[3], X[3];
+    center(t.bT, ca);
+    center(T, cb);
+    for (int r = 0; r < 2; r++) {
+      const double* d = r ? db : da;
+      const double* C = r ? cb : ca;
+      for (int a = 0; a < 3; a++)
+        for (int c = 0; c < 3; c++) {
+          const double P = (a == c ? 1.0 : 0.0) - d[a] * d[c];
+          A[a * 3 + c] += P;
+          b[a] += P * C[c];
+        }
+    }
+    bool good = solve3(A, b, X);
+    double ua, va, za, ub, vb, zb;
+    if (good) good = project(K, t.bT, X, 0.05, &ua, &va, &za) && project(K, T, X, 0.05, &ub, &vb, &zb);
+    if (good) {
+      const double ra[3] = {X[0] - ca[0], X[1] - ca[1], X[2] - ca[2]}, rb[3] = {X[0] - cb[0], X[1] - cb[1], X[2] - cb[2]};
+      const double cosp = dot3(ra, rb) / (len3(ra) * len3(rb));
+      const double tri_par = std::acos(std::max(-1.0, std::min(1.0, cosp))) / kDeg;
+      const double reproj = std::max(std::hypot(ua - t.bx, va - t.by), std::hypot(ub - t.x, vb - t.y));
+      good = reproj <= 2 * kReprojPx && zb <= kMaxTriDepthM && tri_par >= kMinParallaxDeg * 0.8;
+    }
+    if (!good) {
+      // Not triangulable well (moving object, bad track): the track is re-born here.
+      t.bx = t.x;
+      t.by = t.y;
+      std::memcpy(t.bT, T, sizeof t.bT);
+      continue;
+    }
+    const int32_t id = alloc_landmark(v);
+    if (id < 0) continue;
+    Landmark& l = v->lms[id];
+    std::memset(&l, 0, sizeof l);
+    std::memcpy(l.X, X, sizeof X);
+    l.alive = true;
+    l.anchored = marker_visible;
+    l.created_us = f.ts_us;
+    l.last_seen_us = f.ts_us;
+    l.seen = 1;
+    l.uses = 1;
+    add_ray(l, K, t.bT, t.bx, t.by);
+    add_ray(l, K, T, t.x, t.y);
+    v->n_lm_alive++;
+    t.lm = id;
+    created++;
+  }
+  return created;
+}
+
+}  // namespace
+
+Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
+  Vo* v = static_cast<Vo*>(std::calloc(1, sizeof(Vo)));
+  if (!v) return nullptr;
+  v->max_w = max_w;
+  v->max_h = max_h;
+  v->marker_size = marker_size_m;
+  const size_t px = static_cast<size_t>(max_w) * max_h;
+  const size_t pyr = px + px / 4 + px / 16 + 16;
+  v->tpl_rs = ar_tpl_record_size(kTplRadius);
+  v->corner_cap = corner_cells(max_w, max_h);
+  const uint32_t nc = kMaxTracks + 4;  // pose correspondences: tracks plus the marker corners
+  v->pyr[0] = static_cast<float*>(std::calloc(pyr, sizeof(float)));
+  v->pyr[1] = static_cast<float*>(std::calloc(pyr, sizeof(float)));
+  v->tracks = static_cast<Track*>(std::calloc(kMaxTracks, sizeof(Track)));
+  v->lms = static_cast<Landmark*>(std::calloc(kMaxLandmarks, sizeof(Landmark)));
+  v->tpl = static_cast<double*>(std::calloc(static_cast<size_t>(kMaxTracks) * v->tpl_rs, sizeof(double)));
+  v->free_slots = static_cast<int32_t*>(std::calloc(kMaxTracks, sizeof(int32_t)));
+  v->klt_buf = static_cast<double*>(std::calloc(3 * (2 * kKltRadius + 1) * (2 * kKltRadius + 1), sizeof(double)));
+  v->pts = static_cast<double*>(std::calloc(2 * kMaxTracks, sizeof(double)));
+  v->guesses = static_cast<double*>(std::calloc(2 * kMaxTracks, sizeof(double)));
+  v->klt_out = static_cast<double*>(std::calloc(4 * kMaxTracks, sizeof(double)));
+  v->klt_ok = static_cast<uint8_t*>(std::calloc(kMaxTracks, 1));
+  v->corner_scratch = std::calloc(1, corners_scratch_bytes(static_cast<int32_t>(max_w), static_cast<int32_t>(max_h), 12));
+  v->corner_out = static_cast<double*>(std::calloc(3 * static_cast<size_t>(v->corner_cap), sizeof(double)));
+  v->occ = static_cast<uint8_t*>(std::calloc(v->corner_cap, 1));
+  v->pX = static_cast<double*>(std::calloc(3 * nc, sizeof(double)));
+  v->pp = static_cast<double*>(std::calloc(2 * nc, sizeof(double)));
+  v->pw = static_cast<double*>(std::calloc(nc, sizeof(double)));
+  v->pdepth = static_cast<double*>(std::calloc(nc, sizeof(double)));
+  v->pinl = static_cast<uint8_t*>(std::calloc(nc, 1));
+  v->pidx = static_cast<int32_t*>(std::calloc(nc, sizeof(int32_t)));
+  if (!v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
+      !v->guesses || !v->klt_out || !v->klt_ok || !v->corner_scratch || !v->corner_out || !v->occ || !v->pX || !v->pp ||
+      !v->pw || !v->pdepth || !v->pinl || !v->pidx) {
+    vo_destroy(v);
+    return nullptr;
+  }
+  vo_reset(v);
+  return v;
+}
+
+void vo_destroy(Vo* v) {
+  if (!v) return;
+  std::free(v->pyr[0]);
+  std::free(v->pyr[1]);
+  std::free(v->tracks);
+  std::free(v->lms);
+  std::free(v->tpl);
+  std::free(v->free_slots);
+  std::free(v->klt_buf);
+  std::free(v->pts);
+  std::free(v->guesses);
+  std::free(v->klt_out);
+  std::free(v->klt_ok);
+  std::free(v->corner_scratch);
+  std::free(v->corner_out);
+  std::free(v->occ);
+  std::free(v->pX);
+  std::free(v->pp);
+  std::free(v->pw);
+  std::free(v->pdepth);
+  std::free(v->pinl);
+  std::free(v->pidx);
+  std::free(v);
+}
+
+void vo_reset(Vo* v) {
+  v->n_tracks = 0;
+  for (uint32_t i = 0; i < kMaxTracks; i++) v->free_slots[i] = static_cast<int32_t>(kMaxTracks - 1 - i);
+  v->n_free = kMaxTracks;
+  std::memset(v->lms, 0, sizeof(Landmark) * kMaxLandmarks);
+  v->n_lm_used = 0;
+  v->n_lm_alive = 0;
+  v->cur = 0;
+  v->has_prev = false;
+  v->initialized = false;
+  v->has_last = v->has_prev_pose = false;
+  v->last_us = v->prev_us = 0;
+  v->has_frame_ts = false;
+  v->last_frame_us = 0;
+  v->last_marker_us = 0;
+  v->path_since_marker = 0;
+  v->was_tracking = false;
+}
+
+void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
+  VoResult r{};
+  const double* K = f.K;
+  VoMarker m{};
+  if (f.n_cands == 1 && !f.duplicate) m = f.cands[0];
+  // A marker strong enough to define the map frame (tracker.ts: maxMarkerRmsPx, minMarkerSidePx).
+  const auto strong = [](const VoMarker& c) { return c.posed && c.rms <= kMaxMarkerRmsPx && mean_side_px(c.corners) >= kMinMarkerSidePx; };
+  bool mk = strong(m);
+  const bool gap = v->has_frame_ts && f.ts_us - v->last_frame_us > kMaxPredictUs;
+
+  // Pyramid of this frame; the previous one stays usable if the size did not change.
+  const int prev_slot = v->cur;
+  const int slot = 1 - v->cur;
+  build_pyramid(v, slot, f);
+  const bool same_size = v->has_prev && v->dims[prev_slot][0] == static_cast<int32_t>(f.width) &&
+                         v->dims[prev_slot][1] == static_cast<int32_t>(f.height);
+  v->cur = slot;
+  if (!same_size) clear_tracks(v);
+
+  double T[12];
+  bool posed = false;
+
+  if (!v->initialized) {
+    // 1. Not initialised: wait for a good marker; a weaker one still gives a pose (phase 1 behaviour).
+    if (mk) {
+      v->initialized = true;
+      v->last_marker_us = f.ts_us;
+      v->path_since_marker = 0;
+      std::memcpy(T, m.T, sizeof T);
+      spawn_tracks(v, f, T);
+      r.state = m.rms <= 2 ? kVoTracking : kVoLimited;
+      r.source = kVoSrcMarker;
+      r.marker_used = true;
+      r.rms = m.rms;
+      r.inliers = 4;
+      posed = true;
+    } else if (m.posed) {
+      std::memcpy(T, m.T, sizeof T);
+      r.state = m.rms <= 2 ? kVoTracking : kVoLimited;
+      r.source = kVoSrcMarker;
+      r.marker_used = true;
+      r.rms = m.rms;
+      r.inliers = 4;
+      posed = true;
+    }
+  } else {
+    // Constant-velocity prediction.
+    double pred_buf[12];
+    const double* pred = nullptr;
+    if (v->has_last) {
+      if (v->has_prev_pose && !gap && v->last_us > v->prev_us) {
+        const double alpha = std::min(2.0, static_cast<double>(f.ts_us - v->last_us) / static_cast<double>(v->last_us - v->prev_us));
+        rt_extrapolate(v->prevT, v->lastT, alpha, pred_buf);
+        pred = pred_buf;
+      } else {
+        pred = v->lastT;
+      }
+    }
+    // 2. KLT.
+    if (same_size) track_klt(v, f, pred);
+
+    // 3. VO pose from mapped tracks.
+    uint32_t nm = 0;
+    for (uint32_t i = 0; i < v->n_tracks; i++) {
+      const Track& t = v->tracks[i];
+      if (t.lm < 0) continue;
+      put_corr(v, nm, v->lms[t.lm].X, t.x, t.y, 1);
+      v->pidx[nm] = static_cast<int32_t>(i);
+      nm++;
+    }
+    Refine vo{};
+    if (nm >= kLimitedInliers && pred) vo = refine(v, K, nm, pred, kReprojPx);
+    uint8_t vo_inl[kMaxTracks + 4];
+    if (vo.ok) std::memcpy(vo_inl, v->pinl, nm);
+    const bool vo_good = vo.ok && vo.n_inl >= kMinInliers && vo.rel_std * kAssumedSigmaPx <= kMaxRelStd;
+    const bool vo_limited = vo.ok && vo.n_inl >= kLimitedInliers;
+
+    // Several copies of the marker in view: take the one copy the live map pose agrees with (within the drift gate),
+    // if exactly one does; otherwise none.
+    if (f.duplicate && vo_limited) {
+      const double gate_m = kConflictGateM + kConflictGatePerM * v->path_since_marker;
+      const double gate_deg = kConflictGateDeg + kConflictGateDegPerM * v->path_since_marker;
+      int agree = 0, pick = -1;
+      for (uint32_t c = 0; c < f.n_cands; c++) {
+        double dt, dr;
+        rt_distance(vo.T, f.cands[c].T, &dt, &dr);
+        if (dt <= gate_m && dr / kDeg <= gate_deg) {
+          agree++;
+          pick = static_cast<int>(c);
+        }
+      }
+      if (agree == 1) {
+        m = f.cands[pick];
+        mk = strong(m);
+      }
+    }
+
+    // 4. Fusion / state.
+    bool conflict = false;
+    double ref_n_inl = 0, ref_rel_std = INFINITY;
+    const bool reacquire = mk && f.ts_us - v->last_marker_us > kMarkerGapUs;
+    if (mk) {
+      if (vo_limited) {
+        double dt, dr;
+        rt_distance(vo.T, m.T, &dt, &dr);
+        const double path = v->path_since_marker;
+        const double gate_m = kConflictGateM + kConflictGatePerM * path;
+        const double gate_deg = kConflictGateDeg + kConflictGateDegPerM * path;
+        const bool within = dt <= gate_m && dr / kDeg <= gate_deg;
+        const bool plausible = dt <= 3 * gate_m && dr / kDeg <= 3 * gate_deg;
+        if (within || (!vo_good && plausible)) {
+          // On reacquisition fuse only points that do not carry the drift being measured. With too few of them in
+          // view, a lone marker pose is no better a reference than the map (a small marker far away is off by
+          // centimetres): fuse everything and let the map follow the marker point by point instead of moving it
+          // all at once.
+          uint32_t k = 0;
+          bool steady_only = reacquire;
+          for (int pass = 0; pass < 2; pass++) {
+            k = 0;
+            for (uint32_t i = 0; i < nm; i++) {
+              if (!vo_inl[i]) continue;
+              const Landmark& l = v->lms[v->tracks[v->pidx[i]].lm];
+              if (steady_only && !l.anchored && l.created_us > v->last_marker_us) continue;
+              put_corr(v, k, l.X, v->tracks[v->pidx[i]].x, v->tracks[v->pidx[i]].y, 1);
+              k++;
+            }
+            if (!steady_only || k >= kLimitedInliers) break;
+            steady_only = false;
+          }
+          const double h = v->marker_size / 2;
+          const double X[4][3] = {{-h, 0, -h}, {h, 0, -h}, {h, 0, h}, {-h, 0, h}};
+          for (int c = 0; c < 4; c++) put_corr(v, k + c, X[c], m.corners[2 * c], m.corners[2 * c + 1], kMarkerWeight);
+          const Refine fused = refine(v, K, k + 4, m.T, kReprojPx * 1.5);
+          if (fused.ok) {
+            std::memcpy(T, fused.T, sizeof T);
+            r.rms = fused.rms;
+            r.inliers = fused.n_inl;
+            ref_n_inl = fused.n_inl;
+            ref_rel_std = fused.rel_std;
+          } else {
+            std::memcpy(T, m.T, sizeof T);
+            r.rms = m.rms;
+            r.inliers = 4;
+          }
+          r.source = within ? kVoSrcMarkerMap : kVoSrcMarker;
+          r.state = kVoTracking;
+          r.marker_used = true;
+          if (reacquire && steady_only) correct_drifting(v, vo.T, T, f.ts_us);
+          v->last_marker_us = f.ts_us;
+        } else {
+          // A confident map disagrees with the marker (moved marker, a copy, or drift beyond the gate): report the
+          // map pose, do not correct.
+          std::memcpy(T, vo.T, sizeof T);
+          r.source = kVoSrcMap;
+          r.state = vo_good ? kVoTracking : kVoLimited;
+          r.rms = vo.rms;
+          r.inliers = vo.n_inl;
+          ref_n_inl = vo.n_inl;
+          ref_rel_std = vo.rel_std;
+          conflict = true;
+        }
+      } else {
+        // No usable map pose: the marker is the fallback.
+        std::memcpy(T, m.T, sizeof T);
+        r.source = kVoSrcMarker;
+        r.state = kVoTracking;
+        r.marker_used = true;
+        r.rms = m.rms;
+        r.inliers = 4;
+        if (reacquire) drop_drifting(v);
+        v->last_marker_us = f.ts_us;
+      }
+      posed = true;
+    } else if (vo_limited) {
+      std::memcpy(T, vo.T, sizeof T);
+      r.source = kVoSrcMap;
+      r.state = vo_good ? kVoTracking : kVoLimited;
+      r.rms = vo.rms;
+      r.inliers = vo.n_inl;
+      ref_n_inl = vo.n_inl;
+      ref_rel_std = vo.rel_std;
+      posed = true;
+    } else if (m.posed) {
+      // A marker too weak to define the map is still better than no pose (limited, nothing mapped from it).
+      std::memcpy(T, m.T, sizeof T);
+      r.source = kVoSrcMarker;
+      r.state = kVoLimited;
+      r.marker_used = true;
+      r.rms = m.rms;
+      r.inliers = 4;
+      posed = true;
+    }
+
+    if (posed) {
+      if (v->has_last && !gap) {
+        double c0[3], c1[3];
+        center(T, c1);
+        center(v->lastT, c0);
+        const double d[3] = {c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]};
+        v->path_since_marker += len3(d);
+      }
+      if (r.marker_used && !conflict) v->path_since_marker = 0;
+    }
+
+    // Outlier bookkeeping for mapped tracks (the indices of this frame's correspondences are still valid: no track
+    // was added or removed since step 3).
+    if (posed && vo.ok && (r.source == kVoSrcMap || r.source == kVoSrcMarkerMap)) {
+      for (uint32_t i = 0; i < nm; i++) {
+        Track& t = v->tracks[v->pidx[i]];
+        if (t.lm < 0) continue;
+        Landmark& l = v->lms[t.lm];
+        if (vo_inl[i]) {
+          t.outlier_run = 0;
+          l.seen++;
+          l.last_seen_us = f.ts_us;
+        } else {
+          t.outlier_run++;
+          l.outliers++;
+          const int32_t id = t.lm;
+          if (t.outlier_run >= 2) {
+            t.lm = -1;
+            l.uses--;
+          }
+          if (l.outliers > 5 && l.outliers > l.seen) remove_landmark(v, id);
+        }
+      }
+    }
+
+    // 5. Mapping (also in a mildly degraded state, so the map keeps growing as old points leave the view).
+    const bool mappable = posed && (r.state == kVoTracking ||
+                                    (r.state == kVoLimited && ref_n_inl >= kLimitedInliers + 2 &&
+                                     ref_rel_std * kAssumedSigmaPx <= kMaxRelStd * kLimitedMapFactor));
+    if (mappable) {
+      // With the marker in view, map from the marker-only pose: its errors are independent frame to frame.
+      const double* mapT = T;
+      if (mk && !conflict) {
+        double dt, dr;
+        rt_distance(m.T, T, &dt, &dr);
+        if (dt < 0.05 && dr < 2 * kDeg) mapT = m.T;
+      }
+      r.new_landmarks = extend_map(v, f, mapT, mapT == m.T);
+      spawn_tracks(v, f, mapT);
+    } else if (!posed) {
+      // Lost: tracks keep following the image; unmapped tracks lose their (unknown) birth pose.
+      for (uint32_t i = 0; i < v->n_tracks; i++) v->tracks[i].has_birth = false;
+    }
+  }
+
+  if (posed) {
+    if (v->has_last && !gap) {
+      std::memcpy(v->prevT, v->lastT, sizeof v->prevT);
+      v->prev_us = v->last_us;
+      v->has_prev_pose = true;
+    } else {
+      v->has_prev_pose = false;
+    }
+    std::memcpy(v->lastT, T, sizeof v->lastT);
+    v->last_us = f.ts_us;
+    v->has_last = true;
+    std::memcpy(r.T, T, sizeof r.T);
+  } else {
+    r.state = kVoNone;
+    r.source = kVoSrcNone;
+    v->has_prev_pose = false;
+  }
+  v->has_prev = true;
+  v->has_frame_ts = true;
+  v->last_frame_us = f.ts_us;
+  r.tracks = v->n_tracks;
+  r.landmarks = v->n_lm_alive;
+  *out = r;
+}
+
+}  // namespace ar_map_internal

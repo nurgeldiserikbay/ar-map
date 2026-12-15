@@ -158,6 +158,7 @@ uint32_t ar_tracker_abi_version(void);
    it needs instead of guessing from the version; later phases add bits (and
    their own versioned structs) without changing v1. Unknown bits are ignored. */
 #define AR_TRACKER_CAP_MARKER_POSE 0x1u /* pose from the defining marker (phase 1) */
+#define AR_TRACKER_CAP_VISUAL_ODOMETRY 0x2u /* pose from the tracked map without the marker (phase 2) */
 uint32_t ar_tracker_capabilities(void);
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out);

@@ -1,0 +1,60 @@
+// Visual odometry behind the tracker handle (internal; not part of any ABI).
+//
+// A minimal port of prototypes/visual-tracking/src/tracker.ts: pyramidal KLT tracks refined against their first
+// patch, pose from the tracked map points (robust Gauss–Newton from a constant-velocity prediction), marker fusion
+// with the drift gates, two-view triangulation of new points and their ray-accumulator refinement. Not ported yet:
+// RANSAC re-initialisation, IMU, relocalisation by descriptors, loop closure, local bundle adjustment, smoothing.
+//
+// Every buffer is allocated in vo_create for the configured maximum frame size; vo_step allocates nothing and
+// cannot fail.
+#ifndef AR_MAP_VO_H
+#define AR_MAP_VO_H
+#include <stddef.h>
+#include <stdint.h>
+
+namespace ar_map_internal {
+
+struct Vo;
+
+struct VoMarker {
+  bool posed;        // the defining marker passed the phase 1 gates
+  double T[12];      // its cam_from_map (CV axes): R row-major, t
+  double corners[8]; // pixels, TL TR BR BL
+  double rms;        // reprojection RMS of the four corners, px
+};
+
+constexpr uint32_t kVoMaxCands = 4;
+
+struct VoFrame {
+  int64_t ts_us;
+  const uint8_t* data;
+  uint32_t width, height, stride;
+  double K[4];  // fx, fy, cx, cy
+  // Posed copies of the defining marker. duplicate: the image holds more than one copy; then no copy is taken on its
+  // own, only the one the live map pose of this frame agrees with.
+  VoMarker cands[kVoMaxCands];
+  uint32_t n_cands;
+  bool duplicate;
+};
+
+enum VoState { kVoNone = 0, kVoTracking = 1, kVoLimited = 2 };
+enum VoSource { kVoSrcNone = 0, kVoSrcMarker = 1, kVoSrcMarkerMap = 2, kVoSrcMap = 3 };
+
+struct VoResult {
+  int state;   // VoState; kVoNone: no pose this frame
+  int source;  // VoSource
+  bool marker_used;
+  double T[12];  // cam_from_map when posed
+  double rms;    // reprojection RMS of the correspondences behind the pose, px
+  uint32_t inliers;
+  uint32_t tracks, landmarks, new_landmarks;  // diagnostics
+};
+
+// nullptr when the buffers cannot be allocated.
+Vo* vo_create(uint32_t max_width, uint32_t max_height, double marker_size_m);
+void vo_destroy(Vo* vo);
+void vo_reset(Vo* vo);
+void vo_step(Vo* vo, const VoFrame& f, VoResult* out);
+
+}  // namespace ar_map_internal
+#endif

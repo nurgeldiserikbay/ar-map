@@ -2,7 +2,7 @@
 // lifecycle, input validation and the marker pose (homography as in
 // prototypes/marker-core/src/pose.ts, then the same robust refinement as
 // prototypes/visual-tracking/src/marker.ts markerPose through ar_pnp_refine).
-// Visual odometry and the map come in later phases behind the same ABI.
+// Phase 2: visual odometry and the map (vo.cpp) behind the same ABI.
 #include "ar_map/tracker.h"
 
 #include <cmath>
@@ -14,12 +14,14 @@
 #include <utility>
 
 #include "vision_internal.h"
+#include "vo.h"
 
 struct ar_tracker {
   ar_tracker_config_v1 cfg;
   bool has_last_ts;
   int64_t last_ts;
   bool ever_posed;
+  ar_map_internal::Vo* vo;
 };
 
 // Layout pinned for P/Invoke. Tracker ABI 1 is for 64-bit targets only (arm64-v8a, x86_64, desktop); on other
@@ -213,6 +215,7 @@ struct MarkerPose {
   ar_pose pose;
   double rms;
   uint32_t inliers;
+  double corners[8];
 };
 
 // The projected quad is usable: sides not tiny, area not tiny, convex with no near-collinear corners, and
@@ -264,17 +267,10 @@ bool unit_finite(const ar_pose& p) {
          finite(p.q.w) && std::fabs(n - 1) < 1e-9;
 }
 
-// The defining marker's pose. AR_OK with *posed false: absent, duplicated, degenerate or rejected (a tracking
-// outcome). Any other status is a failure of the call, reported as such without touching the tracker's state.
-ar_status marker_pose(const ar_tracker* t, const ar_tracker_frame_v1* f, MarkerPose* out, bool* posed) {
+// Pose of one copy of the defining marker. AR_OK with *posed false: degenerate or rejected (a tracking outcome). Any other status is a failure of the call, reported as such without touching the tracker's state.
+ar_status marker_pose(const ar_tracker* t, const ar_tracker_frame_v1* f, const ar_tracker_marker_v1* mk, MarkerPose* out,
+                      bool* posed) {
   *posed = false;
-  if (!f->markers_detected) return AR_OK;
-  const ar_tracker_marker_v1* mk = nullptr;
-  for (uint32_t i = 0; i < f->marker_count; i++)
-    if (f->markers[i].id == t->cfg.marker_id) {
-      if (mk) return AR_OK;  // two copies of the defining marker in one image: refuse rather than guess
-      mk = &f->markers[i];
-    }
   if (!mk || !usable_quad(mk->corners)) return AR_OK;
   double init[12];
   if (!marker_init(f, mk->corners, t->cfg.marker_size_m, init)) return AR_OK;
@@ -297,6 +293,7 @@ ar_status marker_pose(const ar_tracker* t, const ar_tracker_frame_v1* f, MarkerP
   out->pose = pose;
   out->rms = stats[1];
   out->inliers = 4;
+  std::memcpy(out->corners, mk->corners, sizeof out->corners);
   *posed = true;
   return AR_OK;
 }
@@ -307,7 +304,7 @@ extern "C" {
 
 uint32_t ar_tracker_abi_version(void) { return AR_TRACKER_ABI_VERSION; }
 
-uint32_t ar_tracker_capabilities(void) { return AR_TRACKER_CAP_MARKER_POSE; }
+uint32_t ar_tracker_capabilities(void) { return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY; }
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out) {
   if (!out || !valid_config(config)) return AR_INVALID;
@@ -318,16 +315,50 @@ ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out
   t->has_last_ts = false;
   t->last_ts = 0;
   t->ever_posed = false;
+  t->vo = ar_map_internal::vo_create(config->max_width, config->max_height, config->marker_size_m);
+  if (!t->vo) {
+    delete t;
+    return AR_RANGE;
+  }
   *out = t;
   return AR_OK;
 }
 
 ar_status ar_tracker_push_frame(ar_tracker* t, const ar_tracker_frame_v1* f, ar_tracker_result_v1* out) {
   if (!t || !valid_result(out) || !valid_frame(t, f)) return AR_INVALID;
-  MarkerPose mp;
-  bool posed = false;
-  const ar_status s = marker_pose(t, f, &mp, &posed);
-  if (s != AR_OK) return s;  // a failed call: state and output unchanged
+  // Every copy of the defining marker in this image. One copy: its pose (phase 1). Several: none of them on its own
+  // (refuse rather than guess); the visual odometry may still take the one copy its live map pose agrees with.
+  ar_map_internal::VoFrame vf{};
+  uint32_t copies = 0;
+  if (f->markers_detected)
+    for (uint32_t i = 0; i < f->marker_count; i++) {
+      if (f->markers[i].id != t->cfg.marker_id) continue;
+      copies++;
+      MarkerPose mp;
+      bool posed = false;
+      const ar_status s = marker_pose(t, f, &f->markers[i], &mp, &posed);
+      if (s != AR_OK) return s;  // a failed call: state and output unchanged
+      if (!posed || vf.n_cands >= ar_map_internal::kVoMaxCands) continue;
+      ar_map_internal::VoMarker& c = vf.cands[vf.n_cands++];
+      c.posed = true;
+      std::memcpy(c.T, mp.T, sizeof mp.T);
+      std::memcpy(c.corners, mp.corners, sizeof mp.corners);
+      c.rms = mp.rms;
+    }
+  vf.duplicate = copies > 1;
+
+  // Visual odometry: cannot fail and allocates nothing (all buffers are sized at create).
+  vf.ts_us = f->timestamp_us;
+  vf.data = static_cast<const uint8_t*>(f->data);
+  vf.width = f->width;
+  vf.height = f->height;
+  vf.stride = f->stride_bytes;
+  vf.K[0] = f->fx;
+  vf.K[1] = f->fy;
+  vf.K[2] = f->cx;
+  vf.K[3] = f->cy;
+  ar_map_internal::VoResult vr;
+  ar_map_internal::vo_step(t->vo, vf, &vr);
 
   ar_tracker_result_v1 r{};
   r.struct_size = sizeof r;
@@ -337,20 +368,28 @@ ar_status ar_tracker_push_frame(ar_tracker* t, const ar_tracker_frame_v1* f, ar_
   r.reproj_rms_px = -1;
   r.position_std_m = -1;
   r.rotation_std_rad = -1;
-  if (posed) {
-    // marker.ts: corners within 2 px RMS track; a looser fit (up to the 4 px inlier gate) is only limited.
-    r.state = mp.rms <= 2 ? AR_TRACK_TRACKING : AR_TRACK_LIMITED;
-    r.source = AR_POSE_MARKER;
+  bool have = vr.state != ar_map_internal::kVoNone;
+  ar_pose pose{};
+  if (have) {
+    pose = map_from_camera(vr.T);
+    // The same output gates as the marker pose: a finite unit quaternion and a finite position.
+    if (!unit_finite(pose)) have = false;
+  }
+  if (have) {
+    r.state = vr.state == ar_map_internal::kVoTracking ? AR_TRACK_TRACKING : AR_TRACK_LIMITED;
+    r.source = vr.source == ar_map_internal::kVoSrcMarker      ? AR_POSE_MARKER
+               : vr.source == ar_map_internal::kVoSrcMarkerMap ? AR_POSE_MARKER_MAP
+                                                               : AR_POSE_MAP;
     r.pose_valid = 1;
-    r.marker_used = 1;
-    r.map_from_camera = mp.pose;
-    r.reproj_rms_px = mp.rms;
-    r.inliers = mp.inliers;
+    r.marker_used = vr.marker_used ? 1 : 0;
+    r.map_from_camera = pose;
+    r.reproj_rms_px = std::isfinite(vr.rms) && vr.rms >= 0 ? vr.rms : -1;
+    r.inliers = vr.inliers;
   } else {
-    // Phase 1 has no map: without the marker there is no pose.
     r.state = t->ever_posed ? AR_TRACK_LOST : AR_TRACK_INITIALIZING;
     r.source = AR_POSE_NONE;
   }
+  const bool posed = have;
   // Commit only after everything succeeded: state changes and the output are written together.
   t->has_last_ts = true;
   t->last_ts = f->timestamp_us;
@@ -364,9 +403,14 @@ ar_status ar_tracker_reset(ar_tracker* t) {
   t->has_last_ts = false;
   t->last_ts = 0;
   t->ever_posed = false;
+  ar_map_internal::vo_reset(t->vo);
   return AR_OK;
 }
 
-void ar_tracker_destroy(ar_tracker* t) { delete t; }
+void ar_tracker_destroy(ar_tracker* t) {
+  if (!t) return;
+  ar_map_internal::vo_destroy(t->vo);
+  delete t;
+}
 
 }  // extern "C"

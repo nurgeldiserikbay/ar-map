@@ -1,0 +1,16 @@
+{
+    "name": "ArMap.Sdk.Tests.ARFoundation",
+    "rootNamespace": "ArMap.Sdk.Tests.ARFoundation",
+    "references": ["ArMap.Sdk.Core", "ArMap.Sdk.Unity", "ArMap.Sdk.ARFoundation", "Unity.XR.ARFoundation", "Unity.XR.ARSubsystems", "UnityEngine.TestRunner", "UnityEditor.TestRunner"],
+    "includePlatforms": ["Editor"],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": true,
+    "precompiledReferences": ["nunit.framework.dll"],
+    "autoReferenced": false,
+    "defineConstraints": ["UNITY_INCLUDE_TESTS", "ARMAP_ARFOUNDATION"],
+    "versionDefines": [
+        { "name": "com.unity.xr.arfoundation", "expression": "6.0.0", "define": "ARMAP_ARFOUNDATION" }
+    ],
+    "noEngineReferences": false
+}

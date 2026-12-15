@@ -1,9 +1,9 @@
 name: Deployment staging smoke
 on:
   push:
-    paths: ['server/**', 'contracts/**', 'infra/staging/**', '.github/scripts/staging-compose-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+    paths: ['server/**', 'contracts/**', 'infra/staging/**', 'infra/gateway/**', '.github/scripts/staging-compose-ci.sh', '.github/scripts/staging-gateway-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
   pull_request:
-    paths: ['server/**', 'contracts/**', 'infra/staging/**', '.github/scripts/staging-compose-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+    paths: ['server/**', 'contracts/**', 'infra/staging/**', 'infra/gateway/**', '.github/scripts/staging-compose-ci.sh', '.github/scripts/staging-gateway-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
 jobs:
   smoke:
     runs-on: ubuntu-latest

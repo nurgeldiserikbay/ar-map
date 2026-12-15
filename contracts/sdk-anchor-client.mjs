@@ -22,7 +22,7 @@ async function conflictReason(r){
  }catch{return undefined}
 }
 // Per-anchor edit version (anchor-lifecycle-v1): positive decimal string, int64.
-const version=x=>typeof x==='string'&&/^[1-9][0-9]{0,18}$/.test(x)&&BigInt(x)<=9223372036854775807n;
+const version=x=>typeof x==='string'&&x.length<=19&&!/[^0-9]/.test(x)&&/^[1-9][0-9]{0,18}$/.test(x)&&BigInt(x)<=9223372036854775807n;
 export const LOCAL_CONVENTION='ar-map/local-rh-y-up/v1';
 export function createAnchorClient({baseUrl,context,getToken,fetchImpl=globalThis.fetch,timeoutMs=10000}){
  let u;try{u=new URL(baseUrl)}catch{fail('INVALID_ARGUMENT')}
@@ -59,7 +59,7 @@ export function createAnchorClient({baseUrl,context,getToken,fetchImpl=globalThi
   async resolve(anchorId,signal){
    if(!id(anchorId))fail('INVALID_ARGUMENT');
    const d=await request(path+'/'+anchorId,{method:'GET'},signal);
-   if(!d||d.schema!==2||d.convention!=='RH_Y_UP'||d.anchorId!==anchorId||d.spaceId!==c.spaceId||d.mapId!==c.mapId||!id(d.createdRevision)||!id(d.mapRevision)||!id(d.frameId)||typeof d.generation!=='string'||!/^(0|[1-9][0-9]*)$/.test(d.generation)||!gen(Number(d.generation))||!rigid(d.t,d.q)||d.covariance6!==null)fail('INTERNAL');
+   if(!d||d.schema!==2||d.convention!=='RH_Y_UP'||d.anchorId!==anchorId||d.spaceId!==c.spaceId||d.mapId!==c.mapId||!id(d.createdRevision)||!id(d.mapRevision)||!id(d.frameId)||typeof d.generation!=='string'||d.generation.length>16||/[^0-9]/.test(d.generation)||!/^(0|[1-9][0-9]*)$/.test(d.generation)||!gen(Number(d.generation))||!rigid(d.t,d.q)||d.covariance6!==null)fail('INTERNAL');
    if(d.frameId!==c.frameId||d.mapRevision!==c.mapRevision||Number(d.generation)!==c.generation)fail('REVISION_MISMATCH');
    if(!version(d.anchorVersion))fail('INTERNAL');
    return {id:anchorId,anchorVersion:d.anchorVersion,pose:{parent:{kind:'map',id:c.frameId,revision:c.mapRevision,convention:LOCAL_CONVENTION},child:{kind:'anchor',id:anchorId,revision:d.createdRevision,convention:LOCAL_CONVENTION},t:d.t,q:d.q},createdRevision:d.createdRevision,mapRevision:c.mapRevision,generation:c.generation,covariance6:null};

@@ -19,3 +19,14 @@ test('overload is reported, not silently queued; wrong context fails',async()=>{
  assert.ok(r.dropped>0);assert.equal(r.launched+r.dropped,r.scheduled);assert.equal(r.statuses['503'],r.launched);assert.equal(r.success,0);
  const x=await runLoad({...plan,rate:1},{fetchImpl:async()=>new Response('{}',{headers:{'x-map-generation':'2','x-map-revision':'r'}})});assert.equal(x.statuses['context-mismatch'],1);
 });
+
+test('route diagnostics reconcile with totals and separate schedule delay from saturation',async()=>{
+ let now=0;
+ const p={...plan,rate:5,seconds:1,concurrency:1};
+ const r=await runLoad(p,{clock:()=>now,wait:async ms=>{now+=ms+500},fetchImpl:async()=>new Response('{}',{headers:{'x-map-generation':'1','x-map-revision':'r'}})});
+ const rows=Object.values(r.routeDiagnostics);
+ assert.equal(r.routeDiagnostics.head.scheduled,1);assert.equal(r.routeDiagnostics.changes.scheduled,4);
+ for(const key of ['scheduled','launched','dropped','success','failed','bytes'])assert.equal(rows.reduce((sum,x)=>sum+x[key],0),r[key]);
+ for(const x of rows){assert.equal(x.late+x.saturated,x.dropped);assert.equal(x.latencyAll.count,x.launched);assert.equal(x.latencySuccess.count,x.success);}
+ assert.ok(rows.some(x=>x.late>0));
+});

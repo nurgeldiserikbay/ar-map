@@ -1,10 +1,10 @@
 name: Signed session deployment policy
 on:
   pull_request:
-    paths: ['server/deploy/install-signed-session-policy.sql', 'server/db/**', 'server/src/postgres*', '.github/workflows/signed-session-policy.yml']
+    paths: ['server/deploy/install-signed-session-policy.sql', 'server/db/**', 'server/src/postgres*', 'server/test/postgres-acl.e2e.mjs', 'server/package-lock.json', '.github/workflows/signed-session-policy.yml']
   push:
     branches: [main]
-    paths: ['server/deploy/install-signed-session-policy.sql', 'server/db/**', 'server/src/postgres*', '.github/workflows/signed-session-policy.yml']
+    paths: ['server/deploy/install-signed-session-policy.sql', 'server/db/**', 'server/src/postgres*', 'server/test/postgres-acl.e2e.mjs', 'server/package-lock.json', '.github/workflows/signed-session-policy.yml']
 permissions:
   contents: read
 jobs:
@@ -40,3 +40,11 @@ jobs:
           if psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-signed-session-policy.sql; then exit 1; fi
           psql -X -v ON_ERROR_STOP=1 -c "REVOKE EXECUTE ON FUNCTION ar_map.issue_session(text,text,text,text,integer) FROM unexpected_issuer"
           psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-signed-session-policy.sql
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '26'
+      - run: npm ci --prefix server --ignore-scripts --no-audit --no-fund
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql
+      - run: node --test server/test/postgres-acl.e2e.mjs
+        env:
+          AR_MAP_ACL_TEST: '1'

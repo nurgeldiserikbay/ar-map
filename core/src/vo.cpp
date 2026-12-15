@@ -51,6 +51,23 @@ constexpr uint32_t kRelocMaxCorners = 300;
 constexpr int kRelocMaxDist = 70;
 constexpr double kRelocRatio = 0.85;
 constexpr uint32_t kRelocMaxIterations = 400;
+// Markerless loop closure (tracker.ts tryLoop / applyCorrection; plane-rectified descriptors not ported).
+constexpr uint32_t kMaxKeyframes = 600;
+constexpr uint32_t kLoopEvery = 4;
+constexpr int64_t kLoopMinAgeUs = 8000000;
+constexpr double kLoopRadiusM = 8;
+constexpr uint32_t kLoopMinInliers = 25;
+constexpr double kLoopSearchPx = 40;
+constexpr int64_t kLoopCooldownUs = 5000000;
+constexpr double kLoopRelStdFactor = 2.5;
+constexpr double kLoopGateM = 0.1, kLoopGatePerM = 0.08;
+constexpr double kLoopGateDeg = 4, kLoopGateDegPerM = 2;
+constexpr uint32_t kLoopConfirm = 3;
+constexpr double kLoopAgreeM = 0.03, kLoopAgreeDeg = 1.5;
+constexpr double kLoopMinCorrectionM = 0.01;
+constexpr double kLoopMinCorrectionSigma = 0.5;
+constexpr int64_t kLoopCandsUs = 2000000;
+constexpr uint32_t kMaxLoopCands = 16;
 constexpr double kPi = 3.141592653589793;
 constexpr double kDeg = kPi / 180;
 
@@ -73,7 +90,21 @@ struct Landmark {
   int32_t ba_count;  // scratch: window frames that see it
   uint32_t desc[kDescWords];  // brief256-v1 at creation (for relocalisation)
   int64_t recorr_us;  // the reacquisition whose late correction moved it (recorrect_after_reacq), 0: none
+  int64_t kf;         // keyframe that made it (Vo::next_kf at creation), −1: none
   bool alive, anchored;
+};
+
+// Mapping keyframe: a frame that created landmarks, with its pose and the odometer then (pose-graph node).
+struct Keyframe {
+  int64_t id;
+  int64_t us;
+  double T[12];
+  double odo;
+};
+
+struct LoopCand {
+  int64_t us;
+  double dC[3], dR[3];
 };
 
 struct BaObs {
@@ -358,6 +389,21 @@ struct Vo {
   int64_t reacq_us, reacq_prev_marker_us;
   double path_since_marker;
   bool was_tracking;
+
+  // Keyframe ring (oldest first from kf_head) and markerless loop closure state.
+  Keyframe* kfs;
+  uint32_t n_kf, kf_head;
+  int64_t next_kf;
+  double odometer;
+  double* chain;  // pose-graph scratch: 2 · 12 · (kMaxKeyframes + 2) + 4 · (kMaxKeyframes + 2)
+  int32_t* g_lm;  // guided matching: landmark per corner, −1 none
+  int32_t* g_d;   // its distance
+  int32_t* cand;  // loop candidate landmarks
+  LoopCand loop_cands[kMaxLoopCands];
+  uint32_t n_loop_cands;
+  int64_t last_loop_us;
+  bool has_loop;
+  uint32_t loop_tick;
 };
 
 namespace {
@@ -743,6 +789,7 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     l.alive = true;
     l.anchored = marker_visible;
     l.created_us = f.ts_us;
+    l.kf = v->next_kf;
     l.last_seen_us = f.ts_us;
     l.seen = 1;
     l.uses = 1;
@@ -752,6 +799,19 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     v->n_lm_alive++;
     t.lm = id;
     created++;
+  }
+  if (created) {
+    // The frame becomes a keyframe (the ring drops the oldest when full).
+    if (v->n_kf == kMaxKeyframes) {
+      v->kf_head = (v->kf_head + 1) % kMaxKeyframes;
+      v->n_kf--;
+    }
+    Keyframe& k = v->kfs[(v->kf_head + v->n_kf) % kMaxKeyframes];
+    k.id = v->next_kf++;
+    k.us = f.ts_us;
+    std::memcpy(k.T, T, sizeof k.T);
+    k.odo = v->odometer;
+    v->n_kf++;
   }
   return created;
 }
@@ -821,6 +881,327 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
     t.has_birth = false;
     t.outlier_run = 0;
   }
+  return true;
+}
+
+// Keyframe by id, or nullptr when it has left the ring.
+Keyframe* keyframe(Vo* v, int64_t id) {
+  const int64_t oldest = v->next_kf - v->n_kf;
+  if (id < oldest || id >= v->next_kf) return nullptr;
+  return &v->kfs[(v->kf_head + static_cast<uint32_t>(id - oldest)) % kMaxKeyframes];
+}
+
+// posegraph.ts correctionOf: D = cur⁻¹ ∘ old (a point fixed in old's camera stays fixed in cur's).
+void correction_of(const double* old_T, const double* cur, double* D) {
+  double inv[12];
+  rt_inverse(cur, inv);
+  rt_compose(inv, old_T, D);
+}
+
+// posegraph.ts correctChain (freeEnd false): nodes[0] stays, nodes[n] becomes target; rotation error spread
+// geodesically, then the position gap, both in proportion to each edge's motion. poses/corrections: 12·(n+1).
+void correct_chain(const double* nodes, uint32_t n, const double* target, double* poses, double* corrections, double* w) {
+  if (n == 0) {
+    std::memcpy(poses, target, 12 * sizeof(double));
+    correction_of(nodes, target, corrections);
+    return;
+  }
+  double W = 0;
+  for (uint32_t k = 0; k < n; k++) {
+    const double* a = nodes + 12 * k;
+    const double* b = nodes + 12 * (k + 1);
+    double ca[3], cb[3], R[9];
+    center(a, ca);
+    center(b, cb);
+    const double d[3] = {cb[0] - ca[0], cb[1] - ca[1], cb[2] - ca[2]};
+    mat_mul_bt(b, a, R);
+    w[k] = len3(d) + 0.5 * rot_angle(R) + 0.01;
+    W += w[k];
+  }
+  // 1. Rotations (world-from-camera Rw = Rᵀ): e = log(Rw_target · Rw_nᵀ) = log(R_targetᵀ · R_n).
+  double E[9], e[3];
+  {
+    const double* Rn = nodes + 12 * n;
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++) E[r * 3 + c] = target[r] * Rn[c] + target[3 + r] * Rn[3 + c] + target[6 + r] * Rn[6 + c];
+    log_so3(E, e);
+  }
+  // New camera-from-map rotations: R_k' = (exp(e·s) · R_kᵀ)ᵀ = R_k · exp(e·s)ᵀ.
+  std::memcpy(poses, nodes, 9 * sizeof(double));
+  double acc = 0;
+  for (uint32_t k = 1; k <= n; k++) {
+    acc += w[k - 1];
+    double ws[3] = {e[0] * acc / W, e[1] * acc / W, e[2] * acc / W}, Ex[9], Rw[9], Rwn[9];
+    exp_so3(ws, Ex);
+    const double* R = nodes + 12 * k;
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++) Rw[r * 3 + c] = R[c * 3 + r];
+    mat_mul(Ex, Rw, Rwn);
+    double* P = poses + 12 * k;
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++) P[r * 3 + c] = Rwn[c * 3 + r];
+    orthonormalize(P);
+  }
+  std::memcpy(poses + 12 * n, target, 9 * sizeof(double));
+  // 2. Translations: odometry steps re-rotated with their start node's new rotation, then the end gap spread.
+  double C0[3], end[3];
+  center(nodes, C0);
+  std::memcpy(end, C0, sizeof end);
+  double* steps = w + n;  // 3·n
+  for (uint32_t k = 0; k < n; k++) {
+    double ca[3], cb[3], local[3], s[3];
+    center(nodes + 12 * k, ca);
+    center(nodes + 12 * (k + 1), cb);
+    const double d[3] = {cb[0] - ca[0], cb[1] - ca[1], cb[2] - ca[2]};
+    mat_vec(nodes + 12 * k, d, local);      // step in node k's camera frame
+    mat_t_vec(poses + 12 * k, local, s);    // back to the map with the corrected rotation
+    std::memcpy(steps + 3 * k, s, sizeof s);
+    for (int i = 0; i < 3; i++) end[i] += s[i];
+  }
+  double ct[3];
+  center(target, ct);
+  const double gap[3] = {ct[0] - end[0], ct[1] - end[1], ct[2] - end[2]};
+  double C[3] = {C0[0], C0[1], C0[2]};
+  center(nodes, C);
+  for (uint32_t k = 1; k <= n; k++) {
+    for (int i = 0; i < 3; i++) C[i] += steps[3 * (k - 1) + i] + gap[i] * w[k - 1] / W;
+    double* P = poses + 12 * k;
+    double t[3];
+    mat_vec(P, C, t);
+    for (int i = 0; i < 3; i++) P[9 + i] = -t[i];
+  }
+  std::memcpy(poses + 12 * n, target, 12 * sizeof(double));
+  for (uint32_t k = 0; k <= n; k++) correction_of(nodes + 12 * k, poses + 12 * k, corrections + 12 * k);
+}
+
+// tracker.ts applyCorrection (loop closure): the chain base keyframe → keyframes made since → this frame, whose pose
+// becomes Ttrue. Points move rigidly with the keyframe that made them; births and the motion model with this frame.
+void apply_correction(Vo* v, const Keyframe& base, const double* Tcur, const double* Ttrue) {
+  const uint32_t cap = kMaxKeyframes + 2;
+  double* nodes = v->chain;
+  double* poses = nodes + 12 * cap;
+  double* corr = poses + 12 * cap;
+  double* w = corr + 12 * cap;
+  const int64_t base_us = base.us;
+  std::memcpy(nodes, base.T, 12 * sizeof(double));
+  uint32_t n = 1;
+  int64_t first_id = -1;
+  for (uint32_t i = 0; i < v->n_kf; i++) {
+    const Keyframe& k = v->kfs[(v->kf_head + i) % kMaxKeyframes];
+    if (k.us <= base_us) continue;
+    if (first_id < 0) first_id = k.id;
+    std::memcpy(nodes + 12 * n++, k.T, 12 * sizeof(double));
+  }
+  std::memcpy(nodes + 12 * n, Tcur, 12 * sizeof(double));
+  correct_chain(nodes, n, Ttrue, poses, corr, w);
+  const uint32_t n_win = n - 1;  // keyframes in the chain: nodes 1..n_win
+  for (uint32_t i = 0, j = 0; i < v->n_kf; i++) {
+    Keyframe& k = v->kfs[(v->kf_head + i) % kMaxKeyframes];
+    if (k.us > base_us) std::memcpy(k.T, poses + 12 * (++j), 12 * sizeof(double));
+  }
+  const double* Dcur = corr + 12 * n;
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    Landmark& l = v->lms[i];
+    if (!l.alive || l.created_us <= base_us) continue;
+    const double* D = (first_id >= 0 && l.kf >= first_id && l.kf < first_id + n_win) ? corr + 12 * (1 + (l.kf - first_id)) : Dcur;
+    double X[3];
+    rt_apply(D, l.X, X);
+    std::memcpy(l.X, X, sizeof X);
+    // The rays were taken in the drifted frame: restart the accumulator at the corrected point.
+    std::memset(l.A, 0, sizeof l.A);
+    std::memset(l.b, 0, sizeof l.b);
+    l.n_obs = 0;
+  }
+  double Dinv[12], tmp[12];
+  rt_inverse(Dcur, Dinv);
+  for (uint32_t i = 0; i < v->n_tracks; i++) {
+    Track& t = v->tracks[i];
+    if (!t.has_birth) continue;
+    rt_compose(t.bT, Dinv, tmp);
+    std::memcpy(t.bT, tmp, sizeof tmp);
+  }
+  if (v->has_last) {
+    rt_compose(v->lastT, Dinv, tmp);
+    std::memcpy(v->lastT, tmp, sizeof tmp);
+  }
+  if (v->has_prev_pose) {
+    rt_compose(v->prevT, Dinv, tmp);
+    std::memcpy(v->prevT, tmp, sizeof tmp);
+  }
+  v->n_ba = 0;  // window poses are from before the correction
+}
+
+// tracker.ts guidedMatch (plain BRIEF): each landmark projecting into the image is compared with the corners within
+// radius_px of its predicted pixel (best must beat the second by `ratio`, distance ≤ 64); a corner keeps its best.
+void guided_match(Vo* v, const double* K, const double* T, uint32_t w, uint32_t h, uint32_t nq, const int32_t* lms,
+                  uint32_t nl, double radius_px, double ratio) {
+  for (uint32_t i = 0; i < nq; i++) v->g_lm[i] = -1;
+  for (uint32_t j = 0; j < nl; j++) {
+    const Landmark& l = v->lms[lms[j]];
+    double u, q, z;
+    if (!project(K, T, l.X, 1e-6, &u, &q, &z) || !in_image(w, h, u, q, 4)) continue;
+    int best = -1, bd = 1 << 30, second = 1 << 30;
+    for (uint32_t i = 0; i < nq; i++) {
+      const double dx = v->q_xy[2 * i] - u, dy = v->q_xy[2 * i + 1] - q;
+      if (dx * dx + dy * dy > radius_px * radius_px) continue;
+      const int d = hamming(v->q_desc + kDescWords * i, l.desc);
+      if (d < bd) {
+        second = bd;
+        bd = d;
+        best = static_cast<int>(i);
+      } else if (d < second) {
+        second = d;
+      }
+    }
+    if (best < 0 || bd > 64 || bd > ratio * second) continue;
+    if (v->g_lm[best] < 0 || bd < v->g_d[best]) {
+      v->g_lm[best] = lms[j];
+      v->g_d[best] = bd;
+    }
+  }
+}
+
+// tracker.ts tryLoop: older map points (not tracked now) matched by descriptors around the current pose; a RANSAC
+// pose from scratch, accepted only with support spread over the image and over ≥ 2 keyframes, a correction within
+// what drift explains for the path since, above the noise, and the same over kLoopConfirm detections. Returns true
+// and writes Tout when the chain was corrected.
+bool try_loop(Vo* v, const VoFrame& f, const double* T, double* Tout) {
+  const double* K = f.K;
+  const uint32_t w = f.width, h = f.height;
+  double C[3];
+  center(T, C);
+  const double fwd[3] = {T[6], T[7], T[8]};
+  uint32_t nc = 0;
+  double kf_odo = INFINITY, depth = 0;
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    const Landmark& l = v->lms[i];
+    if (!l.alive || l.uses > 0 || f.ts_us - l.created_us < kLoopMinAgeUs) continue;
+    const Keyframe* k = keyframe(v, l.kf);
+    if (!k) continue;
+    const double d[3] = {l.X[0] - C[0], l.X[1] - C[1], l.X[2] - C[2]};
+    const double r = len3(d);
+    if (r > kLoopRadiusM || r < 0.2 || dot3(d, fwd) < 0.3 * r) continue;
+    double u, q, z;
+    if (!project(K, T, l.X, 1e-6, &u, &q, &z) || !in_image(w, h, u, q, -0.25 * w)) continue;
+    v->cand[nc++] = static_cast<int32_t>(i);
+    kf_odo = std::min(kf_odo, k->odo);
+    depth += r;
+  }
+  if (nc < 2 * kLoopMinInliers) return false;
+  depth /= nc;
+  // Corners of this frame with descriptors (as relocalize).
+  const float* g = v->pyr[v->cur];
+  const int cell = std::max(10, static_cast<int>(std::lround(w / 20.0)));
+  const double opts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxCorners};
+  uint32_t ncorn = 0;
+  if (corners_detect(g, static_cast<int>(w), static_cast<int>(h), opts, nullptr, v->corner_cap, v->corner_out, &ncorn,
+                     v->corner_scratch) != AR_OK)
+    return false;
+  const float* bl = blurred_level0(v, f);
+  uint32_t nq = 0;
+  for (uint32_t i = 0; i < ncorn && nq < kRelocMaxCorners; i++) {
+    const double x = v->corner_out[3 * i], y = v->corner_out[3 * i + 1];
+    if (!can_describe(static_cast<int>(w), static_cast<int>(h), x, y)) continue;
+    describe(bl, static_cast<int>(w), static_cast<int>(h), x, y, v->q_desc + kDescWords * nq);
+    v->q_xy[2 * nq] = x;
+    v->q_xy[2 * nq + 1] = y;
+    nq++;
+  }
+  if (nq < kLoopMinInliers) return false;
+  const double path_max = std::max(0.0, v->odometer - kf_odo);
+  const double gate_rad = (kLoopGateDeg + kLoopGateDegPerM * path_max) * kDeg;
+  const double radius = std::min(kLoopSearchPx, std::max(8.0, K[0] * (gate_rad + (kLoopGateM + kLoopGatePerM * path_max) / std::max(0.5, depth))));
+  guided_match(v, K, T, w, h, nq, v->cand, nc, radius, 0.85);
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < nq; i++) {
+    if (v->g_lm[i] < 0) continue;
+    std::memcpy(v->r_X + 3 * n, v->lms[v->g_lm[i]].X, 3 * sizeof(double));
+    v->r_p[2 * n] = v->q_xy[2 * i];
+    v->r_p[2 * n + 1] = v->q_xy[2 * i + 1];
+    v->r_w[n] = 1;
+    v->t_ids[n] = v->g_lm[i];
+    n++;
+  }
+  if (n < kLoopMinInliers) return false;
+  double R[12], stats[4];
+  if (!ransac_pnp(K, n, v->r_X, v->r_p, v->r_w, kReprojPx * 1.5, 300, kLoopMinInliers, v->rng, R, stats, v->r_inl, v->r_depth,
+                  v->r_bear))
+    return false;
+  const double rel_std = stats[3];
+  if (stats[0] < kLoopMinInliers || rel_std * kAssumedSigmaPx > kMaxRelStd * kLoopRelStdFactor) return false;
+  // 1. Support: spread over the image and over keyframes.
+  double x0 = INFINITY, x1 = -INFINITY, y0 = INFINITY, y1 = -INFINITY;
+  int64_t base_id = -1;
+  uint32_t best_count = 0, n_kfs = 0;
+  for (uint32_t k = 0; k < n; k++) {
+    if (!v->r_inl[k]) continue;
+    x0 = std::min(x0, v->r_p[2 * k]);
+    x1 = std::max(x1, v->r_p[2 * k]);
+    y0 = std::min(y0, v->r_p[2 * k + 1]);
+    y1 = std::max(y1, v->r_p[2 * k + 1]);
+    const int64_t kf = v->lms[v->t_ids[k]].kf;
+    bool first = true;  // first inlier of this keyframe (in match order, as the TS Map's insertion order)
+    for (uint32_t j = 0; j < k && first; j++)
+      if (v->r_inl[j] && v->lms[v->t_ids[j]].kf == kf) first = false;
+    if (!first) continue;
+    n_kfs++;
+    uint32_t c = 0;
+    for (uint32_t j = k; j < n; j++)
+      if (v->r_inl[j] && v->lms[v->t_ids[j]].kf == kf) c++;
+    if (c > best_count) {
+      best_count = c;
+      base_id = kf;
+    }
+  }
+  if (n_kfs < 2 || (x1 - x0) * (y1 - y0) < 0.1 * w * h) return false;
+  const Keyframe* base = keyframe(v, base_id);
+  if (!base) return false;
+  double dt, dr;
+  rt_distance(T, R, &dt, &dr);
+  const double path = std::max(0.0, v->odometer - base->odo);
+  // 2. Plausibility gate.
+  if (dt > kLoopGateM + kLoopGatePerM * path || dr / kDeg > kLoopGateDeg + kLoopGateDegPerM * path) {
+    v->n_loop_cands = 0;
+    return false;
+  }
+  if (dt < kLoopMinCorrectionM || dt < kLoopMinCorrectionSigma * rel_std * kAssumedSigmaPx * depth) {
+    v->n_loop_cands = 0;
+    return false;
+  }
+  // 3. Consistency of consecutive detections (corrections in the map frame).
+  LoopCand c{};
+  c.us = f.ts_us;
+  double CR[3], dRm[9];
+  center(R, CR);
+  for (int i = 0; i < 3; i++) c.dC[i] = CR[i] - C[i];
+  // logSO3(R_loopᵀ · R_cur)
+  for (int r = 0; r < 3; r++)
+    for (int q = 0; q < 3; q++) dRm[r * 3 + q] = R[r] * T[q] + R[3 + r] * T[3 + q] + R[6 + r] * T[6 + q];
+  log_so3(dRm, c.dR);
+  uint32_t kept = 0;
+  for (uint32_t i = 0; i < v->n_loop_cands; i++)
+    if (f.ts_us - v->loop_cands[i].us < kLoopCandsUs) v->loop_cands[kept++] = v->loop_cands[i];
+  v->n_loop_cands = kept;
+  uint32_t agree = 0;
+  for (uint32_t i = 0; i < kept; i++) {
+    const LoopCand& x = v->loop_cands[i];
+    const double a[3] = {x.dC[0] - c.dC[0], x.dC[1] - c.dC[1], x.dC[2] - c.dC[2]};
+    const double b[3] = {x.dR[0] - c.dR[0], x.dR[1] - c.dR[1], x.dR[2] - c.dR[2]};
+    if (len3(a) <= kLoopAgreeM && len3(b) <= kLoopAgreeDeg * kDeg) agree++;
+  }
+  if (kept && agree < kept) {
+    v->loop_cands[0] = c;
+    v->n_loop_cands = 1;
+    return false;
+  }
+  if (v->n_loop_cands < kMaxLoopCands) v->loop_cands[v->n_loop_cands++] = c;
+  if (v->n_loop_cands < kLoopConfirm) return false;
+  v->n_loop_cands = 0;
+  const Keyframe b = *base;
+  apply_correction(v, b, T, R);
+  std::memcpy(Tout, R, 12 * sizeof(double));
+  v->last_loop_us = f.ts_us;
+  v->has_loop = true;
   return true;
 }
 
@@ -976,7 +1357,12 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->ba_obs_xy = static_cast<double*>(std::calloc(2 * kBaMaxObs, sizeof(double)));
   v->ba_scratch_cap = ba_scratch_bytes(kBaWindow, kBaMaxPoints, kBaMaxObs, kBaWindow);
   v->ba_scratch = std::calloc(1, v->ba_scratch_cap);
-  if (!v->blurred || !v->blur_tmp || !v->q_desc || !v->q_xy || !v->t_desc || !v->t_ids || !v->match_scratch || !v->matches ||
+  v->kfs = static_cast<Keyframe*>(std::calloc(kMaxKeyframes, sizeof(Keyframe)));
+  v->chain = static_cast<double*>(std::calloc(40 * static_cast<size_t>(kMaxKeyframes + 2), sizeof(double)));
+  v->g_lm = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
+  v->g_d = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
+  v->cand = static_cast<int32_t*>(std::calloc(kMaxLandmarks, sizeof(int32_t)));
+  if (!v->kfs || !v->chain || !v->g_lm || !v->g_d || !v->cand || !v->blurred || !v->blur_tmp || !v->q_desc || !v->q_xy || !v->t_desc || !v->t_ids || !v->match_scratch || !v->matches ||
       !v->r_X || !v->r_p || !v->r_w || !v->r_depth || !v->r_bear || !v->r_inl || !v->ba || !v->ba_poses || !v->ba_pose_fixed || !v->ba_points || !v->ba_point_fixed || !v->ba_point_lm ||
       !v->ba_obs_idx || !v->ba_obs_xy || !v->ba_scratch || !v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
       !v->guesses || !v->klt_out || !v->klt_ok || !v->corner_scratch || !v->corner_out || !v->occ || !v->pX || !v->pp ||
@@ -1033,6 +1419,11 @@ void vo_destroy(Vo* v) {
   std::free(v->r_depth);
   std::free(v->r_bear);
   std::free(v->r_inl);
+  std::free(v->kfs);
+  std::free(v->chain);
+  std::free(v->g_lm);
+  std::free(v->g_d);
+  std::free(v->cand);
   std::free(v);
 }
 
@@ -1058,6 +1449,13 @@ void vo_reset(Vo* v) {
   v->n_ba = 0;
   v->lost_frames = 0;
   v->rng = Rng{1};  // tracker.ts seed 1
+  v->n_kf = v->kf_head = 0;
+  v->next_kf = 0;
+  v->odometer = 0;
+  v->n_loop_cands = 0;
+  v->last_loop_us = 0;
+  v->has_loop = false;
+  v->loop_tick = 0;
 }
 
 void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
@@ -1332,8 +1730,19 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
         center(v->lastT, c0);
         const double d[3] = {c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]};
         v->path_since_marker += len3(d);
+        v->odometer += len3(d);
       }
       if (r.marker_used && !conflict) v->path_since_marker = 0;
+    }
+
+    // 7. Loop closure: an older part of the map seen again (no marker needed).
+    if (posed && !mk && r.source == kVoSrcMap && (!v->has_loop || f.ts_us - v->last_loop_us >= kLoopCooldownUs) &&
+        ++v->loop_tick % kLoopEvery == 0) {
+      double Tl[12];
+      if (try_loop(v, f, T, Tl)) {
+        std::memcpy(T, Tl, sizeof T);
+        r.loop = true;
+      }
     }
 
     // Outlier bookkeeping for mapped tracks (the indices of this frame's correspondences are still valid: no track

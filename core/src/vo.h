@@ -55,6 +55,7 @@ struct VoResult {
   uint32_t inliers;
   uint32_t tracks, landmarks, new_landmarks;  // diagnostics
   bool ba;                                    // a local BA adjusted this frame
+  bool loop;                                  // a markerless loop closure corrected the map this frame
 };
 
 // nullptr when the buffers cannot be allocated.

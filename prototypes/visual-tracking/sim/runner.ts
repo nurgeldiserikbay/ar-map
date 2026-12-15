@@ -33,6 +33,8 @@ export interface RunOptions {
   /** Start from a prior map (relocalisation by descriptors) instead of the marker. */
   prior?: readonly PriorLandmark[];
   onFrame?: (f: FrameRecord) => void;
+  /** Sees exactly what the tracker gets (tracking-resolution grey, markers or null) just before each process() call. */
+  tap?: (gray: Gray, markers: MarkerInput[] | null) => void;
   /** Local BA implementation (default src/ba.ts; src/ba-wasm.ts for the C++/WASM core). */
   ba?: BaSolve;
   /** Per-frame vision kernels (default src/vision.ts TS; src/vision-wasm.ts for the C++/WASM core). */
@@ -137,6 +139,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
 
     while (imuK < imu.length && imu[imuK]!.tMs <= tMs) tracker.addImu(imu[imuK++]!);
     const deliver = (ts: number) => {
+      o.tap?.(half!, markers);
       const out = tracker.process({ tMs: ts, gray: half!, K, markers });
       const { tracks: _drop, ...rest } = out;
       void _drop;

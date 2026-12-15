@@ -1,6 +1,9 @@
 name: Portable core math
 on:
+  # On push only for main: a PR branch is covered by pull_request (two runs per commit put two macOS jobs in the
+  # queue, and GitHub cancelled one of them after 15 minutes without a runner).
   push:
+    branches: [main]
     paths: ['core/**', '.github/workflows/core-math.yml']
   pull_request:
     paths: ['core/**', '.github/workflows/core-math.yml']

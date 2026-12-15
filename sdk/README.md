@@ -76,6 +76,7 @@ session.SubscribePose(e => {
 });
 // Update(): session.Push(...); session.Pump();
 ```
+Или готовый компонент пакета `ArMapContentRoot` (`com.armap.sdk`, Runtime/Unity): повесить на корень контента, разложенного в координатах комнаты, и вызвать `root.Bind(session)`. Он сам двигает корень по позе комнаты, мягко сглаживает мелкие поправки (`smoothingSeconds`), сразу перескакивает после потери и на скачках больше `snapDistanceM`, прячет контент, пока комнаты нет (`showWhileLimited` решает, показывать ли при `Limited`), и вызывает `Pump()` у `MarkerSpatialSession` (`pumpSession`). Проверен в настоящем Unity (`Tests/Editor/ContentRootTests.cs`).
 Перевести позу в свои игровые понятия (корень ёлки в virtual-world, `PlaceFrame` в PetFriend) игра делает у себя.
 
 ## Предложения к контракту (для ChatGPT)

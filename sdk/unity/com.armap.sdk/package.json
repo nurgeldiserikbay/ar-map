@@ -6,5 +6,8 @@
   "unity": "6000.0",
   "author": {
     "name": "ar-map"
+  },
+  "dependencies": {
+    "com.unity.modules.physics": "1.0.0"
   }
 }

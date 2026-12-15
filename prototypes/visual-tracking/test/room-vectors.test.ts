@@ -11,6 +11,7 @@ import { roomColliders } from '../src/room-colliders.ts';
 import { roomOccluderMesh } from '../src/room-occluder.ts';
 import { floorSpot, type RoomGeometry, type Wall } from '../src/room-geometry.ts';
 import { buildNavGrid, canStand, findPath } from '../src/room-nav.ts';
+import { roomChanges } from '../src/room-changes.ts';
 
 const FILE = join(import.meta.dirname, '..', '..', '..', 'sdk', 'vectors', 'room-geometry-v0.json');
 const wall = (normal: [number, number], d: number, from: [number, number], to: [number, number]): Wall => ({ normal, d, from, to, yMin: 0.1, yMax: 2.3, points: 100, rmsM: 0.01 });
@@ -70,6 +71,20 @@ function build() {
       paths: routes.map(([ax, az, bx, bz]) => ({ from: [ax, az], to: [bx, bz], expected: findPath(n, [ax, az], [bx, bz]) })),
     };
   });
+  // A second visit: the sofa moved 1.5 m left, a box appeared at the back, part of the floor not seen.
+  const later = room();
+  const lc = later.grid!;
+  for (let j = 0; j < lc.rows; j++)
+    for (let i = 0; i < lc.cols; i++) {
+      const x = lc.x0 + (i + 0.5) * lc.cellM, z = lc.z0 + (j + 0.5) * lc.cellM;
+      const k = j * lc.cols + i;
+      if (lc.cells[k] === 3) continue;
+      lc.cells[k] = x > -0.5 && x < 0.5 && z > -2 && z < -1 ? 2 : x > 1.5 && x < 2.5 && z > -3.5 && z < -3 ? 2 : z > 1.5 || (x < -2 && z > 0) ? 0 : 1;
+    }
+  out.changes = {
+    later: { ...later, grid: { ...lc, cells: [...lc.cells] } },
+    expected: roomChanges(g, later),
+  };
   return deep(out);
 }
 

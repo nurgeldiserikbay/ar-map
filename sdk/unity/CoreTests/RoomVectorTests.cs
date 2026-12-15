@@ -123,5 +123,38 @@ namespace ArMap.Sdk.Tests
             }
             Assert.That(RoomNavGrid.Build(new RoomGeometry()), Is.Null, "no grid");
         }
+
+        [Test]
+        public void ChangesBetweenVisits()
+        {
+            var c = Root.GetProperty("changes");
+            var later = RoomGeometry.FromJson(c.GetProperty("later").GetRawText());
+            var got = RoomChanges.Compare(G, later);
+            var want = c.GetProperty("expected");
+            void Same(RoomChanges.Change g, JsonElement w, string what)
+            {
+                var mn = Arr(w.GetProperty("min"));
+                var mx = Arr(w.GetProperty("max"));
+                Near(g.MinX, mn[0], what); Near(g.MinZ, mn[1], what); Near(g.MaxX, mx[0], what); Near(g.MaxZ, mx[1], what);
+                Near(g.AreaM2, w.GetProperty("areaM2").GetDouble(), what);
+            }
+            var ap = want.GetProperty("appeared").EnumerateArray().ToArray();
+            var rm = want.GetProperty("removed").EnumerateArray().ToArray();
+            var mv = want.GetProperty("moved").EnumerateArray().ToArray();
+            Assert.That(got.Appeared.Count, Is.EqualTo(ap.Length));
+            Assert.That(got.Removed.Count, Is.EqualTo(rm.Length));
+            Assert.That(got.Moved.Count, Is.EqualTo(mv.Length));
+            for (int i = 0; i < ap.Length; i++) Same(got.Appeared[i], ap[i], "appeared");
+            for (int i = 0; i < rm.Length; i++) Same(got.Removed[i], rm[i], "removed");
+            for (int i = 0; i < mv.Length; i++)
+            {
+                Same(got.Moved[i].From, mv[i].GetProperty("from"), "moved from");
+                Same(got.Moved[i].To, mv[i].GetProperty("to"), "moved to");
+                Near(got.Moved[i].DistanceM, mv[i].GetProperty("distanceM").GetDouble(), "distance");
+            }
+            Near(got.ComparedShare, want.GetProperty("comparedShare").GetDouble(), "compared");
+            Assert.That(got.Moved.Count + got.Appeared.Count, Is.GreaterThan(0), "the vectors exercise a change");
+            Assert.That(RoomChanges.Compare(new RoomGeometry(), later), Is.Null);
+        }
     }
 }

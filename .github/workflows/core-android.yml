@@ -1,0 +1,69 @@
+name: Core for Android (arm64-v8a)
+# Native core as a shared library for Unity on Android (plan C3, Android build handed to Claude on PR #180).
+# Builds core/ unchanged with the NDK toolchain and BUILD_SHARED_LIBS=ON, checks exported C symbols,
+# 16 KiB page alignment (Android 15+ devices) and no libc++_shared dependency, uploads the .so.
+# Compiling here proves nothing about A51 / Note 13 Pro: device runs are separate.
+on:
+  push:
+    branches: [main]
+    paths: ['core/**', '.github/workflows/core-android.yml']
+  pull_request:
+    paths: ['core/**', '.github/workflows/core-android.yml']
+permissions:
+  contents: read
+env:
+  NDK_VERSION: 27.2.12479018   # pinned NDK r27c
+  ANDROID_PLATFORM: android-23 # Unity 6 minimum API level; do not raise silently
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: NDK (pinned)
+        run: |
+          yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" > /dev/null
+          echo "NDK=$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+      - name: Configure
+        run: >
+          cmake -S core -B build-android -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake"
+          -DANDROID_ABI=arm64-v8a
+          -DANDROID_PLATFORM=${ANDROID_PLATFORM}
+          -DANDROID_STL=c++_static
+          -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON
+          -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,--no-undefined"
+          -DBUILD_SHARED_LIBS=ON
+          -DBUILD_TESTING=OFF
+      - name: Build
+        run: cmake --build build-android
+      - name: Check the library
+        run: |
+          set -euo pipefail
+          SO=$(find build-android -name 'libar_map_core.so' | head -1)
+          test -n "$SO"
+          BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$BIN/llvm-readelf" -h "$SO" | grep -q 'AArch64'
+          # Every C ABI function declared in core/include must be exported.
+          "$BIN/llvm-nm" -D --defined-only "$SO" | awk '{print $3}' | sort > exported.txt
+          grep -hoE '\bar_[a-z0-9_]+\s*\(' core/include/ar_map/*.h | sed -E 's/\s*\($//' | sort -u > declared.txt
+          missing=$(comm -23 declared.txt exported.txt || true)
+          if [ -n "$missing" ]; then echo "not exported: $missing"; exit 1; fi
+          echo "exported ar_*: $(grep -c '^ar_' exported.txt)"
+          # 16 KiB pages: every LOAD segment aligned to at least 0x4000.
+          "$BIN/llvm-readelf" -lW "$SO" | awk '$1=="LOAD"{print $NF}' | while read -r a; do
+            if [ $((a)) -lt 16384 ]; then echo "LOAD align $a < 16 KiB"; exit 1; fi
+          done
+          # No libc++_shared.so to package: STL is linked statically.
+          if "$BIN/llvm-readelf" -d "$SO" | grep -q 'libc++_shared'; then echo "depends on libc++_shared"; exit 1; fi
+          "$BIN/llvm-readelf" -d "$SO" | grep NEEDED
+          sha256sum "$SO" | tee libar_map_core.sha256
+          cp "$SO" libar_map_core.so
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libar_map_core-android-arm64-v8a-${{ github.sha }}
+          path: |
+            libar_map_core.so
+            libar_map_core.sha256
+            exported.txt
+          retention-days: 30

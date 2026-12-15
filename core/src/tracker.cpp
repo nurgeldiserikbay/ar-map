@@ -8,11 +8,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <cstdint>
 #include <limits>
 #include <new>
 #include <utility>
 
-#include "ar_map/vision.h"
+#include "vision_internal.h"
 
 struct ar_tracker {
   ar_tracker_config_v1 cfg;
@@ -21,20 +22,52 @@ struct ar_tracker {
   bool ever_posed;
 };
 
-// Layout pinned for P/Invoke (64-bit targets: arm64-v8a, x86_64, desktop). 32-bit layouts differ only by the
-// pointer fields, which managed wrappers declare as IntPtr.
-static_assert(sizeof(ar_tracker_config_v1) == 40 && offsetof(ar_tracker_config_v1, marker_size_m) == 24, "config layout");
-static_assert(sizeof(ar_tracker_marker_v1) == 72 && offsetof(ar_tracker_marker_v1, corners) == 8, "marker layout");
-static_assert(sizeof(void*) != 8 || (sizeof(ar_tracker_frame_v1) == 96 && offsetof(ar_tracker_frame_v1, data) == 40 &&
-                                     offsetof(ar_tracker_frame_v1, fx) == 48 && offsetof(ar_tracker_frame_v1, markers) == 88),
+// Layout pinned for P/Invoke. Tracker ABI 1 is for 64-bit targets only (arm64-v8a, x86_64, desktop); on other
+// targets the library still builds (the wasm32 core) but ar_tracker_create returns AR_RANGE. Every field offset is
+// listed so a managed wrapper can check the same numbers with Marshal.SizeOf / Marshal.OffsetOf.
+#define AR_OFF(T, f, v) (offsetof(T, f) == (v))
+static_assert(sizeof(ar_tracker_config_v1) == 40 && AR_OFF(ar_tracker_config_v1, struct_size, 0) &&
+                  AR_OFF(ar_tracker_config_v1, version, 4) && AR_OFF(ar_tracker_config_v1, marker_id, 8) &&
+                  AR_OFF(ar_tracker_config_v1, max_width, 12) && AR_OFF(ar_tracker_config_v1, max_height, 16) &&
+                  AR_OFF(ar_tracker_config_v1, max_markers, 20) && AR_OFF(ar_tracker_config_v1, marker_size_m, 24) &&
+                  AR_OFF(ar_tracker_config_v1, flags, 32) && AR_OFF(ar_tracker_config_v1, reserved, 36),
+              "config layout");
+static_assert(sizeof(ar_tracker_marker_v1) == 72 && AR_OFF(ar_tracker_marker_v1, id, 0) &&
+                  AR_OFF(ar_tracker_marker_v1, reserved, 4) && AR_OFF(ar_tracker_marker_v1, corners, 8),
+              "marker layout");
+static_assert(sizeof(void*) != 8 ||
+                  (sizeof(ar_tracker_frame_v1) == 96 && AR_OFF(ar_tracker_frame_v1, struct_size, 0) &&
+                   AR_OFF(ar_tracker_frame_v1, version, 4) && AR_OFF(ar_tracker_frame_v1, timestamp_us, 8) &&
+                   AR_OFF(ar_tracker_frame_v1, format, 16) && AR_OFF(ar_tracker_frame_v1, width, 20) &&
+                   AR_OFF(ar_tracker_frame_v1, height, 24) && AR_OFF(ar_tracker_frame_v1, stride_bytes, 28) &&
+                   AR_OFF(ar_tracker_frame_v1, data_len, 32) && AR_OFF(ar_tracker_frame_v1, data, 40) &&
+                   AR_OFF(ar_tracker_frame_v1, fx, 48) && AR_OFF(ar_tracker_frame_v1, fy, 56) &&
+                   AR_OFF(ar_tracker_frame_v1, cx, 64) && AR_OFF(ar_tracker_frame_v1, cy, 72) &&
+                   AR_OFF(ar_tracker_frame_v1, markers_detected, 80) && AR_OFF(ar_tracker_frame_v1, marker_count, 84) &&
+                   AR_OFF(ar_tracker_frame_v1, markers, 88)),
               "frame layout");
-static_assert(sizeof(ar_tracker_result_v1) == 120 && offsetof(ar_tracker_result_v1, map_from_camera) == 32 &&
-                  offsetof(ar_tracker_result_v1, reproj_rms_px) == 88,
+static_assert(sizeof(ar_tracker_result_v1) == 120 && AR_OFF(ar_tracker_result_v1, struct_size, 0) &&
+                  AR_OFF(ar_tracker_result_v1, version, 4) && AR_OFF(ar_tracker_result_v1, timestamp_us, 8) &&
+                  AR_OFF(ar_tracker_result_v1, state, 16) && AR_OFF(ar_tracker_result_v1, source, 20) &&
+                  AR_OFF(ar_tracker_result_v1, pose_valid, 24) && AR_OFF(ar_tracker_result_v1, marker_used, 28) &&
+                  AR_OFF(ar_tracker_result_v1, map_from_camera, 32) && AR_OFF(ar_tracker_result_v1, reproj_rms_px, 88) &&
+                  AR_OFF(ar_tracker_result_v1, position_std_m, 96) && AR_OFF(ar_tracker_result_v1, rotation_std_rad, 104) &&
+                  AR_OFF(ar_tracker_result_v1, inliers, 112) && AR_OFF(ar_tracker_result_v1, reserved, 116),
               "result layout");
+#undef AR_OFF
 
 namespace {
 
 constexpr uint32_t kMinSide = 16, kMaxSide = 4096, kMaxMarkers = 64;
+// Row padding budget: stride_bytes <= width + kMaxRowPad. Covers aligned camera planes (Android Y planes pad rows
+// to 16..256 bytes) while keeping the byte span the tracker may read small and representable on every target.
+constexpr uint32_t kMaxRowPad = 4096;
+constexpr int32_t kMaxMarkerId = 249;  // ARUCO_MIP_36h12 has 250 codes
+// Pose acceptance gates (marker-only).
+constexpr double kMinDepthM = 0.01;       // every corner at least 1 cm in front of the camera
+constexpr double kMinSidePx = 8;          // shortest projected side; below it the corners carry almost no pose
+constexpr double kMinAreaPx = 100;        // projected area
+constexpr double kMinCrossFraction = 0.05;  // |cross| / (|a| |b|) at every corner: no near-collinear corners
 
 bool finite(double v) { return std::isfinite(v); }
 
@@ -49,10 +82,11 @@ bool valid_frame(const ar_tracker* t, const ar_tracker_frame_v1* f) {
   if (!f || f->struct_size != sizeof(ar_tracker_frame_v1) || f->version != 1) return false;
   if (f->format != AR_PIXEL_GRAY8 || !f->data) return false;
   if (f->width < kMinSide || f->height < kMinSide || f->width > t->cfg.max_width || f->height > t->cfg.max_height) return false;
-  if (f->stride_bytes < f->width) return false;
-  // stride * (height - 1) + width without overflow: both factors are < 2^32, so the product fits in 64 bits.
+  if (f->stride_bytes < f->width || f->stride_bytes - f->width > kMaxRowPad) return false;
+  // stride * (height - 1) + width: with the limits above at most (4096 + 4096) * 4095 + 4096 bytes, far below
+  // SIZE_MAX on every supported target; checked anyway so a change of limits cannot overflow silently.
   const uint64_t need = static_cast<uint64_t>(f->stride_bytes) * (f->height - 1) + f->width;
-  if (f->data_len < need) return false;
+  if (need > static_cast<uint64_t>(SIZE_MAX) || f->data_len < need) return false;
   if (!finite(f->fx) || !finite(f->fy) || !finite(f->cx) || !finite(f->cy) || !(f->fx > 0) || !(f->fy > 0)) return false;
   if (t->has_last_ts && f->timestamp_us <= t->last_ts) return false;
   if (f->markers_detected > 1) return false;
@@ -60,7 +94,7 @@ bool valid_frame(const ar_tracker* t, const ar_tracker_frame_v1* f) {
   if (f->marker_count > t->cfg.max_markers) return false;
   if (f->marker_count > 0 && !f->markers) return false;
   for (uint32_t i = 0; i < f->marker_count; i++) {
-    if (f->markers[i].reserved != 0) return false;
+    if (f->markers[i].reserved != 0 || f->markers[i].id < 0 || f->markers[i].id > kMaxMarkerId) return false;
     for (double v : f->markers[i].corners)
       if (!finite(v)) return false;
   }
@@ -176,37 +210,95 @@ ar_pose map_from_camera(const double T[12]) {
 
 struct MarkerPose {
   double T[12];
+  ar_pose pose;
   double rms;
   uint32_t inliers;
 };
 
-// The defining marker's pose, or false (absent, degenerate, refinement rejects it).
-bool marker_pose(const ar_tracker* t, const ar_tracker_frame_v1* f, MarkerPose* out) {
-  if (!f->markers_detected) return false;
+// The projected quad is usable: sides not tiny, area not tiny, convex with no near-collinear corners, and
+// traversed clockwise on screen (x right, y down) as the printed TL, TR, BR, BL of a marker seen from the front.
+bool usable_quad(const double* c) {
+  double area2 = 0;
+  for (int i = 0; i < 4; i++) {
+    const int j = (i + 1) & 3, k = (i + 3) & 3;
+    const double ax = c[2 * j] - c[2 * i], ay = c[2 * j + 1] - c[2 * i + 1];
+    const double bx = c[2 * k] - c[2 * i], by = c[2 * k + 1] - c[2 * i + 1];
+    const double la = std::sqrt(ax * ax + ay * ay), lb = std::sqrt(bx * bx + by * by);
+    if (!(la >= kMinSidePx)) return false;
+    // At corner i: from the next corner's edge to the previous corner's edge. Clockwise on screen (y down) gives
+    // a positive cross product at every corner.
+    const double cross = ax * by - ay * bx;
+    if (!(cross >= kMinCrossFraction * la * lb)) return false;
+    area2 += c[2 * i] * c[2 * j + 1] - c[2 * j] * c[2 * i + 1];
+  }
+  return std::fabs(area2) / 2 >= kMinAreaPx;
+}
+
+// The refined cam_from_map is a proper rotation and every corner lies in front of the camera, with the marker's
+// printed side (map +Y) facing it.
+bool plausible(const double T[12], const double* X) {
+  for (int i = 0; i < 12; i++)
+    if (!finite(T[i])) return false;
+  const double* R = T;
+  for (int a = 0; a < 3; a++)
+    for (int b = 0; b < 3; b++) {
+      const double d = R[a] * R[b] + R[3 + a] * R[3 + b] + R[6 + a] * R[6 + b];
+      if (!(std::fabs(d - (a == b ? 1.0 : 0.0)) < 1e-6)) return false;
+    }
+  const double det = R[0] * (R[4] * R[8] - R[5] * R[7]) - R[1] * (R[3] * R[8] - R[5] * R[6]) + R[2] * (R[3] * R[7] - R[4] * R[6]);
+  if (!(det > 0.999999)) return false;
+  for (int i = 0; i < 4; i++) {
+    const double z = R[6] * X[3 * i] + R[7] * X[3 * i + 1] + R[8] * X[3 * i + 2] + T[11];
+    if (!(z >= kMinDepthM)) return false;
+  }
+  // Marker normal in camera = R · (0, 1, 0) (column 1); facing the camera when it points back along the ray to the
+  // marker centre (t): dot < 0.
+  const double nx = R[1], ny = R[4], nz = R[7];
+  const double dot = nx * T[9] + ny * T[10] + nz * T[11];
+  return dot < 0;
+}
+
+bool unit_finite(const ar_pose& p) {
+  const double n = p.q.x * p.q.x + p.q.y * p.q.y + p.q.z * p.q.z + p.q.w * p.q.w;
+  return finite(p.t.x) && finite(p.t.y) && finite(p.t.z) && finite(p.q.x) && finite(p.q.y) && finite(p.q.z) &&
+         finite(p.q.w) && std::fabs(n - 1) < 1e-9;
+}
+
+// The defining marker's pose. AR_OK with *posed false: absent, duplicated, degenerate or rejected (a tracking
+// outcome). Any other status is a failure of the call, reported as such without touching the tracker's state.
+ar_status marker_pose(const ar_tracker* t, const ar_tracker_frame_v1* f, MarkerPose* out, bool* posed) {
+  *posed = false;
+  if (!f->markers_detected) return AR_OK;
   const ar_tracker_marker_v1* mk = nullptr;
   for (uint32_t i = 0; i < f->marker_count; i++)
     if (f->markers[i].id == t->cfg.marker_id) {
-      if (mk) return false;  // two copies of the defining marker in one image: refuse rather than guess
+      if (mk) return AR_OK;  // two copies of the defining marker in one image: refuse rather than guess
       mk = &f->markers[i];
     }
-  if (!mk) return false;
+  if (!mk || !usable_quad(mk->corners)) return AR_OK;
   double init[12];
-  if (!marker_init(f, mk->corners, t->cfg.marker_size_m, init)) return false;
+  if (!marker_init(f, mk->corners, t->cfg.marker_size_m, init)) return AR_OK;
   const double h = t->cfg.marker_size_m / 2;
   const double X[12] = {-h, 0, -h, h, 0, -h, h, 0, h, -h, 0, h};  // marker.ts markerCornersInMap
+  if (!plausible(init, X)) return AR_OK;
   const double K[4] = {f->fx, f->fy, f->cx, f->cy};
   const double wt[4] = {1, 1, 1, 1};
   const double opts[3] = {15, 100, 4};  // marker.ts: iterations 15, huber 100 px, inlier 4 px
-  double T[12], H[36], stats[4];
+  double T[12], H[36], stats[4], depths[4];
   uint8_t inl[4];
-  if (ar_pnp_refine(K, 4, X, mk->corners, wt, init, opts, T, inl, H, stats) != AR_OK) return false;
-  if (stats[0] < 4) return false;
-  for (double v : T)
-    if (!finite(v)) return false;
+  const ar_status s = ar_map_internal::pnp_refine(K, 4, X, mk->corners, wt, init, opts, T, inl, H, stats, depths);
+  if (s != AR_OK) return s;
+  // All four corners must support the pose; the fit must be a finite non-negative RMS.
+  if (stats[0] != 4 || !finite(stats[1]) || stats[1] < 0) return AR_OK;
+  if (!plausible(T, X)) return AR_OK;
+  const ar_pose pose = map_from_camera(T);
+  if (!unit_finite(pose)) return AR_OK;
   std::memcpy(out->T, T, sizeof T);
+  out->pose = pose;
   out->rms = stats[1];
-  out->inliers = static_cast<uint32_t>(stats[0]);
-  return true;
+  out->inliers = 4;
+  *posed = true;
+  return AR_OK;
 }
 
 }  // namespace
@@ -217,6 +309,7 @@ uint32_t ar_tracker_abi_version(void) { return AR_TRACKER_ABI_VERSION; }
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out) {
   if (!out || !valid_config(config)) return AR_INVALID;
+  if (sizeof(void*) != 8) return AR_RANGE;  // tracker ABI 1 layouts are pinned for 64-bit targets only
   ar_tracker* t = new (std::nothrow) ar_tracker{};
   if (!t) return AR_RANGE;
   t->cfg = *config;
@@ -230,7 +323,9 @@ ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out
 ar_status ar_tracker_push_frame(ar_tracker* t, const ar_tracker_frame_v1* f, ar_tracker_result_v1* out) {
   if (!t || !valid_result(out) || !valid_frame(t, f)) return AR_INVALID;
   MarkerPose mp;
-  const bool posed = marker_pose(t, f, &mp);
+  bool posed = false;
+  const ar_status s = marker_pose(t, f, &mp, &posed);
+  if (s != AR_OK) return s;  // a failed call: state and output unchanged
 
   ar_tracker_result_v1 r{};
   r.struct_size = sizeof r;
@@ -245,8 +340,8 @@ ar_status ar_tracker_push_frame(ar_tracker* t, const ar_tracker_frame_v1* f, ar_
     r.state = mp.rms <= 2 ? AR_TRACK_TRACKING : AR_TRACK_LIMITED;
     r.source = AR_POSE_MARKER;
     r.pose_valid = 1;
-    r.marker_visible = 1;
-    r.map_from_camera = map_from_camera(mp.T);
+    r.marker_used = 1;
+    r.map_from_camera = mp.pose;
     r.reproj_rms_px = mp.rms;
     r.inliers = mp.inliers;
   } else {

@@ -25,14 +25,21 @@ extern "C" {
      threads at the same time. The tracker starts no threads of its own.
    - No I/O, no network, no upload. All memory is bounded by the config
      (max_width, max_height, max_markers) and allocated in create; push_frame
-     does not allocate.
+     does not allocate (checked by core/test/tracker_test.cpp).
+   - Targets: tracker ABI 1 is for 64-bit targets (arm64-v8a, x86_64,
+     desktop). Elsewhere create returns AR_RANGE. Struct sizes and every field
+     offset are pinned in tracker.cpp; managed wrappers check the same numbers
+     (Marshal.SizeOf / Marshal.OffsetOf).
 
    Calls and failure
    - Every function except destroy returns ar_status. On AR_INVALID (bad
      argument, wrong struct_size/version, non-monotonic timestamp, image larger
      than the config, inconsistent sizes) the tracker state and all outputs are
      unchanged. AR_RANGE: a value is valid but outside what this build supports.
-   - Input buffers are borrowed for the duration of the call only.
+   - Input buffers are borrowed for the duration of the call only. The caller
+     guarantees that data really holds data_len readable bytes, that markers
+     holds marker_count entries, and that no input aliases the result.
+     The tracker reads only stride_bytes * (height - 1) + width bytes of data.
    - The tracking state is reported in the result, not as ar_status: a frame in
      which the camera is lost is a successful call with state AR_TRACK_LOST.
 
@@ -44,9 +51,31 @@ extern "C" {
    - Camera frame of the output pose: +X right, +Y up, looking along -Z
      (graphics axes). Pixels: x right, y down, origin at the top-left corner of
      the top-left pixel; pinhole intrinsics fx, fy, cx, cy in the same pixels.
-   - Timestamps: monotonic capture time in microseconds, strictly increasing
-     per handle (a repeat or a step back is AR_INVALID). reset forgets it.
-   - Uncertainty: negative = unknown. Unknown is never reported as 0.
+   - Pixels and intrinsics: an undistorted (rectified) pinhole image; lens
+     distortion is handled before the call, outside this API. Orientation,
+     size and intrinsics describe the very buffer passed in this frame; they may
+     change from frame to frame (rotation of the phone, resolution switch).
+   - Timestamps: one monotonic clock per handle (e.g. the camera's capture
+     clock), microseconds, strictly increasing (a repeat or a step back is
+     AR_INVALID). reset forgets it.
+   - Reset starts a new pose epoch: poses and anchors from before the reset
+     are not comparable with later ones, and the wrapper must invalidate them.
+   - Markers: ARUCO_MIP_36h12 ids 0..249 (others are AR_INVALID). Corners in
+     the printed marker's own order TL, TR, BR, BL after the detector decoded
+     its orientation (ArucoDetector / js-aruco2 output), not in screen order.
+   - A marker pose is accepted only if: the projected quad is convex, wound as
+     a marker seen from its printed side, sides >= 8 px and area >= 100 px^2,
+     no near-collinear corners; all four corners support the refined fit; the
+     rotation is proper and finite; every corner is >= 1 cm in front of the
+     camera. An RMS under 2 px gives TRACKING, otherwise LIMITED; it is a
+     fit-quality gate, not a statement of metric accuracy.
+   - Uncertainty: negative = unknown. Unknown is never reported as 0; wrappers
+     map it to null. ABI 1 (marker only) always reports unknown; the meaning of
+     the scalar sigmas will be defined before any value is reported, and they
+     are not a covariance.
+   - Scope: these structs are enough for the marker-only tracker. Visual
+     odometry, the map and IMU input will come as new versioned structs and
+     functions (with their own limits and memory budget), never by changing v1.
    - A pose is only valid when pose_valid = 1 (states TRACKING and LIMITED).
      LOST and INITIALIZING never carry a pose (map_from_camera is identity and
      must not be used). */
@@ -85,9 +114,9 @@ typedef struct {
 } ar_tracker_config_v1;
 
 typedef struct {
-  int32_t id;
+  int32_t id;            /* 0..249 */
   uint32_t reserved;     /* must be 0 */
-  double corners[8];     /* TL, TR, BR, BL of the printed marker: x0 y0 x1 y1 ... (pixels) */
+  double corners[8];     /* printed TL, TR, BR, BL (see Markers above): x0 y0 x1 y1 ... (pixels) */
 } ar_tracker_marker_v1;
 
 typedef struct {
@@ -97,7 +126,7 @@ typedef struct {
   uint32_t format;       /* ar_pixel_format */
   uint32_t width;        /* pixels, 16..config.max_width */
   uint32_t height;       /* 16..config.max_height */
-  uint32_t stride_bytes; /* >= width */
+  uint32_t stride_bytes; /* width .. width + 4096 */
   uint64_t data_len;     /* >= stride_bytes * (height - 1) + width */
   const uint8_t* data;   /* borrowed for the call */
   double fx, fy, cx, cy; /* intrinsics of this image, pixels; fx, fy > 0 */
@@ -113,7 +142,7 @@ typedef struct {
   uint32_t state;        /* ar_track_state */
   uint32_t source;       /* ar_pose_source; AR_POSE_NONE without a pose */
   uint32_t pose_valid;   /* 1 only for TRACKING / LIMITED */
-  uint32_t marker_visible; /* the defining marker was used in this frame */
+  uint32_t marker_used;  /* the defining marker produced this frame's pose */
   ar_pose map_from_camera; /* valid only when pose_valid = 1 */
   double reproj_rms_px;  /* of the pose's correspondences; < 0 unknown */
   double position_std_m; /* 1 sigma, < 0 unknown */

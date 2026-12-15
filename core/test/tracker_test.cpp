@@ -9,6 +9,43 @@
 #include <iostream>
 #include <vector>
 
+// Allocation check: on glibc without sanitizers this executable interposes malloc and friends and counts calls
+// while a flag is set. push_frame must not allocate (tracker.h). Elsewhere the check is skipped (and says so).
+#if defined(__GLIBC__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#if defined(__has_feature)
+#if !__has_feature(address_sanitizer) && !__has_feature(memory_sanitizer) && !__has_feature(thread_sanitizer)
+#define AR_COUNT_ALLOCS 1
+#endif
+#else
+#define AR_COUNT_ALLOCS 1
+#endif
+#endif
+
+#ifdef AR_COUNT_ALLOCS
+extern "C" void* __libc_malloc(size_t);
+extern "C" void* __libc_calloc(size_t, size_t);
+extern "C" void* __libc_realloc(void*, size_t);
+extern "C" void* __libc_memalign(size_t, size_t);
+static bool g_counting = false;
+static long g_allocs = 0;
+extern "C" void* malloc(size_t n) {
+  if (g_counting) g_allocs++;
+  return __libc_malloc(n);
+}
+extern "C" void* calloc(size_t a, size_t b) {
+  if (g_counting) g_allocs++;
+  return __libc_calloc(a, b);
+}
+extern "C" void* realloc(void* p, size_t n) {
+  if (g_counting) g_allocs++;
+  return __libc_realloc(p, n);
+}
+extern "C" void* memalign(size_t a, size_t n) {
+  if (g_counting) g_allocs++;
+  return __libc_memalign(a, n);
+}
+#endif
+
 namespace {
 void check(bool b, const char* what) {
   if (!b) {
@@ -231,7 +268,7 @@ void marker_pose_and_states() {
   // The defining marker: exact pose.
   Frame f2(3000);
   check(ar_tracker_push_frame(t, f2.with({seen(3, kCam, 300, 160, 120), seen(7, kCam, 300, 160, 120)}), &r) == AR_OK, "marker frame");
-  check(r.state == AR_TRACK_TRACKING && r.pose_valid == 1 && r.source == AR_POSE_MARKER && r.marker_visible == 1, "tracking");
+  check(r.state == AR_TRACK_TRACKING && r.pose_valid == 1 && r.source == AR_POSE_MARKER && r.marker_used == 1, "tracking");
   check(r.timestamp_us == 3000 && r.inliers == 4, "timestamp, inliers");
   check(dist(r.map_from_camera.t, kCam.pos) < 1e-7, "position");
   check(angle(r.map_from_camera.q, kCam) < 1e-7, "rotation");
@@ -266,6 +303,148 @@ void marker_pose_and_states() {
   ar_tracker_destroy(t);
 }
 
+// Hostile but finite inputs: never a pose, never NaN, never a crash.
+void adversarial() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  int64_t ts = 1000;
+  auto expect_no_pose = [&](ar_tracker_frame_v1* f, const char* what) {
+    f->timestamp_us = ts += 1000;
+    check(ar_tracker_push_frame(t, f, &r) == AR_OK, what);
+    check(r.pose_valid == 0 && r.source == AR_POSE_NONE && r.marker_used == 0, what);
+    check(r.map_from_camera.q.w == 1 && std::isfinite(r.reproj_rms_px), what);
+  };
+  const auto good = seen(7, kCam, 300, 160, 120);
+  {
+    Frame fr(0);
+    auto m = good;
+    for (int i = 0; i < 8; i += 2) { m.corners[i] = good.corners[0]; m.corners[i + 1] = good.corners[1]; }
+    expect_no_pose(fr.with({m}), "all corners equal");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    m.corners[2] = m.corners[0]; m.corners[3] = m.corners[1];
+    expect_no_pose(fr.with({m}), "duplicate corner");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    std::swap(m.corners[2], m.corners[4]); std::swap(m.corners[3], m.corners[5]);
+    expect_no_pose(fr.with({m}), "crossed corners");
+  }
+  {
+    Frame fr(0);  // the marker's back: the same corners wound the other way round
+    auto m = good;
+    std::swap(m.corners[2], m.corners[6]); std::swap(m.corners[3], m.corners[7]);
+    expect_no_pose(fr.with({m}), "back side");
+  }
+  {
+    Frame fr(0);  // camera below the floor looking up at the marker's back
+    const Cam under{{0.2, -1.0, 0.3}, 0.1, 1.2};
+    expect_no_pose(fr.with({seen(7, under, 300, 160, 120)}), "seen from below");
+  }
+  {
+    Frame fr(0);  // 60 m away: a few pixels wide
+    const Cam far{{0, 60, 0.5}, 0, -1.5};
+    expect_no_pose(fr.with({seen(7, far, 300, 160, 120)}), "tiny marker");
+  }
+  {
+    Frame fr(0);  // almost a line
+    auto m = good;
+    for (int i = 0; i < 4; i++) m.corners[2 * i + 1] = 100 + 0.01 * i + (i == 2 ? 0.5 : 0);
+    expect_no_pose(fr.with({m}), "near collinear");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    for (double& v : m.corners) v *= 1e300;
+    expect_no_pose(fr.with({m}), "huge corners");
+  }
+  {
+    Frame fr(0);
+    fr.f.fx = fr.f.fy = 1e300;
+    expect_no_pose(fr.with({good}), "huge focal length");
+  }
+  {
+    Frame fr(0);
+    fr.f.fx = fr.f.fy = 1e-300;
+    expect_no_pose(fr.with({good}), "tiny focal length");
+  }
+  {
+    Frame fr(0);
+    fr.f.cx = 1e300; fr.f.cy = -1e300;
+    expect_no_pose(fr.with({good}), "huge principal point");
+  }
+  {
+    Frame fr(0);  // stride beyond the row padding budget
+    fr.f.stride_bytes = fr.f.width + 4097;
+    fr.f.data_len = UINT64_MAX;
+    auto before = r;
+    fr.f.timestamp_us = ts += 1000;
+    check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_INVALID && same(r, before), "stride budget");
+  }
+  {
+    Frame fr(0);
+    auto m = good;
+    m.id = 250;
+    auto before = r;
+    fr.f.timestamp_us = ts += 1000;
+    check(ar_tracker_push_frame(t, fr.with({m}), &r) == AR_INVALID && same(r, before), "marker id range");
+  }
+  ar_tracker_destroy(t);
+}
+
+// Corners come in the marker's own order, whatever the camera's roll or side: the pose follows.
+void physical_corner_order() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  const double yaws[] = {0, 1.5707963267948966, 3.141592653589793, -2.2};
+  int64_t ts = 0;
+  for (double yaw : yaws) {
+    const Cam cam{{0.8 * std::sin(yaw), 1.1, 0.8 * std::cos(yaw)}, yaw, -0.8};
+    Frame fr(ts += 1000);
+    check(ar_tracker_push_frame(t, fr.with({seen(7, cam, 300, 160, 120)}), &r) == AR_OK && r.state == AR_TRACK_TRACKING, "rolled marker");
+    check(dist(r.map_from_camera.t, cam.pos) < 1e-7 && angle(r.map_from_camera.q, cam) < 1e-7, "rolled marker pose");
+  }
+  ar_tracker_destroy(t);
+}
+
+void no_allocation() {
+#ifdef AR_COUNT_ALLOCS
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  auto r = result();
+  Frame a(1000), b(2000), d(3000);
+  auto* fa = a.with({seen(3, kCam, 300, 160, 120), seen(7, kCam, 300, 160, 120)});
+  auto* fb = b.with({});
+  auto m = seen(7, kCam, 300, 160, 120);
+  m.corners[0] += 3;
+  auto* fd = d.with({m});
+  g_allocs = 0;
+  g_counting = true;
+  const bool ok = ar_tracker_push_frame(t, fa, &r) == AR_OK && r.pose_valid == 1 && ar_tracker_push_frame(t, fb, &r) == AR_OK &&
+                  ar_tracker_push_frame(t, fd, &r) == AR_OK && r.pose_valid == 1;
+  g_counting = false;
+  check(ok, "frames for the allocation check");
+  check(g_allocs == 0, "push_frame allocated memory");
+  // The counter works at all.
+  g_counting = true;
+  void* p = std::malloc(16);
+  g_counting = false;
+  std::free(p);
+  check(g_allocs == 1, "allocation counter");
+  ar_tracker_destroy(t);
+#else
+  std::cout << "tracker: allocation check skipped (needs glibc without sanitizers)\n";
+#endif
+}
+
 void independent_handles() {
   auto c = config();
   auto c2 = c;
@@ -295,6 +474,9 @@ int main() {
   invalid_frames();
   marker_pose_and_states();
   independent_handles();
+  adversarial();
+  physical_corner_order();
+  no_allocation();
   std::cout << "tracker: ok\n";
   return 0;
 }

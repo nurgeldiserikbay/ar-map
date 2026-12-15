@@ -1118,6 +1118,23 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
         m = f.cands[pick];
         mk = strong(m);
       }
+    } else if (f.duplicate && pred && !gap && v->lost_frames == 0) {
+      // No map pose yet (a young map), but the motion model still knows where the camera is: take the one copy
+      // near the predicted pose. Refusing all copies here left the tracker without a pose and dropped the young map
+      // (moved-marker: 91 % / 7.7 cm → 100 % / 2.1 cm). After a gap or a lost frame nothing is guessed.
+      int agree = 0, pick = -1;
+      for (uint32_t c = 0; c < f.n_cands; c++) {
+        double dt, dr;
+        rt_distance(pred, f.cands[c].T, &dt, &dr);
+        if (dt <= kConflictGateM && dr / kDeg <= kConflictGateDeg) {
+          agree++;
+          pick = static_cast<int>(c);
+        }
+      }
+      if (agree == 1) {
+        m = f.cands[pick];
+        mk = strong(m);
+      }
     }
 
     // 4. Fusion / state.

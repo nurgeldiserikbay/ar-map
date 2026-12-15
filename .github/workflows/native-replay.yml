@@ -50,7 +50,7 @@ jobs:
               'walk-3m': (0.95, 6),
               'interruption': (0.95, 10),
               'room-loop': (0.95, 11),
-              'moved-marker': (0.85, 12),  # a second copy of the marker 1.5 m away must not be snapped to
+              'moved-marker': (0.95, 5),   # a second copy of the marker 1.5 m away must not be snapped to
               'fast-turn': (0.90, 6),
               'occlusion': (0.88, 5),
           }

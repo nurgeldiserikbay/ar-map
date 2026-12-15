@@ -454,6 +454,10 @@ struct Vo {
   int32_t* g_lm;  // guided matching: landmark per corner, −1 none
   int32_t* g_d;   // its distance
   int32_t* cand;  // loop candidate landmarks
+  uint8_t* grid_mark;   // loop search grid (radius-sized cells, radius ≥ 8 px): cells with a candidate
+  int32_t* grid_head;   // first described corner per cell, −1 none
+  int32_t* grid_next;   // next corner in the same cell
+  uint32_t grid_w, grid_h;
   LoopCand loop_cands[kMaxLoopCands];
   uint32_t n_loop_cands;
   int64_t last_loop_us;
@@ -1212,7 +1216,11 @@ void guided_match(Vo* v, const double* K, const double* T, const float* bl, uint
     double A[4];
     const bool plane = l.has_plane && plane_affine(K, T, l, A);
     int best = -1, bd = 1 << 30, second = 1 << 30;
-    for (uint32_t i = 0; i < nq; i++) {
+    const int bx = static_cast<int>(u / radius_px), by = static_cast<int>(q / radius_px);
+    for (int yy = std::max(0, by - 1); yy <= std::min<int>(v->grid_h - 1, by + 1); yy++)
+    for (int xx = std::max(0, bx - 1); xx <= std::min<int>(v->grid_w - 1, bx + 1); xx++)
+    for (int32_t ii = v->grid_head[yy * v->grid_w + xx]; ii >= 0; ii = v->grid_next[ii]) {
+      const uint32_t i = static_cast<uint32_t>(ii);
       const double dx = v->q_xy[2 * i] - u, dy = v->q_xy[2 * i + 1] - q;
       if (dx * dx + dy * dy > radius_px * radius_px) continue;
       int d;
@@ -1276,20 +1284,48 @@ bool try_loop(Vo* v, const VoFrame& f, const double* T, double* Tout) {
   if (corners_detect(g, static_cast<int>(w), static_cast<int>(h), opts, nullptr, v->corner_cap, v->corner_out, &ncorn,
                      v->corner_scratch) != AR_OK)
     return false;
+  const double path_max = std::max(0.0, v->odometer - kf_odo);
+  const double gate_rad = (kLoopGateDeg + kLoopGateDegPerM * path_max) * kDeg;
+  const double radius = std::min(kLoopSearchPx, std::max(8.0, K[0] * (gate_rad + (kLoopGateM + kLoopGatePerM * path_max) / std::max(0.5, depth))));
+  // Grid of radius-sized cells: a corner can only match a candidate projecting into its cell or a neighbour, so only
+  // such corners are described (the others could never match).
+  const uint32_t gw = static_cast<uint32_t>(std::ceil(w / radius)) + 1, gh = static_cast<uint32_t>(std::ceil(h / radius)) + 1;
+  std::memset(v->grid_mark, 0, static_cast<size_t>(gw) * gh);
+  for (uint32_t j = 0; j < nc; j++) {
+    double u, q, z;
+    if (!project(K, T, v->lms[v->cand[j]].X, 1e-6, &u, &q, &z) || !in_image(w, h, u, q, 4)) continue;
+    v->grid_mark[static_cast<uint32_t>(q / radius) * gw + static_cast<uint32_t>(u / radius)] = 1;
+  }
   const float* bl = blurred_level0(v, f);
-  uint32_t nq = 0;
-  for (uint32_t i = 0; i < ncorn && nq < kRelocMaxCorners; i++) {
+  uint32_t nq = 0, n_desc = 0;
+  for (uint32_t i = 0; i < ncorn && n_desc < kRelocMaxCorners; i++) {
     const double x = v->corner_out[3 * i], y = v->corner_out[3 * i + 1];
     if (!can_describe(static_cast<int>(w), static_cast<int>(h), x, y)) continue;
+    n_desc++;
+    const int cx = static_cast<int>(x / radius), cy = static_cast<int>(y / radius);
+    bool near = false;
+    for (int yy = std::max(0, cy - 1); yy <= std::min<int>(gh - 1, cy + 1) && !near; yy++)
+      for (int xx = std::max(0, cx - 1); xx <= std::min<int>(gw - 1, cx + 1); xx++)
+        if (v->grid_mark[yy * gw + xx]) {
+          near = true;
+          break;
+        }
+    if (!near) continue;
     describe(bl, static_cast<int>(w), static_cast<int>(h), x, y, v->q_desc + kDescWords * nq);
     v->q_xy[2 * nq] = x;
     v->q_xy[2 * nq + 1] = y;
     nq++;
   }
-  if (nq < kLoopMinInliers) return false;
-  const double path_max = std::max(0.0, v->odometer - kf_odo);
-  const double gate_rad = (kLoopGateDeg + kLoopGateDegPerM * path_max) * kDeg;
-  const double radius = std::min(kLoopSearchPx, std::max(8.0, K[0] * (gate_rad + (kLoopGateM + kLoopGatePerM * path_max) / std::max(0.5, depth))));
+  if (n_desc < kLoopMinInliers || nq < kLoopMinInliers) return false;
+  // Buckets of the described corners by cell (for the guided search).
+  std::fill(v->grid_head, v->grid_head + static_cast<size_t>(gw) * gh, -1);
+  for (uint32_t i = nq; i-- > 0;) {
+    const uint32_t c = static_cast<uint32_t>(v->q_xy[2 * i + 1] / radius) * gw + static_cast<uint32_t>(v->q_xy[2 * i] / radius);
+    v->grid_next[i] = v->grid_head[c];
+    v->grid_head[c] = static_cast<int32_t>(i);
+  }
+  v->grid_w = gw;
+  v->grid_h = gh;
   guided_match(v, K, T, bl, w, h, nq, v->cand, nc, radius, 0.85);
   uint32_t n = 0;
   for (uint32_t i = 0; i < nq; i++) {
@@ -1566,7 +1602,11 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->g_lm = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
   v->g_d = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
   v->cand = static_cast<int32_t*>(std::calloc(kMaxLandmarks, sizeof(int32_t)));
-  if (!v->kfs || !v->chain || !v->g_lm || !v->g_d || !v->cand || !v->blurred || !v->blur_tmp || !v->q_desc || !v->q_xy || !v->t_desc || !v->t_ids || !v->match_scratch || !v->matches ||
+  const size_t grid_cells = static_cast<size_t>(max_w / 8 + 2) * (max_h / 8 + 2);
+  v->grid_mark = static_cast<uint8_t*>(std::calloc(grid_cells, 1));
+  v->grid_head = static_cast<int32_t*>(std::calloc(grid_cells, sizeof(int32_t)));
+  v->grid_next = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
+  if (!v->grid_mark || !v->grid_head || !v->grid_next || !v->kfs || !v->chain || !v->g_lm || !v->g_d || !v->cand || !v->blurred || !v->blur_tmp || !v->q_desc || !v->q_xy || !v->t_desc || !v->t_ids || !v->match_scratch || !v->matches ||
       !v->r_X || !v->r_p || !v->r_w || !v->r_depth || !v->r_bear || !v->r_inl || !v->ba || !v->ba_poses || !v->ba_pose_fixed || !v->ba_points || !v->ba_point_fixed || !v->ba_point_lm ||
       !v->ba_obs_idx || !v->ba_obs_xy || !v->ba_scratch || !v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
       !v->guesses || !v->klt_out || !v->klt_ok || !v->corner_scratch || !v->corner_out || !v->occ || !v->pX || !v->pp ||
@@ -1628,6 +1668,9 @@ void vo_destroy(Vo* v) {
   std::free(v->g_lm);
   std::free(v->g_d);
   std::free(v->cand);
+  std::free(v->grid_mark);
+  std::free(v->grid_head);
+  std::free(v->grid_next);
   std::free(v);
 }
 

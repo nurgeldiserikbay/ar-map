@@ -85,3 +85,13 @@ test('map head supports ETag/If-None-Match without reading the body',async t=>{
  assert.deepEqual(seen,['read_published_map','published_blob_metadata','published_blob_metadata','read_published_map']);
  assert.equal((await fetch(url,{headers:{'if-none-match':'"'+d+'"'}})).status,401); // no unauthenticated existence oracle
 });
+
+test('stream preflight uses CORS and peer admission without opening a stream',async t=>{
+ const db={query:async()=>assert.fail('preflight must not query DB')};
+ const base=await listen(t,{db,corsOrigins:new Set(['https://app.example']),requestGuard:createRequestGuard({db,peerLimiter:createPeerLimiter({limit:2})})});
+ const url=base+'/v1/spaces/s/maps/m/stream?generation=1&cursor=0';
+ const pre=origin=>fetch(url,{method:'OPTIONS',headers:{origin,'access-control-request-method':'GET','access-control-request-headers':'authorization'}});
+ const ok=await pre('https://app.example');assert.equal(ok.status,204);assert.equal(ok.headers.get('access-control-allow-origin'),'https://app.example');
+ assert.equal((await pre('https://evil.example')).status,403);
+ assert.equal((await pre('https://app.example')).status,429);
+});

@@ -50,7 +50,8 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
   res.setHeader('x-content-type-options','nosniff');
   // Preflight requests must pass the same peer and concurrency admission as ordinary HTTP.
   if(req.method!=='OPTIONS')cors.apply(req,res);
-  if(streams.tryHandle(req,res))return;
+  // OPTIONS must use ordinary HTTP admission and CORS, including the SSE route.
+  if(req.method!=='OPTIONS'&&streams.tryHandle(req,res))return;
   if(active>=maxConcurrent){res.setHeader('connection','close');json(res,503,{code:'BUSY'});return}
   active++;
   let handlerDone=false,responseDone=false,released=false;

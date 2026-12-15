@@ -1,9 +1,9 @@
 name: Server supply chain security
 on:
   push:
-    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/server-security.yml', '.github/scripts/sbom-components.py']
+    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/server-security.yml', '.github/scripts/sbom-components.py', '.github/scripts/trivy-summary.py']
   pull_request:
-    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/server-security.yml', '.github/scripts/sbom-components.py']
+    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/server-security.yml', '.github/scripts/sbom-components.py', '.github/scripts/trivy-summary.py']
   schedule:
     # Weekly re-check: new advisories appear without any code change.
     - cron: '17 3 * * 1'
@@ -85,6 +85,8 @@ jobs:
           format: json
           output: trivy-image.json
           exit-code: '0'
+      - name: Residual vulnerability summary (not a release waiver)
+        run: python3 .github/scripts/trivy-summary.py trivy-image.json > trivy-summary.json
       - name: Image SBOM (OS packages + node_modules)
         if: always()
         uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
@@ -100,6 +102,7 @@ jobs:
           name: server-image-reports
           path: |
             trivy-image.json
+            trivy-summary.json
             image-sbom.cdx.json
 
       # Preserve the exact scanned bytes, never rebuild for this handoff.
@@ -114,8 +117,8 @@ jobs:
           docker image save armap:scan | gzip -n > "$dir/armap-server.tar.gz"
           docker image inspect armap:scan --format '{{.Id}}' > "$dir/image-id.txt"
           printf '%s\n' "$GITHUB_SHA" > "$dir/commit.txt"
-          cp trivy-image.json image-sbom.cdx.json "$dir/"
-          (cd "$dir" && sha256sum armap-server.tar.gz image-id.txt commit.txt trivy-image.json image-sbom.cdx.json > SHA256SUMS)
+          cp trivy-image.json trivy-summary.json image-sbom.cdx.json "$dir/"
+          (cd "$dir" && sha256sum armap-server.tar.gz image-id.txt commit.txt trivy-image.json trivy-summary.json image-sbom.cdx.json > SHA256SUMS)
       - name: Reload exact scanned archive and verify image identity
         run: |
           set -euo pipefail

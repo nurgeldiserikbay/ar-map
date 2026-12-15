@@ -1,13 +1,13 @@
 name: Deployment staging smoke
 on:
   push:
-    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+    paths: ['server/**', 'contracts/**', 'infra/staging/**', '.github/scripts/staging-compose-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
   pull_request:
-    paths: ['server/**', 'contracts/**', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+    paths: ['server/**', 'contracts/**', 'infra/staging/**', '.github/scripts/staging-compose-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
 jobs:
   smoke:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:16
@@ -56,6 +56,8 @@ jobs:
         run: bash server/deploy/cache-runtime-smoke.sh
       - name: Run both nonroot services against PostgreSQL
         run: bash server/deploy/smoke.sh
+      - name: Isolated Compose runtime with TLS PostgreSQL and local registry
+        run: bash .github/scripts/staging-compose-ci.sh
       - name: Use matching PostgreSQL 16 clients from service container
         env:
           PG_CLIENT_CONTAINER: ${{ job.services.postgres.id }}

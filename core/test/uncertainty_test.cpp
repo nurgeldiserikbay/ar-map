@@ -38,6 +38,30 @@ int main(){
  ar_vec3 far{1e100,0,0};auto preserved=cancelled;
  check(ar_cov_point(&far,&cancel,&cancelled)==AR_RANGE);
  for(int i=0;i<9;++i)check(cancelled.v[i]==preserved.v[i]);
+ // The adjoint must also handle nearly cancelling translation/rotation.
+ // A correlation just beyond unity, within the documented PSD tolerance,
+ // previously yielded a negative diagonal in direct A C A^T.
+ ar_cov6 nearCancel{};nearCancel.v[7]=4;nearCancel.v[35]=1;
+ nearCancel.v[11]=nearCancel.v[31]=2*(1+5e-14);
+ check(ar_cov_validate(&nearCancel)==AR_OK);
+ ar_cov6 transformed{};
+ check(ar_cov_transform(&p,&nearCancel,&transformed)==AR_OK);
+ check(transformed.v[7]>=0&&transformed.v[7]<1e-20);
+ check(ar_cov_validate(&transformed)==AR_OK);
+ // True positive small variance must survive cancellation.
+ nearCancel.v[11]=nearCancel.v[31]=2*(1-1e-8);
+ check(ar_cov_transform(&p,&nearCancel,&transformed)==AR_OK);
+ check(std::abs(transformed.v[7]-8e-8)<1e-13);
+ // Exact cancellation at extreme covariance scale, with representable output.
+ ar_cov6 hugeCancel{};hugeCancel.v[7]=hugeCancel.v[35]=1e300;
+ hugeCancel.v[11]=hugeCancel.v[31]=1e300;
+ ar_pose shift{{1,0,0},{0,0,0,1}};
+ check(ar_cov_transform(&shift,&hugeCancel,&transformed)==AR_OK);
+ check(transformed.v[7]>=0&&transformed.v[7]<1e273);
+ auto transformSaved=transformed;
+ shift.t.x=1e100;
+ check(ar_cov_transform(&shift,&hugeCancel,&transformed)==AR_RANGE);
+ for(int i=0;i<36;++i)check(transformed.v[i]==transformSaved.v[i]);
  // Point ellipsoid: sorted radii, right-handed basis, reconstructed covariance.
  ar_cov3 ellCov{};ellCov.v[0]=1;ellCov.v[4]=9;ellCov.v[8]=4;ar_ellipsoid3 ell{};
  check(ar_cov_ellipsoid3(&ellCov,4,&ell)==AR_OK&&ell.numerical_rank==3);

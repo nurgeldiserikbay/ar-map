@@ -73,6 +73,12 @@ namespace ArMap.Sdk
             return ToSample(captureMonotonicMs, Last);
         }
 
+        /// <summary>Turn on the gyroscope input (see <see cref="NativeTracker.EnableImu"/>).</summary>
+        public void EnableImu(double[] cameraFromDevice, long imuMinusCameraUs = 0) => Tracker.EnableImu(cameraFromDevice, imuMinusCameraUs);
+
+        /// <summary>IMU readings stamped up to the next frame's capture time (see <see cref="NativeTracker.PushImu"/>).</summary>
+        public void PushImu(IReadOnlyList<ImuReading> samples) => Tracker.PushImu(samples);
+
         /// <summary>The session sample for one tracker answer (as sdk/web vo-source.ts).</summary>
         public static FrameSample ToSample(double captureMonotonicMs, NativeTrackerResult r)
         {

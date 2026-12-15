@@ -1,7 +1,10 @@
 // Replays a synthetic frame file (ARFR1, prototypes/visual-tracking `npm run export-frames`) through the native
 // tracker and compares it with ground truth and with the TypeScript tracker's answers recorded in the same file.
 //
-//   tracker_replay FILE [--json] [--trace]
+//   tracker_replay FILE [--json] [--trace] [--no-imu]
+//
+// ARFR2 files (export-frames --imu) also carry the IMU stream: it is given to the tracker (ar_tracker_set_imu /
+// push_imu) unless --no-imu, so the same file measures the tracker with and without the gyroscope.
 //
 // Prints coverage (frames with a pose), position / rotation error against ground truth for the native and the TS
 // tracker, and the native states. Errors use the camera centre (metres) and the rotation angle (degrees) of
@@ -120,19 +123,21 @@ void print_stats(const char* name, const Stats& s, int frames, bool json, bool l
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: tracker_replay FILE [--json] [--trace]\n");
+    std::fprintf(stderr, "usage: tracker_replay FILE [--json] [--trace] [--no-imu]\n");
     return 2;
   }
-  bool json = false, trace = false;
+  bool json = false, trace = false, no_imu = false;
   for (int a = 2; a < argc; a++) {
+    if (std::string(argv[a]) == "--no-imu") no_imu = true;
     if (std::string(argv[a]) == "--json") json = true;
     if (std::string(argv[a]) == "--trace") trace = true;  // one line per frame on stderr
   }
   std::ifstream in(argv[1], std::ios::binary);
   Reader rd;
   rd.buf.assign(std::istreambuf_iterator<char>(in), {});
-  if (rd.buf.size() < 10 || std::memcmp(rd.buf.data(), "ARFR1\n", 6) != 0) {
-    std::fprintf(stderr, "not an ARFR1 file\n");
+  const bool v2 = rd.buf.size() >= 10 && std::memcmp(rd.buf.data(), "ARFR2\n", 6) == 0;
+  if (rd.buf.size() < 10 || (!v2 && std::memcmp(rd.buf.data(), "ARFR1\n", 6) != 0)) {
+    std::fprintf(stderr, "not an ARFR1/ARFR2 file\n");
     return 2;
   }
   rd.pos = 6;
@@ -158,6 +163,25 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "ar_tracker_create failed\n");
     return 1;
   }
+  const bool use_imu = v2 && !no_imu;
+  if (use_imu) {
+    ar_tracker_imu_config_v1 ic{};
+    ic.struct_size = sizeof ic;
+    ic.version = 1;
+    ic.imu_minus_camera_us = static_cast<int64_t>(std::llround(num(head, "offsetMs") * 1000));
+    const auto at = head.find("\"cameraFromDevice\":[");
+    const char* p = at == std::string::npos ? nullptr : head.c_str() + at + 20;
+    for (double& v : ic.camera_from_device) {
+      char* e = nullptr;
+      v = p ? std::strtod(p, &e) : NAN;
+      p = e && *e == ',' ? e + 1 : e;
+    }
+    if (ar_tracker_set_imu(t, &ic) != AR_OK) {
+      std::fprintf(stderr, "ar_tracker_set_imu failed\n");
+      return 1;
+    }
+  }
+  std::vector<ar_tracker_imu_sample_v1> imu;
   Stats nat, ts;
   int states[4] = {0, 0, 0, 0};
   std::vector<ar_tracker_marker_v1> markers;
@@ -171,6 +195,25 @@ int main(int argc, char** argv) {
     for (auto& m : markers) {
       m.id = rd.get<int32_t>();
       for (double& v : m.corners) v = rd.get<double>();
+    }
+    if (v2) {
+      const uint32_t ni = rd.get<uint32_t>();
+      imu.assign(ni, ar_tracker_imu_sample_v1{});
+      for (auto& x : imu) {
+        x.timestamp_us = static_cast<int64_t>(std::llround(rd.get<double>() * 1000));
+        for (double& v : x.gyro_rad_s) v = rd.get<double>();
+        for (double& v : x.accel_m_s2) v = rd.get<double>();
+      }
+      if (use_imu && ni) {
+        ar_tracker_imu_batch_v1 b{};
+        b.struct_size = sizeof b;
+        b.version = 1;
+        for (uint32_t k = 0; k < ni; k += 256) {
+          b.count = std::min<uint32_t>(256, ni - k);
+          b.samples = imu.data() + k;
+          if (ar_tracker_push_imu(t, &b) != AR_OK) std::fprintf(stderr, "push_imu refused at frame %d\n", i);
+        }
+      }
     }
     const uint8_t* px = rd.buf.data() + rd.pos;
     rd.pos += static_cast<size_t>(W) * H;

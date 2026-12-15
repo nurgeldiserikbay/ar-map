@@ -32,8 +32,11 @@ jobs:
           set -euo pipefail
           mkdir -p replay
           for s in walk-1m walk-3m interruption room-loop moved-marker fast-turn occlusion; do
-            (cd prototypes/visual-tracking && npm run -s export-frames -- --scenario "$s" --out "$GITHUB_WORKSPACE/replay/$s.arfr")
-            build/core/tracker_replay "replay/$s.arfr" --json | tee "replay/$s.json"
+            # One export with the synthetic IMU stream (ARFR2): the frames are the same as without it.
+            (cd prototypes/visual-tracking && npm run -s export-frames -- --scenario "$s" --out "$GITHUB_WORKSPACE/replay/$s.arfr" --imu)
+            build/core/tracker_replay "replay/$s.arfr" --json --no-imu | tee "replay/$s.json"
+            build/core/tracker_replay "replay/$s.arfr" --no-imu
+            build/core/tracker_replay "replay/$s.arfr" --json | tee "replay/$s.gyro.json"
             build/core/tracker_replay "replay/$s.arfr"
             rm "replay/$s.arfr"
           done
@@ -54,11 +57,24 @@ jobs:
               'fast-turn': (0.90, 6),
               'occlusion': (0.88, 5),
           }
+          # With the gyroscope (ar_tracker_push_imu; synthetic 60 Hz stream, 30 ms offset, noise and bias). The TS
+          # reference in these files ran with the same IMU stream.
+          gyro_gates = {
+              'walk-1m': (0.95, 3),
+              'walk-3m': (0.95, 8),
+              'interruption': (0.95, 4),
+              'room-loop': (0.95, 8),
+              'moved-marker': (0.95, 5),
+              'fast-turn': (0.90, 6),
+              'occlusion': (0.88, 5),
+          }
           bad = []
           for f in sorted(glob.glob('replay/*.json')):
               r = json.load(open(f))
               n, s = r['native'], r['scenario']
-              cov_min, p95_max = gates.get(s, (0.01, 10))
+              gyro = f.endswith('.gyro.json')
+              cov_min, p95_max = (gyro_gates if gyro else gates).get(s, (0.01, 10))
+              if gyro: s += ' (gyro)'
               if n['coverage'] < cov_min: bad.append(f"{s}: native coverage {n['coverage']*100:.0f}% < {cov_min*100:.0f}%")
               if not (n['posP95Cm'] <= p95_max): bad.append(f"{s}: native p95 {n['posP95Cm']:.1f} cm > {p95_max} cm")
               print(f"{s}: native {n['coverage']*100:.0f}% p95 {n['posP95Cm']:.2f} cm, {r['frameMs']['p50']:.1f} ms/frame | ts {r['ts']['coverage']*100:.0f}% p95 {r['ts']['posP95Cm']:.2f} cm")

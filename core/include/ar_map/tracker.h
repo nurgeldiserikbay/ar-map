@@ -159,6 +159,7 @@ uint32_t ar_tracker_abi_version(void);
    their own versioned structs) without changing v1. Unknown bits are ignored. */
 #define AR_TRACKER_CAP_MARKER_POSE 0x1u /* pose from the defining marker (phase 1) */
 #define AR_TRACKER_CAP_VISUAL_ODOMETRY 0x2u /* pose from the tracked map without the marker (phase 2) */
+#define AR_TRACKER_CAP_GYRO 0x4u /* ar_tracker_set_imu / ar_tracker_push_imu (gyroscope-aided prediction) */
 uint32_t ar_tracker_capabilities(void);
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out);
@@ -171,6 +172,56 @@ ar_status ar_tracker_push_frame(ar_tracker* tracker, const ar_tracker_frame_v1* 
 ar_status ar_tracker_reset(ar_tracker* tracker);
 
 void ar_tracker_destroy(ar_tracker* tracker);
+
+/* ---- IMU input (AR_TRACKER_CAP_GYRO), additive to ABI 1 ------------------
+
+   Optional. Without it the tracker behaves exactly as before. This version
+   uses the gyroscope only: it replaces the rotation of the motion-model
+   prediction between frames (fast turns, short dropouts). The accelerometer
+   is accepted and checked but not used yet. The gyroscope bias is learnt
+   online from frames tracked with good confidence; reset forgets it and the
+   buffered samples, set_imu keeps neither.
+
+   Clocks: IMU timestamps may run on another clock than the frames; the
+   sample for camera time t carries t + imu_minus_camera_us. The offset must
+   be known (device profile or platform sensor clock); this version does not
+   estimate it.
+
+   Memory: the last 1024 samples are kept in a fixed ring buffer allocated in
+   ar_tracker_create; push_imu never allocates. Samples older than the frame
+   being predicted from are dropped silently once the buffer is full. */
+
+typedef struct {
+  uint32_t struct_size;  /* sizeof(ar_tracker_imu_config_v1) */
+  uint32_t version;      /* 1 */
+  double camera_from_device[9]; /* rotation CV camera <- IMU (device) frame, row-major, proper (det +1) */
+  int64_t imu_minus_camera_us;  /* IMU stamp - camera stamp of the same instant, |x| <= 1 s */
+  uint32_t flags;        /* reserved, must be 0 */
+  uint32_t reserved;     /* must be 0 */
+} ar_tracker_imu_config_v1;
+
+typedef struct {
+  int64_t timestamp_us;  /* IMU clock, strictly increasing across calls */
+  double gyro_rad_s[3];  /* angular rate in the device frame, |w| <= 50 rad/s */
+  double accel_m_s2[3];  /* specific force in the device frame, |a| <= 500 m/s^2 (not used yet) */
+} ar_tracker_imu_sample_v1;
+
+typedef struct {
+  uint32_t struct_size;  /* sizeof(ar_tracker_imu_batch_v1) */
+  uint32_t version;      /* 1 */
+  uint32_t count;        /* 1..256 */
+  uint32_t reserved;     /* must be 0 */
+  const ar_tracker_imu_sample_v1* samples; /* borrowed for the call */
+} ar_tracker_imu_batch_v1;
+
+/* Turn the IMU input on (or change its calibration). Forgets buffered
+   samples and the learnt bias. Invalid input: AR_INVALID, nothing changes. */
+ar_status ar_tracker_set_imu(ar_tracker* tracker, const ar_tracker_imu_config_v1* config);
+
+/* Append samples. AR_INVALID (nothing stored) before set_imu, for a
+   malformed batch, a non-finite or out-of-range value, or a timestamp not
+   strictly after the previous sample's. */
+ar_status ar_tracker_push_imu(ar_tracker* tracker, const ar_tracker_imu_batch_v1* batch);
 #ifdef __cplusplus
 }
 #endif

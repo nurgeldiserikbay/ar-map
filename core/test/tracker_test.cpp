@@ -5,6 +5,8 @@
 #include "ar_map/tracker.h"
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -146,7 +148,8 @@ const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
 
 void lifecycle() {
   check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
-  check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY), "capabilities: marker pose + visual odometry");
+  check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO),
+        "capabilities: marker pose + visual odometry + gyroscope");
   ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
   auto c = config();
   check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");
@@ -502,6 +505,180 @@ void visual_odometry() {
   ar_tracker_destroy(t);
 }
 
+ar_tracker_imu_config_v1 imu_config() {
+  ar_tracker_imu_config_v1 c{};
+  c.struct_size = sizeof c;
+  c.version = 1;
+  const double I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // device frame = CV camera frame
+  std::memcpy(c.camera_from_device, I, sizeof I);
+  return c;
+}
+
+ar_status push_samples(ar_tracker* t, std::vector<ar_tracker_imu_sample_v1> s) {
+  ar_tracker_imu_batch_v1 b{};
+  b.struct_size = sizeof b;
+  b.version = 1;
+  b.count = static_cast<uint32_t>(s.size());
+  b.samples = s.data();
+  return ar_tracker_push_imu(t, &b);
+}
+
+ar_tracker_imu_sample_v1 sample(int64_t ts, double wx = 0, double wy = 0, double wz = 0) {
+  ar_tracker_imu_sample_v1 x{};
+  x.timestamp_us = ts;
+  x.gyro_rad_s[0] = wx;
+  x.gyro_rad_s[1] = wy;
+  x.gyro_rad_s[2] = wz;
+  x.accel_m_s2[1] = -9.81;
+  return x;
+}
+
+// IMU input validation: every refusal leaves the tracker as it was.
+void imu_api() {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  check(push_samples(t, {sample(100)}) == AR_INVALID, "imu: push before set_imu");
+  auto ic = imu_config();
+  check(ar_tracker_set_imu(nullptr, &ic) == AR_INVALID && ar_tracker_set_imu(t, nullptr) == AR_INVALID, "imu: null");
+  auto bad = ic;
+  bad.struct_size = 8;
+  check(ar_tracker_set_imu(t, &bad) == AR_INVALID, "imu: config size");
+  bad = ic;
+  bad.version = 2;
+  check(ar_tracker_set_imu(t, &bad) == AR_INVALID, "imu: config version");
+  bad = ic;
+  bad.camera_from_device[8] = -1;  // a reflection
+  check(ar_tracker_set_imu(t, &bad) == AR_INVALID, "imu: improper rotation");
+  bad = ic;
+  bad.camera_from_device[0] = 2;
+  check(ar_tracker_set_imu(t, &bad) == AR_INVALID, "imu: not a rotation");
+  bad = ic;
+  bad.camera_from_device[4] = std::nan("");
+  check(ar_tracker_set_imu(t, &bad) == AR_INVALID, "imu: nan rotation");
+  bad = ic;
+  bad.imu_minus_camera_us = 1000001;
+  check(ar_tracker_set_imu(t, &bad) == AR_INVALID, "imu: offset range");
+  bad = ic;
+  bad.flags = 1;
+  check(ar_tracker_set_imu(t, &bad) == AR_INVALID, "imu: flags");
+  check(push_samples(t, {sample(100)}) == AR_INVALID, "imu: still off after refused configs");
+  check(ar_tracker_set_imu(t, &ic) == AR_OK, "imu: set");
+  check(push_samples(t, {}) == AR_INVALID, "imu: empty batch");
+  check(push_samples(t, std::vector<ar_tracker_imu_sample_v1>(257, sample(1))) == AR_INVALID, "imu: batch too large");
+  check(push_samples(t, {sample(100), sample(100)}) == AR_INVALID, "imu: repeated timestamp");
+  check(push_samples(t, {sample(100, std::nan(""))}) == AR_INVALID, "imu: nan gyro");
+  check(push_samples(t, {sample(100, 51)}) == AR_INVALID, "imu: gyro range");
+  auto inf = sample(100);
+  inf.accel_m_s2[2] = INFINITY;
+  check(push_samples(t, {inf}) == AR_INVALID, "imu: inf accel");
+  ar_tracker_imu_batch_v1 b{};
+  b.struct_size = sizeof b;
+  b.version = 1;
+  b.count = 1;
+  check(ar_tracker_push_imu(t, &b) == AR_INVALID, "imu: null samples");
+  check(ar_tracker_push_imu(t, nullptr) == AR_INVALID && ar_tracker_push_imu(nullptr, &b) == AR_INVALID, "imu: null batch");
+  check(push_samples(t, {sample(100)}) == AR_OK, "imu: sample");
+  // A batch refused half-way stores nothing: 300 was not kept, so 200 is still accepted.
+  check(push_samples(t, {sample(300), sample(250)}) == AR_INVALID, "imu: out of order in batch");
+  check(push_samples(t, {sample(50)}) == AR_INVALID, "imu: before the last sample");
+  check(push_samples(t, {sample(200)}) == AR_OK, "imu: refused batch stored nothing");
+  // set_imu and reset forget the samples: an earlier timestamp is accepted again.
+  check(ar_tracker_reset(t) == AR_OK && push_samples(t, {sample(150)}) == AR_OK, "imu: reset forgets samples");
+  check(ar_tracker_set_imu(t, &ic) == AR_OK && push_samples(t, {sample(120)}) == AR_OK, "imu: set_imu forgets samples");
+  ar_tracker_destroy(t);
+}
+
+// Gyroscope-aided prediction: a turn over the floor after the marker; the same frames with and without the
+// gyroscope (biased by 0.02 rad/s per axis; the bias is not given to the tracker).
+struct TurnRun {
+  int posed = 0;
+  double worst = 0;
+  long allocs = 0;
+};
+TurnRun turn_run(bool gyro) {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "create");
+  if (gyro) {
+    auto ic = imu_config();
+    check(ar_tracker_set_imu(t, &ic) == AR_OK, "turn: set_imu");
+  }
+  auto r = result();
+  TurnRun out;
+  const int frames = 160;
+  const double dt = 0.05;
+  auto cam_at = [](double s) {  // s: seconds
+    const double turn = s < 3 ? 0 : 0.55 * std::sin((s - 3) * 2.6);  // up to 82°/s
+    return Cam{{0.0 + 0.04 * s, 1.0, 0.6 + 0.01 * s}, 0.05 * std::sin(s) + turn, -0.95};
+  };
+  auto Rwd = [&](double s, double R[9]) {  // map <- CV camera (= device)
+    double G[9];
+    rot(cam_at(s), G);
+    for (int k = 0; k < 3; k++) {
+      R[k * 3] = G[k * 3];
+      R[k * 3 + 1] = -G[k * 3 + 1];
+      R[k * 3 + 2] = -G[k * 3 + 2];
+    }
+  };
+  int64_t next_imu = 0;
+  for (int i = 0; i < frames; i++) {
+    const double s = i * dt;
+    const Cam cam = cam_at(s);
+    const int64_t ts = 1000 + static_cast<int64_t>(llround(s * 1e6));
+    if (gyro) {
+      // 200 Hz body rates from the true motion (central differences), plus a constant bias.
+      std::vector<ar_tracker_imu_sample_v1> batch;
+      for (; next_imu <= ts; next_imu += 5000) {
+        const double u = (next_imu - 1000) * 1e-6, h = 1e-4;
+        double A[9], B[9], At[9], D[9], w[3];
+        Rwd(u - h, A);
+        Rwd(u + h, B);
+        for (int a = 0; a < 3; a++)
+          for (int b2 = 0; b2 < 3; b2++) At[b2 * 3 + a] = A[a * 3 + b2];
+        for (int a = 0; a < 3; a++)
+          for (int b2 = 0; b2 < 3; b2++) D[a * 3 + b2] = At[a * 3] * B[b2] + At[a * 3 + 1] * B[3 + b2] + At[a * 3 + 2] * B[6 + b2];
+        w[0] = (D[7] - D[5]) / 2 / (2 * h);
+        w[1] = (D[2] - D[6]) / 2 / (2 * h);
+        w[2] = (D[3] - D[1]) / 2 / (2 * h);
+        batch.push_back(sample(next_imu, w[0] + 0.02, w[1] - 0.02, w[2] + 0.02));
+      }
+      if (!batch.empty()) check(push_samples(t, batch) == AR_OK, "turn: imu batch");
+    }
+    Frame fr(ts);
+    render_floor(cam, 300, 160, 120, fr);
+    std::vector<ar_tracker_marker_v1> m;
+    if (i < 40) m.push_back(seen(7, cam, 300, 160, 120));
+    auto* f = fr.with(m);
+#ifdef AR_COUNT_ALLOCS
+    g_allocs = 0;
+    g_counting = true;
+#endif
+    const ar_status st = ar_tracker_push_frame(t, f, &r);
+#ifdef AR_COUNT_ALLOCS
+    g_counting = false;
+    out.allocs += g_allocs;
+#endif
+    check(st == AR_OK, "turn frame");
+    if (r.pose_valid) {
+      out.posed++;
+      out.worst = std::fmax(out.worst, dist(r.map_from_camera.t, cam.pos));
+    }
+  }
+  ar_tracker_destroy(t);
+  return out;
+}
+
+void gyro_turn() {
+  const TurnRun a = turn_run(false), b = turn_run(true);
+  std::cout << "tracker: turn without gyro " << a.posed << "/160 posed, worst " << a.worst * 100 << " cm; with gyro "
+            << b.posed << "/160, worst " << b.worst * 100 << " cm\n";
+  check(a.posed == 160 && b.posed == 160, "gyro: pose on every frame of the turn");
+  // Today 1.51 cm without the gyroscope, 1.46 cm with it (the replays show the larger effects).
+  check(b.worst < 0.02 && b.worst <= a.worst, "gyro: the turn is tracked at least as well with the gyroscope");
+  check(b.allocs == 0, "gyro: push_frame allocated memory");
+}
+
 void no_allocation() {
 #ifdef AR_COUNT_ALLOCS
   auto c = config();
@@ -566,6 +743,8 @@ int main() {
   physical_corner_order();
   no_allocation();
   visual_odometry();
+  imu_api();
+  gyro_turn();
   std::cout << "tracker: ok\n";
   return 0;
 }

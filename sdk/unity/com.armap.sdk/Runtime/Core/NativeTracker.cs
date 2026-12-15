@@ -50,6 +50,7 @@ namespace ArMap.Sdk
         public const uint AbiVersion = 1;
         public const uint CapMarkerPose = 0x1;
         public const uint CapVisualOdometry = 0x2;
+        public const uint CapGyro = 0x4;
         public const uint PixelGray8 = 1;
         public const int StatusOk = 0, StatusInvalid = 1, StatusRange = 2;
 
@@ -101,12 +102,40 @@ namespace ArMap.Sdk
             public uint Inliers, Reserved;
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ImuConfig
+        {
+            public uint StructSize, Version;
+            public double R00, R01, R02, R10, R11, R12, R20, R21, R22; // camera_from_device, row-major
+            public long ImuMinusCameraUs;
+            public uint Flags, Reserved;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ImuSample
+        {
+            public long TimestampUs;
+            public double Gx, Gy, Gz;
+            public double Ax, Ay, Az;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct ImuBatch
+        {
+            public uint StructSize, Version, Count, Reserved;
+            public IntPtr Samples;
+        }
+
+        public const int MaxImuBatch = 256;
+
         [DllImport(Library, EntryPoint = "ar_tracker_abi_version")] public static extern uint ar_tracker_abi_version();
         [DllImport(Library, EntryPoint = "ar_tracker_capabilities")] public static extern uint ar_tracker_capabilities();
         [DllImport(Library, EntryPoint = "ar_tracker_create")] public static extern int ar_tracker_create(ref Config config, out IntPtr tracker);
         [DllImport(Library, EntryPoint = "ar_tracker_push_frame")] public static extern int ar_tracker_push_frame(TrackerHandle tracker, ref Frame frame, ref Result result);
         [DllImport(Library, EntryPoint = "ar_tracker_reset")] public static extern int ar_tracker_reset(TrackerHandle tracker);
         [DllImport(Library, EntryPoint = "ar_tracker_destroy")] public static extern void ar_tracker_destroy(IntPtr tracker);
+        [DllImport(Library, EntryPoint = "ar_tracker_set_imu")] public static extern int ar_tracker_set_imu(TrackerHandle tracker, ref ImuConfig config);
+        [DllImport(Library, EntryPoint = "ar_tracker_push_imu")] public static extern int ar_tracker_push_imu(TrackerHandle tracker, ref ImuBatch batch);
 
         private static readonly (Type type, int size, (string field, int offset)[] fields)[] Expected =
         {
@@ -120,6 +149,10 @@ namespace ArMap.Sdk
             (typeof(Result), 120, new[] { ("StructSize", 0), ("Version", 4), ("TimestampUs", 8), ("State", 16), ("Source", 20),
                 ("PoseValid", 24), ("MarkerUsed", 28), ("MapFromCamera", 32), ("ReprojRmsPx", 88), ("PositionStdM", 96),
                 ("RotationStdRad", 104), ("Inliers", 112), ("Reserved", 116) }),
+            (typeof(ImuConfig), 96, new[] { ("StructSize", 0), ("Version", 4), ("R00", 8), ("R22", 72), ("ImuMinusCameraUs", 80),
+                ("Flags", 88), ("Reserved", 92) }),
+            (typeof(ImuSample), 56, new[] { ("TimestampUs", 0), ("Gx", 8), ("Gz", 24), ("Ax", 32), ("Az", 48) }),
+            (typeof(ImuBatch), 24, new[] { ("StructSize", 0), ("Version", 4), ("Count", 8), ("Reserved", 12), ("Samples", 16) }),
         };
 
         /// <summary>
@@ -141,6 +174,18 @@ namespace ArMap.Sdk
             }
             return null;
         }
+    }
+
+    /// <summary>One IMU reading in the device frame (Android sensor axes: x right, y up, z out of the screen).</summary>
+    public readonly struct ImuReading
+    {
+        /// <summary>IMU clock, µs; strictly increasing.</summary>
+        public readonly long TimestampUs;
+        /// <summary>Angular rate, rad/s.</summary>
+        public readonly V3 Gyro;
+        /// <summary>Specific force (gravity included), m/s²; not used by the tracker yet.</summary>
+        public readonly V3 Accel;
+        public ImuReading(long timestampUs, V3 gyro, V3 accel) { TimestampUs = timestampUs; Gyro = gyro; Accel = accel; }
     }
 
     /// <summary>Owns one native tracker; Dispose is idempotent and frees it exactly once.</summary>
@@ -264,6 +309,95 @@ namespace ArMap.Sdk
                 pix.Free();
             }
         }
+
+        /// <summary>Whether the loaded library takes the gyroscope (<see cref="EnableImu"/>).</summary>
+        public static bool SupportsGyro
+        {
+            get
+            {
+                try { return (NativeTrackerAbi.ar_tracker_capabilities() & NativeTrackerAbi.CapGyro) != 0; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
+        }
+
+        /// <summary>
+        /// Rotation CV camera ← device (row-major) for the rear camera when the image is turned by
+        /// <paramref name="imageAngleDeg"/> from the phone's natural portrait (0: image +X = screen right in portrait;
+        /// 90: landscape with the top of the phone to the left; 270: to the right). Port of imu.ts cameraFromDevice.
+        /// </summary>
+        public static double[] CameraFromDevice(double imageAngleDeg)
+        {
+            double a = imageAngleDeg * Math.PI / 180;
+            double c = Math.Round(Math.Cos(a) * 1e9) / 1e9, s = Math.Round(Math.Sin(a) * 1e9) / 1e9;
+            return new[] { c, -s, 0, -s, -c, 0, 0, 0, -1 };
+        }
+
+        /// <summary>
+        /// Turn on the gyroscope input (or change its calibration); forgets buffered samples and the learnt bias.
+        /// <paramref name="imuMinusCameraUs"/>: IMU stamp minus camera stamp of the same instant (0 when both are
+        /// stamped on one clock). Throws ArgumentException for an improper rotation or an offset beyond ±1 s.
+        /// </summary>
+        public void EnableImu(double[] cameraFromDevice, long imuMinusCameraUs = 0)
+        {
+            if (_handle.IsClosed) throw new ObjectDisposedException(nameof(NativeTracker));
+            if (cameraFromDevice == null || cameraFromDevice.Length != 9) throw new ArgumentException("cameraFromDevice needs 9 numbers");
+            var r = cameraFromDevice;
+            var c = new NativeTrackerAbi.ImuConfig
+            {
+                StructSize = (uint)Marshal.SizeOf<NativeTrackerAbi.ImuConfig>(),
+                Version = 1,
+                R00 = r[0], R01 = r[1], R02 = r[2], R10 = r[3], R11 = r[4], R12 = r[5], R20 = r[6], R21 = r[7], R22 = r[8],
+                ImuMinusCameraUs = imuMinusCameraUs,
+            };
+            int s = NativeTrackerAbi.ar_tracker_set_imu(_handle, ref c);
+            if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_set_imu");
+            ImuEnabled = true;
+        }
+
+        public bool ImuEnabled { get; private set; }
+
+        /// <summary>
+        /// Append IMU readings (any number; sent in batches of 256). Throws ArgumentException when the native side
+        /// refuses a batch (before <see cref="EnableImu"/>, out of order, non-finite, out of range): that batch and the
+        /// ones after it are not stored, the earlier ones are.
+        /// </summary>
+        public void PushImu(IReadOnlyList<ImuReading> samples)
+        {
+            if (_handle.IsClosed) throw new ObjectDisposedException(nameof(NativeTracker));
+            if (samples == null || samples.Count == 0) return;
+            if (_imu == null) _imu = new NativeTrackerAbi.ImuSample[NativeTrackerAbi.MaxImuBatch];
+            for (int start = 0; start < samples.Count; start += NativeTrackerAbi.MaxImuBatch)
+            {
+                int n = Math.Min(NativeTrackerAbi.MaxImuBatch, samples.Count - start);
+                for (int i = 0; i < n; i++)
+                {
+                    var x = samples[start + i];
+                    _imu[i] = new NativeTrackerAbi.ImuSample
+                    {
+                        TimestampUs = x.TimestampUs,
+                        Gx = x.Gyro.X, Gy = x.Gyro.Y, Gz = x.Gyro.Z,
+                        Ax = x.Accel.X, Ay = x.Accel.Y, Az = x.Accel.Z,
+                    };
+                }
+                var pin = GCHandle.Alloc(_imu, GCHandleType.Pinned);
+                try
+                {
+                    var b = new NativeTrackerAbi.ImuBatch
+                    {
+                        StructSize = (uint)Marshal.SizeOf<NativeTrackerAbi.ImuBatch>(),
+                        Version = 1,
+                        Count = (uint)n,
+                        Samples = pin.AddrOfPinnedObject(),
+                    };
+                    int s = NativeTrackerAbi.ar_tracker_push_imu(_handle, ref b);
+                    if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_push_imu");
+                }
+                finally { pin.Free(); }
+            }
+        }
+
+        private NativeTrackerAbi.ImuSample[] _imu;
 
         /// <summary>Back to Initializing; a new pose epoch: poses from before are not comparable with later ones.</summary>
         public void Reset()

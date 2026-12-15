@@ -4,7 +4,13 @@
  * detector's markers (refined corners, tracking pixels), ground truth and the TS tracker's own answer per frame.
  * The C++ tracker is then measured on exactly the same input and compared with the TS reference.
  *
- *   npm run export-frames -- --scenario walk-3m --out /tmp/walk-3m.arfr [--seconds 20] [--seed 1]
+ *   npm run export-frames -- --scenario walk-3m --out /tmp/walk-3m.arfr [--seconds 20] [--seed 1] [--imu]
+ *
+ * --imu: the synthetic IMU stream of `npm run bench -- --imu` (sim/imu.ts defaults: 60 Hz, IMU stamps 30 ms after the
+ * camera's, noise, biases) is written too, and the TS reference runs with it. The file is then ARFR2: the header adds
+ * imu {offsetMs, screenAngleDeg, cameraFromDevice[9]} and every frame, after its markers, carries the samples the
+ * tracker received before it (stamp ≤ frame time, as sim/runner.ts delivers them):
+ *   u32 nImu, nImu × (f64 tMs (IMU clock), f64[3] gyro rad/s, f64[3] accel m/s², device frame).
  *
  * Format ARFR1 (little endian):
  *   "ARFR1\n", u32 json length, JSON header {scenario, width, height, K:{fx,fy,cx,cy}, markerId, markerSizeM, fps, frames}
@@ -16,6 +22,8 @@
 import { openSync, writeSync, closeSync } from 'node:fs';
 import { runScenario } from '../sim/runner.ts';
 import { scenario, MARKER_ID, MARKER_SIZE_M } from '../sim/scenarios.ts';
+import { simulateImu, DEFAULT_SIM_IMU } from '../sim/imu.ts';
+import { cameraFromDevice, type ImuSample } from '../src/imu.ts';
 import type { MarkerInput } from '../src/tracker.ts';
 import type { Rt } from '../src/geometry.ts';
 
@@ -32,7 +40,10 @@ if (!name || !out) {
 }
 const seconds = arg('--seconds') ? Number(arg('--seconds')) : undefined;
 const seed = Number(arg('--seed', '1'));
+const useImu = args.includes('--imu');
 const sc = scenario(name);
+const imuStream: ImuSample[] = useImu ? simulateImu(sc.traj, { screenAngleDeg: 0 }) : [];
+let imuK = 0;
 
 const fd = openSync(out, 'w');
 const chunks: Buffer[] = [];
@@ -52,6 +63,7 @@ const rt = (T: Rt | null) => {
 
 const res = runScenario(sc, {
   seed,
+  imu: useImu ? {} : null,
   maxSeconds: seconds,
   // Capture what the tracker receives (grey at tracking resolution and the markers) just before process().
   tap: (gray, markers) => {
@@ -75,17 +87,32 @@ const res = runScenario(sc, {
         mk.writeDoubleLE(p.y, 68 * i + 12 + 16 * j);
       });
     });
+    const imuChunks: Buffer[] = [];
+    if (useImu) {
+      const batch: ImuSample[] = [];
+      while (imuK < imuStream.length && imuStream[imuK]!.tMs <= f.tMs) batch.push(imuStream[imuK++]!);
+      const b = Buffer.alloc(4 + batch.length * 56);
+      b.writeUInt32LE(batch.length, 0);
+      batch.forEach((x, i) => {
+        b.writeDoubleLE(x.tMs, 4 + 56 * i);
+        for (let k = 0; k < 3; k++) {
+          b.writeDoubleLE(x.gyro[k]!, 12 + 56 * i + 8 * k);
+          b.writeDoubleLE(x.accel[k]!, 36 + 56 * i + 8 * k);
+        }
+      });
+      imuChunks.push(b);
+    }
     const tail = Buffer.alloc(2);
     tail.writeUInt8(f.out.camFromMap ? 1 : 0, 0);
     tail.writeUInt8(STATE[f.out.state] ?? 3, 1);
-    chunks.push(head, mk, Buffer.from(lastGray!), tail, rt(f.out.camFromMap));
+    chunks.push(head, mk, ...imuChunks, Buffer.from(lastGray!), tail, rt(f.out.camFromMap));
     frames++;
   },
 });
-const header = JSON.stringify({ scenario: name, width: res.K.width, height: res.K.height, K: { fx: res.K.fx, fy: res.K.fy, cx: res.K.cx, cy: res.K.cy }, markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, fps: res.fps, frames });
+const header = JSON.stringify({ scenario: name, width: res.K.width, height: res.K.height, K: { fx: res.K.fx, fy: res.K.fy, cx: res.K.cx, cy: res.K.cy }, markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, fps: res.fps, frames, ...(useImu ? { imu: { offsetMs: DEFAULT_SIM_IMU.offsetMs, screenAngleDeg: 0, cameraFromDevice: cameraFromDevice(0) } } : {}) });
 const len = Buffer.alloc(4);
 len.writeUInt32LE(Buffer.byteLength(header), 0);
-writeSync(fd, Buffer.from('ARFR1\n'));
+writeSync(fd, Buffer.from(useImu ? 'ARFR2\n' : 'ARFR1\n'));
 writeSync(fd, len);
 writeSync(fd, Buffer.from(header));
 for (const c of chunks) writeSync(fd, c);

@@ -5,6 +5,7 @@
 // Phase 2: visual odometry and the map (vo.cpp) behind the same ABI.
 #include "ar_map/tracker.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstring>
@@ -16,12 +17,34 @@
 #include "vision_internal.h"
 #include "vo.h"
 
+namespace {
+constexpr uint32_t kImuRing = 1024;  // samples kept (≈ 5 s at 200 Hz)
+constexpr uint32_t kMaxImuBatch = 256;
+struct ImuS {
+  int64_t ts;
+  double w[3];
+};
+}  // namespace
+
 struct ar_tracker {
   ar_tracker_config_v1 cfg;
   bool has_last_ts;
   int64_t last_ts;
   bool ever_posed;
   ar_map_internal::Vo* vo;
+  // IMU (AR_TRACKER_CAP_GYRO).
+  bool imu_on;
+  double Rcd[9];      // camera <- device
+  int64_t imu_off_us; // IMU stamp - camera stamp
+  ImuS* ring;         // kImuRing, allocated at create
+  uint32_t ring_head, ring_n;
+  bool has_imu_ts;
+  int64_t last_imu_ts;
+  double bias[3];     // gyroscope bias, rad/s, device frame
+  // Bias learning: a confidently tracked frame some time ago (cam_from_map rotation, camera time).
+  bool has_anchor;
+  double anchor_R[9];
+  int64_t anchor_us;
 };
 
 // Layout pinned for P/Invoke. Tracker ABI 1 is for 64-bit targets only (arm64-v8a, x86_64, desktop); on other
@@ -56,6 +79,19 @@ static_assert(sizeof(ar_tracker_result_v1) == 120 && AR_OFF(ar_tracker_result_v1
                   AR_OFF(ar_tracker_result_v1, position_std_m, 96) && AR_OFF(ar_tracker_result_v1, rotation_std_rad, 104) &&
                   AR_OFF(ar_tracker_result_v1, inliers, 112) && AR_OFF(ar_tracker_result_v1, reserved, 116),
               "result layout");
+static_assert(sizeof(ar_tracker_imu_config_v1) == 96 && AR_OFF(ar_tracker_imu_config_v1, struct_size, 0) &&
+                  AR_OFF(ar_tracker_imu_config_v1, version, 4) && AR_OFF(ar_tracker_imu_config_v1, camera_from_device, 8) &&
+                  AR_OFF(ar_tracker_imu_config_v1, imu_minus_camera_us, 80) && AR_OFF(ar_tracker_imu_config_v1, flags, 88) &&
+                  AR_OFF(ar_tracker_imu_config_v1, reserved, 92),
+              "imu config layout");
+static_assert(sizeof(ar_tracker_imu_sample_v1) == 56 && AR_OFF(ar_tracker_imu_sample_v1, timestamp_us, 0) &&
+                  AR_OFF(ar_tracker_imu_sample_v1, gyro_rad_s, 8) && AR_OFF(ar_tracker_imu_sample_v1, accel_m_s2, 32),
+              "imu sample layout");
+static_assert(sizeof(void*) != 8 ||
+                  (sizeof(ar_tracker_imu_batch_v1) == 24 && AR_OFF(ar_tracker_imu_batch_v1, struct_size, 0) &&
+                   AR_OFF(ar_tracker_imu_batch_v1, version, 4) && AR_OFF(ar_tracker_imu_batch_v1, count, 8) &&
+                   AR_OFF(ar_tracker_imu_batch_v1, reserved, 12) && AR_OFF(ar_tracker_imu_batch_v1, samples, 16)),
+              "imu batch layout");
 #undef AR_OFF
 
 namespace {
@@ -99,6 +135,172 @@ bool valid_frame(const ar_tracker* t, const ar_tracker_frame_v1* f) {
     if (f->markers[i].reserved != 0 || f->markers[i].id < 0 || f->markers[i].id > kMaxMarkerId) return false;
     for (double v : f->markers[i].corners)
       if (!finite(v)) return false;
+  }
+  return true;
+}
+
+// ---- IMU helpers
+
+void m3_mul(const double* A, const double* B, double* C) {
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) C[r * 3 + c] = A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c];
+}
+void m3_t(const double* A, double* B) {
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) B[c * 3 + r] = A[r * 3 + c];
+}
+void exp_so3(const double* w, double* R) {  // Rodrigues
+  const double th = std::sqrt(w[0] * w[0] + w[1] * w[1] + w[2] * w[2]);
+  const double a = th < 1e-9 ? 1 - th * th / 6 : std::sin(th) / th;
+  const double b = th < 1e-9 ? 0.5 - th * th / 24 : (1 - std::cos(th)) / (th * th);
+  const double K[9] = {0, -w[2], w[1], w[2], 0, -w[0], -w[1], w[0], 0};
+  double K2[9];
+  m3_mul(K, K, K2);
+  for (int i = 0; i < 9; i++) R[i] = (i % 4 == 0 ? 1.0 : 0.0) + a * K[i] + b * K2[i];
+}
+void log_so3(const double* R, double* w) {
+  const double c = std::max(-1.0, std::min(1.0, (R[0] + R[4] + R[8] - 1) / 2));
+  const double th = std::acos(c);
+  const double f = th < 1e-6 ? 0.5 : th / (2 * std::sin(th));
+  w[0] = f * (R[7] - R[5]);
+  w[1] = f * (R[2] - R[6]);
+  w[2] = f * (R[3] - R[1]);
+}
+bool proper_rotation(const double* R) {
+  for (int i = 0; i < 9; i++)
+    if (!finite(R[i])) return false;
+  double RRt[9], Rt[9];
+  m3_t(R, Rt);
+  m3_mul(R, Rt, RRt);
+  for (int i = 0; i < 9; i++)
+    if (std::fabs(RRt[i] - (i % 4 == 0 ? 1.0 : 0.0)) > 1e-6) return false;
+  const double det = R[0] * (R[4] * R[8] - R[5] * R[7]) - R[1] * (R[3] * R[8] - R[5] * R[6]) + R[2] * (R[3] * R[7] - R[4] * R[6]);
+  return std::fabs(det - 1) < 1e-6;
+}
+
+const ImuS& ring_at(const ar_tracker* t, uint32_t k) {  // k-th oldest sample
+  return t->ring[(t->ring_head + kImuRing - t->ring_n + k) % kImuRing];
+}
+
+// Gyroscope rate at IMU time ts: linear between samples, held beyond the ends (ImuBuffer.gyroAt).
+void gyro_at(const ar_tracker* t, int64_t ts, uint32_t* hint, double* w) {
+  uint32_t k = *hint;
+  while (k + 1 < t->ring_n && ring_at(t, k + 1).ts <= ts) k++;
+  *hint = k;
+  const ImuS& a = ring_at(t, k);
+  if (ts <= a.ts || k + 1 >= t->ring_n) {
+    for (int i = 0; i < 3; i++) w[i] = a.w[i] - t->bias[i];
+    return;
+  }
+  const ImuS& b = ring_at(t, k + 1);
+  const double u = static_cast<double>(ts - a.ts) / static_cast<double>(b.ts - a.ts);
+  for (int i = 0; i < 3; i++) w[i] = a.w[i] * (1 - u) + b.w[i] * u - t->bias[i];
+}
+
+// Device rotation between camera times c0 < c1 (R_wd(c1) = R_wd(c0) · dRd), bias removed; midpoint rule per segment
+// between sample times (ImuBuffer.integrateGyro). False when the buffer does not cover the interval.
+bool integrate_gyro(const ar_tracker* t, int64_t c0, int64_t c1, double* dRd) {
+  if (!t->imu_on || t->ring_n < 2 || c1 <= c0) return false;
+  const int64_t t0 = c0 + t->imu_off_us, t1 = c1 + t->imu_off_us;
+  constexpr int64_t kSlackUs = 80000;  // the rate is held beyond the last sample (delivery latency), up to 80 ms
+  if (ring_at(t, 0).ts > t0 || ring_at(t, t->ring_n - 1).ts < t1 - kSlackUs) return false;
+  double R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, D[9], N[9], w[3], v[3];
+  uint32_t k = 0;
+  while (k + 1 < t->ring_n && ring_at(t, k + 1).ts <= t0) k++;
+  uint32_t hint = k;
+  int64_t a = t0;
+  uint32_t j = k + 1;
+  while (a < t1) {
+    const int64_t b = j < t->ring_n && ring_at(t, j).ts < t1 ? ring_at(t, j).ts : t1;
+    gyro_at(t, a + (b - a) / 2, &hint, w);
+    const double dt = static_cast<double>(b - a) * 1e-6;
+    for (int i = 0; i < 3; i++) v[i] = w[i] * dt;
+    exp_so3(v, D);
+    m3_mul(R, D, N);
+    std::memcpy(R, N, sizeof R);
+    a = b;
+    j++;
+  }
+  std::memcpy(dRd, R, sizeof R);
+  return true;
+}
+
+// Camera rotation from the device rotation: R_cw(c1) = Rcd · dRdᵀ · Rcdᵀ · R_cw(c0) (rotateCamByGyro).
+void camera_delta(const double* Rcd, const double* dRd, double* dRc) {
+  double dRt[9], Rdc[9], A[9];
+  m3_t(dRd, dRt);
+  m3_t(Rcd, Rdc);
+  m3_mul(Rcd, dRt, A);
+  m3_mul(A, Rdc, dRc);
+}
+
+void clear_imu_state(ar_tracker* t) {
+  t->ring_head = t->ring_n = 0;
+  t->has_imu_ts = false;
+  t->last_imu_ts = 0;
+  t->bias[0] = t->bias[1] = t->bias[2] = 0;
+  t->has_anchor = false;
+}
+
+// Bias from the visual rotation between two confidently tracked frames 0.4–1.5 s apart (TimeOffsetEstimator's
+// windows, with the offset known): the integrated gyroscope (current bias removed) against the visual rotation,
+// the remaining rate is the bias error; low-pass.
+void learn_bias(ar_tracker* t, const double* Rcw, int64_t now, bool good) {
+  if (!t->imu_on) return;
+  if (!good) {
+    t->has_anchor = false;
+    return;
+  }
+  if (!t->has_anchor || now - t->anchor_us > 1500000) {
+    std::memcpy(t->anchor_R, Rcw, sizeof t->anchor_R);
+    t->anchor_us = now;
+    t->has_anchor = true;
+    return;
+  }
+  if (now - t->anchor_us < 400000) return;
+  double dRd[9];
+  if (integrate_gyro(t, t->anchor_us, now, &dRd[0])) {
+    // Visual device rotation: dRd_vis = Rcdᵀ · R_cw0 · R_cw1ᵀ · Rcd.
+    double Rdc[9], R1t[9], A[9], B[9], vis[9], gT[9], E[9], e[3];
+    m3_t(t->Rcd, Rdc);
+    m3_t(Rcw, R1t);
+    m3_mul(Rdc, t->anchor_R, A);
+    m3_mul(A, R1t, B);
+    m3_mul(B, t->Rcd, vis);
+    m3_t(dRd, gT);
+    m3_mul(gT, vis, E);
+    log_so3(E, e);
+    const double dt = static_cast<double>(now - t->anchor_us) * 1e-6;
+    // gyro = exp((w + δ) dt) with δ the bias still in the readings: gᵀ·vis ≈ exp(−δ dt).
+    constexpr double kGain = 0.15;
+    for (int i = 0; i < 3; i++) t->bias[i] += kGain * (-e[i] / dt);
+  }
+  std::memcpy(t->anchor_R, Rcw, sizeof t->anchor_R);
+  t->anchor_us = now;
+}
+
+bool valid_imu_config(const ar_tracker_imu_config_v1* c) {
+  return c && c->struct_size == sizeof(ar_tracker_imu_config_v1) && c->version == 1 && c->flags == 0 && c->reserved == 0 &&
+         proper_rotation(c->camera_from_device) && c->imu_minus_camera_us >= -1000000 && c->imu_minus_camera_us <= 1000000;
+}
+
+bool valid_imu_batch(const ar_tracker* t, const ar_tracker_imu_batch_v1* b) {
+  if (!b || b->struct_size != sizeof(ar_tracker_imu_batch_v1) || b->version != 1 || b->reserved != 0) return false;
+  if (b->count < 1 || b->count > kMaxImuBatch || !b->samples) return false;
+  bool has = t->has_imu_ts;
+  int64_t last = t->last_imu_ts;
+  for (uint32_t i = 0; i < b->count; i++) {
+    const ar_tracker_imu_sample_v1& x = b->samples[i];
+    if (has && x.timestamp_us <= last) return false;
+    double w2 = 0, a2 = 0;
+    for (int k = 0; k < 3; k++) {
+      if (!finite(x.gyro_rad_s[k]) || !finite(x.accel_m_s2[k])) return false;
+      w2 += x.gyro_rad_s[k] * x.gyro_rad_s[k];
+      a2 += x.accel_m_s2[k] * x.accel_m_s2[k];
+    }
+    if (w2 > 50.0 * 50.0 || a2 > 500.0 * 500.0) return false;
+    has = true;
+    last = x.timestamp_us;
   }
   return true;
 }
@@ -304,7 +506,9 @@ extern "C" {
 
 uint32_t ar_tracker_abi_version(void) { return AR_TRACKER_ABI_VERSION; }
 
-uint32_t ar_tracker_capabilities(void) { return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY; }
+uint32_t ar_tracker_capabilities(void) {
+  return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO;
+}
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out) {
   if (!out || !valid_config(config)) return AR_INVALID;
@@ -316,10 +520,15 @@ ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out
   t->last_ts = 0;
   t->ever_posed = false;
   t->vo = ar_map_internal::vo_create(config->max_width, config->max_height, config->marker_size_m);
-  if (!t->vo) {
+  t->ring = new (std::nothrow) ImuS[kImuRing];
+  if (!t->vo || !t->ring) {
+    ar_map_internal::vo_destroy(t->vo);
+    delete[] t->ring;
     delete t;
     return AR_RANGE;
   }
+  t->imu_on = false;
+  clear_imu_state(t);
   *out = t;
   return AR_OK;
 }
@@ -357,6 +566,14 @@ ar_status ar_tracker_push_frame(ar_tracker* t, const ar_tracker_frame_v1* f, ar_
   vf.K[1] = f->fy;
   vf.K[2] = f->cx;
   vf.K[3] = f->cy;
+  vf.has_gyro = false;
+  if (t->imu_on && t->has_last_ts) {
+    double dRd[9];
+    if (integrate_gyro(t, t->last_ts, f->timestamp_us, dRd)) {
+      camera_delta(t->Rcd, dRd, vf.gyro_dR);
+      vf.has_gyro = true;
+    }
+  }
   ar_map_internal::VoResult vr;
   ar_map_internal::vo_step(t->vo, vf, &vr);
 
@@ -395,6 +612,9 @@ ar_status ar_tracker_push_frame(ar_tracker* t, const ar_tracker_frame_v1* f, ar_
   t->has_last_ts = true;
   t->last_ts = f->timestamp_us;
   if (posed) t->ever_posed = true;
+  // Only confident map tracking teaches the bias (a marker-only pose jitters more than the bias rotates).
+  learn_bias(t, vr.T, f->timestamp_us,
+             posed && r.state == AR_TRACK_TRACKING && r.source != AR_POSE_MARKER && r.source != AR_POSE_RELOC && r.inliers >= 40);
   *out = r;
   return AR_OK;
 }
@@ -405,12 +625,38 @@ ar_status ar_tracker_reset(ar_tracker* t) {
   t->last_ts = 0;
   t->ever_posed = false;
   ar_map_internal::vo_reset(t->vo);
+  clear_imu_state(t);
+  return AR_OK;
+}
+
+ar_status ar_tracker_set_imu(ar_tracker* t, const ar_tracker_imu_config_v1* c) {
+  if (!t || !valid_imu_config(c)) return AR_INVALID;
+  std::memcpy(t->Rcd, c->camera_from_device, sizeof t->Rcd);
+  t->imu_off_us = c->imu_minus_camera_us;
+  t->imu_on = true;
+  clear_imu_state(t);
+  return AR_OK;
+}
+
+ar_status ar_tracker_push_imu(ar_tracker* t, const ar_tracker_imu_batch_v1* b) {
+  if (!t || !t->imu_on || !valid_imu_batch(t, b)) return AR_INVALID;
+  for (uint32_t i = 0; i < b->count; i++) {
+    const ar_tracker_imu_sample_v1& x = b->samples[i];
+    ImuS& s = t->ring[t->ring_head];
+    s.ts = x.timestamp_us;
+    std::memcpy(s.w, x.gyro_rad_s, sizeof s.w);
+    t->ring_head = (t->ring_head + 1) % kImuRing;
+    if (t->ring_n < kImuRing) t->ring_n++;
+  }
+  t->has_imu_ts = true;
+  t->last_imu_ts = b->samples[b->count - 1].timestamp_us;
   return AR_OK;
 }
 
 void ar_tracker_destroy(ar_tracker* t) {
   if (!t) return;
   ar_map_internal::vo_destroy(t->vo);
+  delete[] t->ring;
   delete t;
 }
 

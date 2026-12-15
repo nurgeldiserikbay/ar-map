@@ -4,7 +4,8 @@
 // patch, pose from the tracked map points (robust Gauss–Newton from a constant-velocity prediction), marker fusion
 // with the drift gates, two-view triangulation of new points and their ray-accumulator refinement, local bundle
 // adjustment over a keyframe window, relocalisation by brief256-v1 descriptors when lost. Not ported yet: RANSAC
-// re-initialisation of a tracked pose, IMU, loop closure, smoothing.
+// re-initialisation of a tracked pose, accelerometer / tightly coupled IMU, loop closure, smoothing. The
+// gyroscope, when given, only replaces the rotation of the constant-velocity prediction.
 //
 // Every buffer is allocated in vo_create for the configured maximum frame size; vo_step allocates nothing and
 // cannot fail.
@@ -36,6 +37,10 @@ struct VoFrame {
   VoMarker cands[kVoMaxCands];
   uint32_t n_cands;
   bool duplicate;
+  // Gyroscope (optional): the camera rotation since the previous frame given to vo_step, as
+  // R_cam_from_map(this frame) = gyro_dR · R_cam_from_map(previous frame). Bias already removed.
+  bool has_gyro;
+  double gyro_dR[9];
 };
 
 enum VoState { kVoNone = 0, kVoTracking = 1, kVoLimited = 2 };

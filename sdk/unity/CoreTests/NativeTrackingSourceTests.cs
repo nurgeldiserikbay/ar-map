@@ -114,6 +114,76 @@ namespace ArMap.Sdk.CoreTests
             Assert.That(worst, Is.LessThan(0.03));
         }
 
+        /// <summary>Body rate of the graphics camera (= the device frame for CameraFromDevice(0)), rad/s.</summary>
+        private static V3 BodyRate(Func<double, double> yawAt, double pitch, double t)
+        {
+            const double h = 1e-4;
+            var A = Rot(yawAt(t - h), pitch);
+            var B = Rot(yawAt(t + h), pitch);
+            var D = new double[9];  // Aᵀ B
+            for (int r = 0; r < 3; r++)
+                for (int c = 0; c < 3; c++)
+                    D[r * 3 + c] = A[r] * B[c] + A[3 + r] * B[3 + c] + A[6 + r] * B[6 + c];
+            return new V3((D[7] - D[5]) / (4 * h), (D[2] - D[6]) / (4 * h), (D[3] - D[1]) / (4 * h));
+        }
+
+        /// <summary>The gyroscope path end to end (plumbing, bias learning); the accuracy gain is measured on the replays.</summary>
+        [Test]
+        public void GyroscopeAidedTurn()
+        {
+            Assert.That(NativeTracker.SupportsGyro, Is.True);
+            using var src = new NativeTrackingSource(MarkerId, Size, W, H);
+            src.EnableImu(NativeTracker.CameraFromDevice(0));
+            const double pitch = -1.0;
+            Func<double, double> yawAt = t => 0.1 + (t < 2 ? 0 : 0.35 * Math.Sin((t - 2) * 2.5));
+            double worst = 0;
+            long nextImuUs = 0;
+            var batch = new System.Collections.Generic.List<ImuReading>();
+            for (int i = 0; i < 90; i++)
+            {
+                double ts = i * 0.05;
+                // 200 Hz gyroscope with a constant bias the tracker learns on its own; stamped on the frame clock.
+                batch.Clear();
+                for (; nextImuUs <= (long)Math.Round(ts * 1e6); nextImuUs += 5000)
+                {
+                    var w = BodyRate(yawAt, pitch, nextImuUs * 1e-6);
+                    batch.Add(new ImuReading(nextImuUs, new V3(w.X + 0.01, w.Y - 0.01, w.Z + 0.01), new V3(0, 9.81, 0)));
+                }
+                src.PushImu(batch);
+                double tw = Math.Max(0, i - 20) / 70.0;
+                var cam = new V3(0.6 * tw, 0.9, 0.55 + 0.05 * Math.Sin(i * 0.2));
+                src.Step(ts * 1000, Render(cam, yawAt(ts), pitch, i < 30), W, H, K);
+                var r = src.Last;
+                Assert.That(r.HasPose, Is.True, $"frame {i}: {r.State}");
+                worst = Math.Max(worst, (r.MapFromCamera.T - cam).Length);
+            }
+            TestContext.WriteLine($"gyro turn: worst camera position error {worst * 100:F2} cm");
+            Assert.That(worst, Is.LessThan(0.03));
+        }
+
+        [Test]
+        public void ImuInputIsChecked()
+        {
+            using var src = new NativeTrackingSource(MarkerId, Size, W, H);
+            var one = new[] { new ImuReading(100, new V3(0, 0, 0), new V3(0, 9.81, 0)) };
+            Assert.Throws<ArgumentException>(() => src.PushImu(one), "before EnableImu");
+            var reflection = NativeTracker.CameraFromDevice(0);
+            reflection[8] = 1;
+            Assert.Throws<ArgumentException>(() => src.EnableImu(reflection), "improper rotation");
+            Assert.Throws<ArgumentException>(() => src.EnableImu(NativeTracker.CameraFromDevice(0), 2_000_000), "offset beyond 1 s");
+            src.EnableImu(NativeTracker.CameraFromDevice(90));
+            Assert.That(src.Tracker.ImuEnabled, Is.True);
+            src.PushImu(one);
+            Assert.Throws<ArgumentException>(() => src.PushImu(one), "repeated timestamp");
+            Assert.Throws<ArgumentException>(() => src.PushImu(new[] { new ImuReading(200, new V3(double.NaN, 0, 0), new V3(0, 0, 0)) }), "NaN");
+            // More than one native batch.
+            var many = new ImuReading[600];
+            for (int i = 0; i < many.Length; i++) many[i] = new ImuReading(1000 + i * 1000, new V3(0, 0, 0.1), new V3(0, 9.81, 0));
+            src.PushImu(many);
+            var r90 = NativeTracker.CameraFromDevice(90);
+            Assert.That(r90, Is.EqualTo(new double[] { 0, -1, 0, -1, 0, 0, 0, 0, -1 }));
+        }
+
         [Test]
         public void DetectorRunsEveryNthFrameOnlyWhileTheMapCarries()
         {

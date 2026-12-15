@@ -29,6 +29,10 @@ namespace ArMap.Sdk.Unity
         public int requestedWidth = 640, requestedHeight = 480;
         [Tooltip("While the map carries the pose, run the marker detector only on every n-th frame.")]
         [Min(1)] public int detectEvery = 3;
+        [Tooltip("Feed the phone gyroscope to the tracker (better through fast turns). Experimental: the axes and the image angle below are not yet checked on a phone.")]
+        public bool useGyro;
+        [Tooltip("Angle of the tracked image from the phone's natural portrait, degrees (0, 90, 180, 270), as screen.orientation.angle in the web SDK.")]
+        public int gyroImageAngleDeg;
         [Tooltip("The scene camera: moved to the tracked pose.")]
         public Camera targetCamera;
         [Tooltip("Content root to bind automatically on Start (optional).")]
@@ -71,6 +75,12 @@ namespace ArMap.Sdk.Unity
             try
             {
                 Source = new NativeTrackingSource(markerId, markerSizeM, _maxW, _maxH) { DetectEvery = detectEvery };
+                if (useGyro && SystemInfo.supportsGyroscope && NativeTracker.SupportsGyro)
+                {
+                    Input.gyro.enabled = true;
+                    // Both clocks are this script's (samples and frames are stamped in Update): offset 0.
+                    Source.EnableImu(NativeTracker.CameraFromDevice(gyroImageAngleDeg));
+                }
             }
             catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is DllNotFoundException)
             {
@@ -100,6 +110,7 @@ namespace ArMap.Sdk.Unity
         {
             if (Session == null) return;
             double now = NowMs();
+            PushGyro(now);
             if (Texture != null && Texture.isPlaying && Texture.didUpdateThisFrame && Texture.width > 16)
             {
                 int n = Texture.width * Texture.height;
@@ -109,6 +120,23 @@ namespace ArMap.Sdk.Unity
             }
             else Session.Tick(now);
             if (contentRoot == null || !contentRoot.pumpSession) Session.Pump();
+        }
+
+        private readonly ImuReading[] _gyro = new ImuReading[1];
+
+        /// <summary>
+        /// One gyroscope reading per Update, in the device frame. Assumes Input.gyro.rotationRateUnbiased comes in the
+        /// sensor's own right-handed axes (x right, y up, z out of the screen in portrait), as the tracker expects; not
+        /// yet checked on a phone, hence <see cref="useGyro"/> is off by default.
+        /// </summary>
+        private void PushGyro(double nowMs)
+        {
+            if (Source == null || !Source.Tracker.ImuEnabled || !Input.gyro.enabled) return;
+            var w = Input.gyro.rotationRateUnbiased;
+            var a = Input.acceleration * 9.80665f;
+            _gyro[0] = new ImuReading((long)Math.Round(nowMs * 1000), new V3(w.x, w.y, w.z), new V3(a.x, a.y, a.z));
+            try { Source.PushImu(_gyro); }
+            catch (ArgumentException) { }  // a non-finite or out-of-range reading: skipped
         }
 
         /// <summary>

@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Text;
 
 namespace ArMap.Sdk
 {
@@ -75,13 +74,14 @@ namespace ArMap.Sdk
         };
 
         private static string[] _codeBits;
-        private static Dictionary<string, int> _codeIndex;
+        // Code value → index; for a repeated value the last index wins, as in js-aruco2's lookup object.
+        private static Dictionary<long, int> _codeIndex;
 
         /// <summary>Marker count of the dictionary.</summary>
         public static int Count => Codes.Length;
 
         private readonly int _tau;
-        private int[] _grey = new int[0], _thres = new int[0], _binary = new int[0];
+        private int[] _grey = new int[0], _blur = new int[0], _ring = new int[0], _sums = new int[0], _binary = new int[0];
         private readonly int[] _warp = new int[WarpSize * WarpSize];
         // Contour points of all contours in one growing buffer (no allocation per contour).
         private Pt[] _pts = new Pt[4096];
@@ -110,11 +110,11 @@ namespace ArMap.Sdk
         {
             if (_codeIndex != null) return;
             var bits = new string[Codes.Length];
-            var idx = new Dictionary<string, int>(Codes.Length);
+            var idx = new Dictionary<long, int>(Codes.Length);
             for (int i = 0; i < Codes.Length; i++)
             {
                 bits[i] = Convert.ToString(Codes[i], 2).PadLeft(NBits, '0');
-                idx[bits[i]] = i;
+                idx[Codes[i]] = i;
             }
             _codeBits = bits;
             _codeIndex = idx;
@@ -157,15 +157,16 @@ namespace ArMap.Sdk
         private void Ensure(int n, int width, int height)
         {
             if (width < 3 || height < 3) throw new ArgumentException("image too small");
-            if (_grey.Length != n) { _grey = new int[n]; _thres = new int[n]; }
+            if (_grey.Length != n) { _grey = new int[n]; _blur = new int[n]; }
+            if (_sums.Length != width) { _sums = new int[width]; _ring = new int[width * RingRows]; }
             int nb = (width + 2) * (height + 2);
             if (_binary.Length != nb) _binary = new int[nb];
         }
 
         private List<ArucoMarker> Run(int width, int height)
         {
-            AdaptiveThreshold(_grey, _thres, width, height, 2, 7);
-            FindContours(_thres, width, height, _binary);
+            ThresholdBinary(_grey, _blur, _ring, _sums, width, height, _binary);
+            FindContours(width, height, _binary);
             var candidates = FindCandidates(width * 0.01, 0.05, 10);
             ClockwiseCorners(candidates);
             candidates = NotTooNear(candidates, 10);
@@ -186,33 +187,34 @@ namespace ArMap.Sdk
         private static readonly int[] BlurMult = { 1, 171, 205, 293, 57, 373, 79, 137, 241, 27, 391, 357, 41, 19, 283, 265 };
         private static readonly int[] BlurShift = { 0, 9, 10, 11, 9, 12, 10, 11, 12, 9, 13, 13, 10, 9, 13, 13 };
 
-        private static void AdaptiveThreshold(int[] src, int[] dst, int width, int height, int kernelSize, int threshold)
-        {
-            StackBoxBlur(src, dst, width, height, kernelSize);
-            for (int i = 0; i < src.Length; i++) dst[i] = src[i] - dst[i] <= -threshold ? 255 : 0;
-        }
+        private const int BlurKernel = 2, ThresholdC = 7, RingRows = BlurKernel + BlurKernel + 1;
 
-        private static void StackBoxBlur(int[] src, int[] dst, int width, int height, int kernelSize)
+        /// <summary>
+        /// js-aruco2 adaptiveThreshold(kernel 2, threshold 7) + binaryBorder in one pass, with the same integer
+        /// results. The vertical box-blur pass runs row by row (a ring of rows per column instead of a column
+        /// walk), which keeps memory access sequential. <paramref name="binary"/> is (width+2)×(height+2):
+        /// 1 where the pixel is darker than its blurred neighbourhood by at least the threshold, 0 elsewhere
+        /// and on the border.
+        /// </summary>
+        internal static void ThresholdBinary(int[] src, int[] blur, int[] ring, int[] sums, int width, int height, int[] binary)
         {
-            int heightMinus1 = height - 1, widthMinus1 = width - 1;
-            int size = kernelSize + kernelSize + 1, radius = kernelSize + 1;
-            int mult = BlurMult[kernelSize], shift = BlurShift[kernelSize];
-            var stack = new int[size];
-            int pos = 0, s, sum, p, color, start;
+            const int size = RingRows, radius = BlurKernel + 1;
+            int mult = BlurMult[BlurKernel], shift = BlurShift[BlurKernel];
+            int widthMinus1 = width - 1, heightMinus1 = height - 1;
+            Span<int> stack = stackalloc int[size];
 
+            // Horizontal pass, as StackBoxBlur in cv.js.
+            int pos = 0;
             for (int y = 0; y < height; ++y)
             {
-                start = pos;
-                color = src[pos];
-                sum = radius * color;
-                s = 0;
+                int start = pos, color = src[pos], sum = radius * color, s = 0;
                 for (int i = 0; i < radius; ++i) { stack[s] = color; if (++s == size) s = 0; }
                 for (int i = 1; i < radius; ++i) { stack[s] = src[pos + i]; sum += stack[s]; if (++s == size) s = 0; }
                 s = 0;
                 for (int x = 0; x < width; ++x)
                 {
-                    dst[pos++] = (int)((uint)(sum * mult) >> shift);
-                    p = x + radius;
+                    blur[pos++] = (int)((uint)(sum * mult) >> shift);
+                    int p = x + radius;
                     p = start + (p < widthMinus1 ? p : widthMinus1);
                     sum -= stack[s] - src[p];
                     stack[s] = src[p];
@@ -220,33 +222,43 @@ namespace ArMap.Sdk
                 }
             }
 
+            // Vertical pass: every column keeps its own stack in ring[s * width + x]; all columns step together.
             for (int x = 0; x < width; ++x)
             {
-                pos = x;
-                start = pos + width;
-                color = dst[pos];
-                sum = radius * color;
-                s = 0;
-                for (int i = 0; i < radius; ++i) { stack[s] = color; if (++s == size) s = 0; }
-                for (int i = 1; i < radius; ++i) { stack[s] = dst[start]; sum += stack[s]; if (++s == size) s = 0; start += width; }
-                s = 0;
-                for (int y = 0; y < height; ++y)
-                {
-                    dst[pos] = (int)((uint)(sum * mult) >> shift);
-                    p = y + radius;
-                    p = x + (p < heightMinus1 ? p : heightMinus1) * width;
-                    sum -= stack[s] - dst[p];
-                    stack[s] = dst[p];
-                    if (++s == size) s = 0;
-                    pos += width;
-                }
+                int color = blur[x], sum = radius * color, s = 0, row = width;
+                for (int i = 0; i < radius; ++i) { ring[s * width + x] = color; if (++s == size) s = 0; }
+                for (int i = 1; i < radius; ++i) { int v = blur[row + x]; ring[s * width + x] = v; sum += v; if (++s == size) s = 0; row += width; }
+                sums[x] = sum;
             }
+
+            int w2 = width + 2, pd = 0;
+            for (int j = 0; j < w2; ++j) binary[pd++] = 0;
+            int sr = 0;
+            for (int y = 0; y < height; ++y)
+            {
+                int rowStart = y * width, slot = sr * width;
+                int p = y + radius;
+                int ahead = (p < heightMinus1 ? p : heightMinus1) * width;
+                binary[pd++] = 0;
+                for (int x = 0; x < width; ++x)
+                {
+                    int sum = sums[x];
+                    int b = (int)((uint)(sum * mult) >> shift);
+                    binary[pd++] = src[rowStart + x] - b <= -ThresholdC ? 1 : 0;
+                    int v = blur[ahead + x];
+                    sums[x] = sum - (ring[slot + x] - v);
+                    ring[slot + x] = v;
+                }
+                binary[pd++] = 0;
+                if (++sr == size) sr = 0;
+            }
+            for (int j = 0; j < w2; ++j) binary[pd++] = 0;
         }
 
         private static int Otsu(int[] src)
         {
             int len = src.Length;
-            var hist = new int[256];
+            Span<int> hist = stackalloc int[256];
             for (int i = 0; i < len; ++i) hist[src[i]]++;
             double sum = 0, sumB = 0, wB = 0, wF, max = 0, mu, between;
             int threshold = 0;
@@ -271,20 +283,11 @@ namespace ArMap.Sdk
 
         private static readonly int[,] Neighborhood = { { 1, 0 }, { 1, -1 }, { 0, -1 }, { -1, -1 }, { -1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } };
 
-        private void FindContours(int[] img, int width, int height, int[] src)
+        /// <summary>cv.js findContours on a bordered binary image from <see cref="ThresholdBinary"/>.</summary>
+        private void FindContours(int width, int height, int[] src)
         {
-            // binaryBorder
-            int pd = 0, ps = 0;
-            for (int j = -2; j < width; ++j) src[pd++] = 0;
-            for (int i = 0; i < height; ++i)
-            {
-                src[pd++] = 0;
-                for (int j = 0; j < width; ++j) src[pd++] = img[ps++] == 0 ? 0 : 1;
-                src[pd++] = 0;
-            }
-            for (int j = -2; j < width; ++j) src[pd++] = 0;
 
-            var deltas = new int[16];
+            Span<int> deltas = stackalloc int[16];
             for (int i = 0; i < 8; i++) deltas[i] = deltas[i + 8] = Neighborhood[i, 0] + Neighborhood[i, 1] * (width + 2);
 
             _ptCount = 0;
@@ -312,7 +315,7 @@ namespace ArMap.Sdk
             }
         }
 
-        private void BorderFollowing(int[] src, int pos, int nbd, int px, int py, bool hole, int[] deltas)
+        private void BorderFollowing(int[] src, int pos, int nbd, int px, int py, bool hole, Span<int> deltas)
         {
             int pos1 = 0, pos3, pos4, s, sEnd;
             s = sEnd = hole ? 0 : 4;
@@ -545,7 +548,8 @@ namespace ArMap.Sdk
 
         private static void Warp(int[] src, int width, int height, int[] dst, Pt[] q, int warpSize)
         {
-            var m = PerspectiveTransform(q, warpSize - 1);
+            Span<double> m = stackalloc double[9];
+            PerspectiveTransform(q, warpSize - 1, m);
             double r = m[8], s = m[2], t = m[5];
             int pos = 0;
             long len = src.Length;
@@ -561,15 +565,17 @@ namespace ArMap.Sdk
                     v += m[0];
                     w += m[3];
                     double x = v / u, y = w / u;
-                    double sx1 = JsU32(x);
+                    // Fast paths give the same numbers as the JavaScript conversions for ordinary values.
+                    double sx1 = x >= 0 && x < 4294967296.0 ? Math.Truncate(x) : JsU32(x);
                     double sx2 = sx1 == width - 1 ? sx1 : sx1 + 1;
                     double dx1 = x - sx1, dx2 = 1.0 - dx1;
-                    double sy1 = JsU32(y);
+                    double sy1 = y >= 0 && y < 4294967296.0 ? Math.Truncate(y) : JsU32(y);
                     double sy2 = sy1 == height - 1 ? sy1 : sy1 + 1;
                     double dy1 = y - sy1, dy2 = 1.0 - dy1;
                     double p1 = sy1 * width, p3 = sy2 * width;
-                    dst[pos++] = JsByte(dy2 * (dx2 * At(src, len, p1 + sx1) + dx1 * At(src, len, p1 + sx2)) +
-                                        dy1 * (dx2 * At(src, len, p3 + sx1) + dx1 * At(src, len, p3 + sx2)));
+                    double val = dy2 * (dx2 * At(src, len, p1 + sx1) + dx1 * At(src, len, p1 + sx2)) +
+                                 dy1 * (dx2 * At(src, len, p3 + sx1) + dx1 * At(src, len, p3 + sx2));
+                    dst[pos++] = val >= 0 && val < 2147483648.0 ? (int)val & 0xff : JsByte(val);
                 }
             }
         }
@@ -577,9 +583,8 @@ namespace ArMap.Sdk
         /// <summary>Array read with JavaScript semantics: outside the array → NaN (undefined in arithmetic).</summary>
         private static double At(int[] a, long len, double index) => index >= 0 && index < len ? a[(long)index] : double.NaN;
 
-        private static double[] PerspectiveTransform(Pt[] src, double size)
+        private static void PerspectiveTransform(Pt[] src, double size, Span<double> sq)
         {
-            var sq = new double[9];
             double px = src[0].X - src[1].X + src[2].X - src[3].X;
             double py = src[0].Y - src[1].Y + src[2].Y - src[3].Y;
             if (px == 0 && py == 0)
@@ -609,7 +614,6 @@ namespace ArMap.Sdk
                 sq[5] = src[0].Y;
             }
             sq[0] /= size; sq[1] /= size; sq[3] /= size; sq[4] /= size; sq[6] /= size; sq[7] /= size;
-            return sq;
         }
 
         private static int CountNonZero(int[] src, int stride, int x0, int y0, int w, int h)
@@ -633,21 +637,21 @@ namespace ArMap.Sdk
                     if (CountNonZero(img, imgWidth, j * width, i * width, width, width) > minZero) return null;
             }
             const int n = MarkSize - 2;
-            var bits = new int[n, n];
+            var bits = _bits;
             for (int i = 0; i < n; ++i)
                 for (int j = 0; j < n; ++j)
-                    bits[i, j] = CountNonZero(img, imgWidth, (j + 1) * width, (i + 1) * width, width, width) > minZero ? 1 : 0;
+                    bits[i * n + j] = CountNonZero(img, imgWidth, (j + 1) * width, (i + 1) * width, width, width) > minZero ? 1 : 0;
 
             int foundId = -1, foundDist = int.MaxValue, rot = 0;
-            var cur = bits;
             for (int i = 0; i < 4; i++)
             {
-                if (Find(cur, out int id, out int d) && (foundId < 0 || d < foundDist))
+                if (Find(Pack(bits), out int id, out int d) && (foundId < 0 || d < foundDist))
                 {
                     foundId = id; foundDist = d; rot = i;
                     if (d == 0) break;
                 }
-                cur = Rotate(cur);
+                Rotate(bits, _rot);
+                Array.Copy(_rot, bits, bits.Length);
             }
             if (foundId < 0) return null;
             var corners = new Px[4];
@@ -656,31 +660,44 @@ namespace ArMap.Sdk
             return new ArucoMarker(foundId, corners, foundDist);
         }
 
-        private static int[,] Rotate(int[,] src)
+        private const int Inner = MarkSize - 2;
+        private readonly int[] _bits = new int[Inner * Inner], _rot = new int[Inner * Inner];
+
+        /// <summary>dst = src turned as js-aruco2 rotate(): dst[i][j] = src[n-j-1][i].</summary>
+        private static void Rotate(int[] src, int[] dst)
         {
-            int n = src.GetLength(0);
-            var dst = new int[n, n];
+            const int n = Inner;
             for (int i = 0; i < n; ++i)
                 for (int j = 0; j < n; ++j)
-                    dst[i, j] = src[n - j - 1, i];
-            return dst;
+                    dst[i * n + j] = src[(n - j - 1) * n + i];
         }
 
-        private bool Find(int[,] bits, out int id, out int distance)
+        /// <summary>Row-major bits, first bit most significant: the code value js-aruco2 compares as a string.</summary>
+        private static long Pack(int[] bits)
         {
-            var sb = new StringBuilder(NBits);
-            int n = bits.GetLength(0);
-            for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) sb.Append(bits[i, j] == 1 ? '1' : '0');
-            string val = sb.ToString();
+            long v = 0;
+            for (int k = 0; k < bits.Length; k++) v = (v << 1) | (bits[k] == 1 ? 1L : 0L);
+            return v;
+        }
+
+        private static int PopCount(long x)
+        {
+            ulong v = (ulong)x;
+            v -= (v >> 1) & 0x5555555555555555UL;
+            v = (v & 0x3333333333333333UL) + ((v >> 2) & 0x3333333333333333UL);
+            v = (v + (v >> 4)) & 0x0F0F0F0F0F0F0F0FUL;
+            return (int)((v * 0x0101010101010101UL) >> 56);
+        }
+
+        private bool Find(long val, out int id, out int distance)
+        {
             if (_codeIndex.TryGetValue(val, out id)) { distance = 0; return true; }
             id = -1;
             distance = int.MaxValue;
-            for (int i = 0; i < _codeBits.Length; i++)
+            for (int i = 0; i < Codes.Length; i++)
             {
-                string code = _codeBits[i];
-                int d = 0;
-                for (int k = 0; k < NBits; k++) if (val[k] != code[k]) d++;
-                if (d < _tau && (id < 0 || distance > d)) { id = _codeIndex[code]; distance = d; }
+                int d = PopCount(val ^ Codes[i]);
+                if (d < _tau && (id < 0 || distance > d)) { id = _codeIndex[Codes[i]]; distance = d; }
             }
             return id >= 0;
         }

@@ -83,6 +83,18 @@ namespace ArMap.Sdk
         private readonly int _tau;
         private int[] _grey = new int[0], _thres = new int[0], _binary = new int[0];
         private readonly int[] _warp = new int[WarpSize * WarpSize];
+        // Contour points of all contours in one growing buffer (no allocation per contour).
+        private Pt[] _pts = new Pt[4096];
+        private int _ptCount;
+        private readonly List<(int, int)> _segs = new List<(int, int)>();
+        private readonly List<Pt> _poly = new List<Pt>(16);
+        private readonly Stack<(int, int)> _stack = new Stack<(int, int)>();
+
+        private void AddPt(int x, int y)
+        {
+            if (_ptCount == _pts.Length) Array.Resize(ref _pts, _pts.Length * 2);
+            _pts[_ptCount++] = new Pt(x, y);
+        }
 
         /// <summary>
         /// <paramref name="maxHammingDistance"/> as in the web wrapper (default 2). As in js-aruco2 a code
@@ -153,8 +165,8 @@ namespace ArMap.Sdk
         private List<ArucoMarker> Run(int width, int height)
         {
             AdaptiveThreshold(_grey, _thres, width, height, 2, 7);
-            var contours = FindContours(_thres, width, height, _binary);
-            var candidates = FindCandidates(contours, width * 0.01, 0.05, 10);
+            FindContours(_thres, width, height, _binary);
+            var candidates = FindCandidates(width * 0.01, 0.05, 10);
             ClockwiseCorners(candidates);
             candidates = NotTooNear(candidates, 10);
             var markers = new List<ArucoMarker>();
@@ -194,8 +206,8 @@ namespace ArMap.Sdk
                 color = src[pos];
                 sum = radius * color;
                 s = 0;
-                for (int i = 0; i < radius; ++i) { stack[s] = color; s = (s + 1) % size; }
-                for (int i = 1; i < radius; ++i) { stack[s] = src[pos + i]; sum += stack[s]; s = (s + 1) % size; }
+                for (int i = 0; i < radius; ++i) { stack[s] = color; if (++s == size) s = 0; }
+                for (int i = 1; i < radius; ++i) { stack[s] = src[pos + i]; sum += stack[s]; if (++s == size) s = 0; }
                 s = 0;
                 for (int x = 0; x < width; ++x)
                 {
@@ -204,7 +216,7 @@ namespace ArMap.Sdk
                     p = start + (p < widthMinus1 ? p : widthMinus1);
                     sum -= stack[s] - src[p];
                     stack[s] = src[p];
-                    s = (s + 1) % size;
+                    if (++s == size) s = 0;
                 }
             }
 
@@ -215,8 +227,8 @@ namespace ArMap.Sdk
                 color = dst[pos];
                 sum = radius * color;
                 s = 0;
-                for (int i = 0; i < radius; ++i) { stack[s] = color; s = (s + 1) % size; }
-                for (int i = 1; i < radius; ++i) { stack[s] = dst[start]; sum += stack[s]; s = (s + 1) % size; start += width; }
+                for (int i = 0; i < radius; ++i) { stack[s] = color; if (++s == size) s = 0; }
+                for (int i = 1; i < radius; ++i) { stack[s] = dst[start]; sum += stack[s]; if (++s == size) s = 0; start += width; }
                 s = 0;
                 for (int y = 0; y < height; ++y)
                 {
@@ -225,7 +237,7 @@ namespace ArMap.Sdk
                     p = x + (p < heightMinus1 ? p : heightMinus1) * width;
                     sum -= stack[s] - dst[p];
                     stack[s] = dst[p];
-                    s = (s + 1) % size;
+                    if (++s == size) s = 0;
                     pos += width;
                 }
             }
@@ -259,7 +271,7 @@ namespace ArMap.Sdk
 
         private static readonly int[,] Neighborhood = { { 1, 0 }, { 1, -1 }, { 0, -1 }, { -1, -1 }, { -1, 0 }, { -1, 1 }, { 0, 1 }, { 1, 1 } };
 
-        private static List<List<Pt>> FindContours(int[] img, int width, int height, int[] src)
+        private void FindContours(int[] img, int width, int height, int[] src)
         {
             // binaryBorder
             int pd = 0, ps = 0;
@@ -275,7 +287,8 @@ namespace ArMap.Sdk
             var deltas = new int[16];
             for (int i = 0; i < 8; i++) deltas[i] = deltas[i + 8] = Neighborhood[i, 0] + Neighborhood[i, 1] * (width + 2);
 
-            var contours = new List<List<Pt>>();
+            _ptCount = 0;
+            _segs.Clear();
             int pos = width + 3, nbd = 1;
             for (int i = 0; i < height; ++i, pos += 2)
             {
@@ -290,17 +303,17 @@ namespace ArMap.Sdk
                         if (outer || hole)
                         {
                             ++nbd;
-                            contours.Add(BorderFollowing(src, pos, nbd, j, i, hole, deltas));
+                            int start = _ptCount;
+                            BorderFollowing(src, pos, nbd, j, i, hole, deltas);
+                            _segs.Add((start, _ptCount - start));
                         }
                     }
                 }
             }
-            return contours;
         }
 
-        private static List<Pt> BorderFollowing(int[] src, int pos, int nbd, int px, int py, bool hole, int[] deltas)
+        private void BorderFollowing(int[] src, int pos, int nbd, int px, int py, bool hole, int[] deltas)
         {
-            var contour = new List<Pt>();
             int pos1 = 0, pos3, pos4, s, sEnd;
             s = sEnd = hole ? 0 : 4;
             do
@@ -313,7 +326,7 @@ namespace ArMap.Sdk
             if (s == sEnd)
             {
                 src[pos] = -nbd;
-                contour.Add(new Pt(px, py));
+                AddPt(px, py);
             }
             else
             {
@@ -325,7 +338,7 @@ namespace ArMap.Sdk
                     s &= 7;
                     if ((uint)(s - 1) < (uint)sEnd) src[pos3] = -nbd;
                     else if (src[pos3] == 1) src[pos3] = nbd;
-                    contour.Add(new Pt(px, py));
+                    AddPt(px, py);
                     px += Neighborhood[s, 0];
                     py += Neighborhood[s, 1];
                     if (pos4 == pos && pos3 == pos1) break;
@@ -333,15 +346,15 @@ namespace ArMap.Sdk
                     s = (s + 4) & 7;
                 }
             }
-            return contour;
         }
 
-        private static List<Pt> ApproxPolyDP(List<Pt> contour, double epsilon)
+        private List<Pt> ApproxPolyDP(Pt[] buf, int off, int len, double epsilon)
         {
             int sliceStart = 0, sliceEnd = 0, rightStart = 0, rightEnd = 0;
-            var poly = new List<Pt>();
-            var stack = new Stack<(int, int)>();
-            int len = contour.Count;
+            var poly = _poly;
+            poly.Clear();
+            var stack = _stack;
+            stack.Clear();
             Pt pt, startPt = default, endPt;
             double dist, maxDist = 0, dx, dy;
             bool leEps;
@@ -352,11 +365,11 @@ namespace ArMap.Sdk
             {
                 maxDist = 0;
                 k = (k + rightStart) % len;
-                startPt = contour[k];
+                startPt = buf[off + k];
                 if (++k == len) k = 0;
                 for (int j = 1; j < len; ++j)
                 {
-                    pt = contour[k];
+                    pt = buf[off + k];
                     if (++k == len) k = 0;
                     dx = pt.X - startPt.X;
                     dy = pt.Y - startPt.Y;
@@ -383,8 +396,9 @@ namespace ArMap.Sdk
             while (stack.Count != 0)
             {
                 (sliceStart, sliceEnd) = stack.Pop();
-                endPt = contour[sliceEnd % len];
-                startPt = contour[k = sliceStart % len];
+                endPt = buf[off + sliceEnd % len];
+                k = sliceStart % len;
+                startPt = buf[off + k];
                 if (++k == len) k = 0;
                 if (sliceEnd <= sliceStart + 1)
                 {
@@ -397,7 +411,7 @@ namespace ArMap.Sdk
                     dy = endPt.Y - startPt.Y;
                     for (int i = sliceStart + 1; i < sliceEnd; ++i)
                     {
-                        pt = contour[k];
+                        pt = buf[off + k];
                         if (++k == len) k = 0;
                         dist = Math.Abs((pt.Y - startPt.Y) * dx - (pt.X - startPt.X) * dy);
                         if (dist > maxDist) { maxDist = dist; rightStart = i; }
@@ -463,14 +477,14 @@ namespace ArMap.Sdk
             return Math.Sqrt(min);
         }
 
-        private static List<Pt[]> FindCandidates(List<List<Pt>> contours, double minSize, double epsilon, double minLength)
+        private List<Pt[]> FindCandidates(double minSize, double epsilon, double minLength)
         {
             var candidates = new List<Pt[]>();
-            foreach (var contour in contours)
+            foreach (var (start, count) in _segs)
             {
-                if (contour.Count >= minSize)
+                if (count >= minSize)
                 {
-                    var poly = ApproxPolyDP(contour, contour.Count * epsilon);
+                    var poly = ApproxPolyDP(_pts, start, count, count * epsilon);
                     if (poly.Count == 4 && IsContourConvex(poly) && MinEdgeLength(poly) >= minLength)
                         candidates.Add(poly.ToArray());
                 }

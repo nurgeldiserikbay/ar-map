@@ -49,6 +49,7 @@ namespace ArMap.Sdk
 #endif
         public const uint AbiVersion = 1;
         public const uint CapMarkerPose = 0x1;
+        public const uint CapVisualOdometry = 0x2;
         public const uint PixelGray8 = 1;
         public const int StatusOk = 0, StatusInvalid = 1, StatusRange = 2;
 

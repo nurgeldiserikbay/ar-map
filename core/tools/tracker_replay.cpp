@@ -1,12 +1,13 @@
 // Replays a synthetic frame file (ARFR1, prototypes/visual-tracking `npm run export-frames`) through the native
 // tracker and compares it with ground truth and with the TypeScript tracker's answers recorded in the same file.
 //
-//   tracker_replay FILE [--json]
+//   tracker_replay FILE [--json] [--trace]
 //
 // Prints coverage (frames with a pose), position / rotation error against ground truth for the native and the TS
 // tracker, and the native states. Errors use the camera centre (metres) and the rotation angle (degrees) of
 // cam_from_map, the same measures as prototypes/visual-tracking/bench/metrics.ts.
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -119,10 +120,14 @@ void print_stats(const char* name, const Stats& s, int frames, bool json, bool l
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: tracker_replay FILE [--json]\n");
+    std::fprintf(stderr, "usage: tracker_replay FILE [--json] [--trace]\n");
     return 2;
   }
-  const bool json = argc > 2 && std::string(argv[2]) == "--json";
+  bool json = false, trace = false;
+  for (int a = 2; a < argc; a++) {
+    if (std::string(argv[a]) == "--json") json = true;
+    if (std::string(argv[a]) == "--trace") trace = true;  // one line per frame on stderr
+  }
   std::ifstream in(argv[1], std::ios::binary);
   Reader rd;
   rd.buf.assign(std::istreambuf_iterator<char>(in), {});
@@ -156,6 +161,7 @@ int main(int argc, char** argv) {
   Stats nat, ts;
   int states[4] = {0, 0, 0, 0};
   std::vector<ar_tracker_marker_v1> markers;
+  std::vector<double> ms;  // push_frame wall time per frame
   for (int i = 0; i < frames && rd.ok; i++) {
     const double tMs = rd.get<double>();
     const Rt gt = rd.rt();
@@ -194,10 +200,18 @@ int main(int argc, char** argv) {
     ar_tracker_result_v1 r{};
     r.struct_size = sizeof r;
     r.version = 1;
+    const auto c0 = std::chrono::steady_clock::now();
     const ar_status s = ar_tracker_push_frame(t, &f, &r);
+    ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count());
     if (s != AR_OK) continue;  // e.g. a repeated timestamp (scenario 'repeated-frames'): refused, as specified
     if (r.state < 4) states[r.state]++;
     if (r.pose_valid) nat.add(from_result(r.map_from_camera), gt);
+    if (trace) {
+      const double en = r.pose_valid ? 100 * pos_err(from_result(r.map_from_camera), gt) : NAN;
+      const double et = tsPose ? 100 * pos_err(tsT, gt) : NAN;
+      std::fprintf(stderr, "%8.0f ms  state %u src %u mk %u inl %3u  native %6.2f cm  ts %6.2f cm\n", tMs, r.state, r.source,
+                   r.marker_used, r.inliers, en, et);
+    }
   }
   ar_tracker_destroy(t);
   if (!rd.ok) {
@@ -208,12 +222,13 @@ int main(int argc, char** argv) {
     std::printf("{\n  \"scenario\": \"%s\", \"frames\": %d,\n  \"states\": {\"initializing\": %d, \"tracking\": %d, \"limited\": %d, \"lost\": %d},\n",
                 scenario.c_str(), frames, states[0], states[1], states[2], states[3]);
     print_stats("native", nat, frames, true, false);
-    print_stats("ts", ts, frames, true, true);
-    std::printf("}\n");
+    print_stats("ts", ts, frames, true, false);
+    std::printf("  \"frameMs\": {\"p50\": %.3f, \"p95\": %.3f, \"max\": %.3f}\n}\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
   } else {
     std::printf("%s: %d frames; native states init %d tracking %d limited %d lost %d\n", scenario.c_str(), frames, states[0], states[1], states[2], states[3]);
     print_stats("native", nat, frames, false, false);
     print_stats("ts", ts, frames, false, true);
+    std::printf("native push_frame  p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
   }
   return 0;
 }

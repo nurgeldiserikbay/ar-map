@@ -31,7 +31,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p replay
-          for s in walk-1m walk-3m interruption room-loop moved-marker; do
+          for s in walk-1m walk-3m interruption room-loop moved-marker fast-turn occlusion; do
             (cd prototypes/visual-tracking && npm run -s export-frames -- --scenario "$s" --out "$GITHUB_WORKSPACE/replay/$s.arfr")
             build/core/tracker_replay "replay/$s.arfr" --json | tee "replay/$s.json"
             build/core/tracker_replay "replay/$s.arfr"
@@ -41,15 +41,18 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, glob, sys
-          # Phase 2a–2b: visual odometry with local BA, without relocalisation or loop closure (docs/native-tracker.md).
-          # Gates sit above today's numbers with margin; they catch regressions, they are not targets.
+          # Phase 2a–2c: visual odometry, local BA, relocalisation by descriptors; no loop closure yet
+          # (docs/native-tracker.md). Gates sit above today's numbers with margin; they catch regressions, they are
+          # not targets.
           # scenario: (min native coverage, max native p95 cm)
           gates = {
               'walk-1m': (0.95, 4),
-              'walk-3m': (0.85, 10),
-              'interruption': (0.60, 5),
-              'room-loop': (0.95, 14),
-              'moved-marker': (0.85, 18),  # a second copy of the marker 1.5 m away must not be snapped to
+              'walk-3m': (0.95, 6),
+              'interruption': (0.95, 10),
+              'room-loop': (0.95, 11),
+              'moved-marker': (0.85, 12),  # a second copy of the marker 1.5 m away must not be snapped to
+              'fast-turn': (0.90, 6),
+              'occlusion': (0.88, 5),
           }
           bad = []
           for f in sorted(glob.glob('replay/*.json')):

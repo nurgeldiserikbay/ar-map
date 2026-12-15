@@ -379,6 +379,7 @@ ar_status ar_tracker_push_frame(ar_tracker* t, const ar_tracker_frame_v1* f, ar_
     r.state = vr.state == ar_map_internal::kVoTracking ? AR_TRACK_TRACKING : AR_TRACK_LIMITED;
     r.source = vr.source == ar_map_internal::kVoSrcMarker      ? AR_POSE_MARKER
                : vr.source == ar_map_internal::kVoSrcMarkerMap ? AR_POSE_MARKER_MAP
+               : vr.source == ar_map_internal::kVoSrcReloc     ? AR_POSE_RELOC
                                                                : AR_POSE_MAP;
     r.pose_valid = 1;
     r.marker_used = vr.marker_used ? 1 : 0;

@@ -10,6 +10,7 @@
 
 #include "ar_map/vision.h"
 #include "ba_internal.h"
+#include "reloc.h"
 #include "vision_internal.h"
 
 namespace ar_map_internal {
@@ -44,6 +45,12 @@ constexpr int64_t kBaMaxGapUs = 700000;
 constexpr double kBaMaxStepM = 0.05, kBaMaxStepDeg = 2;
 constexpr uint32_t kBaIterations = 5;
 constexpr uint32_t kBaMaxPoints = kBaWindow * kMaxTracks, kBaMaxObs = kBaWindow * kMaxTracks;
+// Relocalisation by descriptors when lost (tracker.ts relocalize, in-session: one image scale).
+constexpr uint32_t kRelocEvery = 2;
+constexpr uint32_t kRelocMaxCorners = 300;
+constexpr int kRelocMaxDist = 70;
+constexpr double kRelocRatio = 0.85;
+constexpr uint32_t kRelocMaxIterations = 400;
 constexpr double kPi = 3.141592653589793;
 constexpr double kDeg = kPi / 180;
 
@@ -64,6 +71,7 @@ struct Landmark {
   uint32_t gen;      // bumped when the slot is reused, so old references can tell
   int32_t ba_pt;     // scratch: point index in the current BA problem, or -1
   int32_t ba_count;  // scratch: window frames that see it
+  uint32_t desc[kDescWords];  // brief256-v1 at creation (for relocalisation)
   bool alive, anchored;
 };
 
@@ -319,6 +327,21 @@ struct Vo {
   void* ba_scratch;
   size_t ba_scratch_cap;
 
+  // Blurred level 0 for descriptors (computed at most once per frame) and relocalisation buffers.
+  float* blurred;
+  float* blur_tmp;
+  bool blurred_valid;
+  uint32_t* q_desc;
+  double* q_xy;
+  uint32_t* t_desc;
+  int32_t* t_ids;
+  int32_t* match_scratch;
+  DescMatch* matches;
+  double *r_X, *r_p, *r_w, *r_depth, *r_bear;
+  uint8_t* r_inl;
+  uint32_t lost_frames;
+  Rng rng;
+
   // Motion and session state.
   bool initialized;
   bool has_last, has_prev_pose;
@@ -332,8 +355,10 @@ struct Vo {
 
 namespace {
 
+const float* blurred_level0(Vo* v, const VoFrame& f);
+
 uint32_t corner_cells(uint32_t w, uint32_t h) {
-  const uint32_t cell = 12;  // smallest cell spawnTracks uses
+  const uint32_t cell = 10;  // smallest grid cell used (relocalisation: max(10, w/20); new tracks: max(12, w/13))
   return ((w + cell - 1) / cell) * ((h + cell - 1) / cell);
 }
 
@@ -671,6 +696,7 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
       std::memcpy(t.bT, T, sizeof t.bT);
       continue;
     }
+    if (!can_describe(static_cast<int>(f.width), static_cast<int>(f.height), t.x, t.y)) continue;
     const int32_t id = alloc_landmark(v);
     if (id < 0) continue;
     Landmark& l = v->lms[id];
@@ -686,6 +712,7 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     l.uses = 1;
     add_ray(l, K, t.bT, t.bx, t.by);
     add_ray(l, K, T, t.x, t.y);
+    describe(blurred_level0(v, f), static_cast<int>(f.width), static_cast<int>(f.height), t.x, t.y, l.desc);
     v->n_lm_alive++;
     t.lm = id;
     created++;
@@ -693,6 +720,73 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
   return created;
 }
 
+
+const float* blurred_level0(Vo* v, const VoFrame& f) {
+  if (!v->blurred_valid) {
+    blur121x2(v->pyr[v->cur], static_cast<int>(f.width), static_cast<int>(f.height), v->blurred, v->blur_tmp);
+    v->blurred_valid = true;
+  }
+  return v->blurred;
+}
+
+// tracker.ts relocalize: corners of this frame described with brief256-v1, matched against every map point, P3P +
+// RANSAC; the inlier matches become the new (mapped) tracks.
+bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
+  const int w = static_cast<int>(f.width), h = static_cast<int>(f.height);
+  const float* g = v->pyr[v->cur];
+  const int cell = std::max(10, static_cast<int>(std::lround(w / 20.0)));
+  const double opts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxCorners};
+  uint32_t nc = 0;
+  if (corners_detect(g, w, h, opts, nullptr, v->corner_cap, v->corner_out, &nc, v->corner_scratch) != AR_OK) return false;
+  const float* bl = blurred_level0(v, f);
+  uint32_t nq = 0;
+  for (uint32_t i = 0; i < nc && nq < kRelocMaxCorners; i++) {
+    const double x = v->corner_out[3 * i], y = v->corner_out[3 * i + 1];
+    if (!can_describe(w, h, x, y)) continue;
+    describe(bl, w, h, x, y, v->q_desc + kDescWords * nq);
+    v->q_xy[2 * nq] = x;
+    v->q_xy[2 * nq + 1] = y;
+    nq++;
+  }
+  if (nq < kMinInliers) return false;
+  uint32_t nt = 0;
+  for (uint32_t i = 0; i < v->n_lm_used; i++) {
+    if (!v->lms[i].alive) continue;
+    std::memcpy(v->t_desc + kDescWords * nt, v->lms[i].desc, sizeof v->lms[i].desc);
+    v->t_ids[nt++] = static_cast<int32_t>(i);
+  }
+  const uint32_t nm = match_descriptors(v->q_desc, nq, v->t_desc, nt, kRelocMaxDist, kRelocRatio, v->match_scratch, v->matches);
+  if (nm < kMinInliers) return false;
+  for (uint32_t k = 0; k < nm; k++) {
+    const Landmark& l = v->lms[v->t_ids[v->matches[k].t]];
+    std::memcpy(v->r_X + 3 * k, l.X, sizeof l.X);
+    v->r_p[2 * k] = v->q_xy[2 * v->matches[k].q];
+    v->r_p[2 * k + 1] = v->q_xy[2 * v->matches[k].q + 1];
+    v->r_w[k] = 1;
+  }
+  if (!ransac_pnp(f.K, nm, v->r_X, v->r_p, v->r_w, kReprojPx * 1.5, kRelocMaxIterations, kMinInliers, v->rng, T, stats,
+                  v->r_inl, v->r_depth, v->r_bear))
+    return false;
+  // Rebuild tracks: inlier matches become mapped tracks.
+  clear_tracks(v);
+  for (uint32_t k = 0; k < nm && v->n_tracks < kMaxTracks && v->n_free; k++) {
+    if (!v->r_inl[k]) continue;
+    const int32_t slot = v->free_slots[v->n_free - 1];
+    const double xy[2] = {v->r_p[2 * k], v->r_p[2 * k + 1]};
+    ar_tpl_init(g, w, h, kTplRadius, 1, xy, v->tpl, &slot);
+    if (v->tpl[static_cast<size_t>(slot) * v->tpl_rs] == 0) continue;
+    v->n_free--;
+    Track& t = v->tracks[v->n_tracks++];
+    t.x = xy[0];
+    t.y = xy[1];
+    t.lm = v->t_ids[v->matches[k].t];
+    v->lms[t.lm].uses++;
+    t.slot = slot;
+    t.has_birth = false;
+    t.outlier_run = 0;
+  }
+  return true;
+}
 
 // tracker.ts localBA: a window of up to 8 frames taken every 10 cm (or 0.7 s), points seen twice in it are free
 // unless they carry the metric frame (made with the marker or older than the window); the two oldest frames and
@@ -813,7 +907,7 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->guesses = static_cast<double*>(std::calloc(2 * kMaxTracks, sizeof(double)));
   v->klt_out = static_cast<double*>(std::calloc(4 * kMaxTracks, sizeof(double)));
   v->klt_ok = static_cast<uint8_t*>(std::calloc(kMaxTracks, 1));
-  v->corner_scratch = std::calloc(1, corners_scratch_bytes(static_cast<int32_t>(max_w), static_cast<int32_t>(max_h), 12));
+  v->corner_scratch = std::calloc(1, corners_scratch_bytes(static_cast<int32_t>(max_w), static_cast<int32_t>(max_h), 10));
   v->corner_out = static_cast<double*>(std::calloc(3 * static_cast<size_t>(v->corner_cap), sizeof(double)));
   v->occ = static_cast<uint8_t*>(std::calloc(v->corner_cap, 1));
   v->pX = static_cast<double*>(std::calloc(3 * nc, sizeof(double)));
@@ -822,6 +916,20 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->pdepth = static_cast<double*>(std::calloc(nc, sizeof(double)));
   v->pinl = static_cast<uint8_t*>(std::calloc(nc, 1));
   v->pidx = static_cast<int32_t*>(std::calloc(nc, sizeof(int32_t)));
+  v->blurred = static_cast<float*>(std::calloc(px + 1, sizeof(float)));
+  v->blur_tmp = static_cast<float*>(std::calloc(px + 1, sizeof(float)));
+  v->q_desc = static_cast<uint32_t*>(std::calloc(static_cast<size_t>(kDescWords) * kRelocMaxCorners, sizeof(uint32_t)));
+  v->q_xy = static_cast<double*>(std::calloc(2 * kRelocMaxCorners, sizeof(double)));
+  v->t_desc = static_cast<uint32_t*>(std::calloc(static_cast<size_t>(kDescWords) * kMaxLandmarks, sizeof(uint32_t)));
+  v->t_ids = static_cast<int32_t*>(std::calloc(kMaxLandmarks, sizeof(int32_t)));
+  v->match_scratch = static_cast<int32_t*>(std::calloc(3 * kRelocMaxCorners + 2 * kMaxLandmarks, sizeof(int32_t)));
+  v->matches = static_cast<DescMatch*>(std::calloc(kRelocMaxCorners, sizeof(DescMatch)));
+  v->r_X = static_cast<double*>(std::calloc(3 * kRelocMaxCorners, sizeof(double)));
+  v->r_p = static_cast<double*>(std::calloc(2 * kRelocMaxCorners, sizeof(double)));
+  v->r_w = static_cast<double*>(std::calloc(kRelocMaxCorners, sizeof(double)));
+  v->r_depth = static_cast<double*>(std::calloc(kRelocMaxCorners, sizeof(double)));
+  v->r_bear = static_cast<double*>(std::calloc(3 * kRelocMaxCorners, sizeof(double)));
+  v->r_inl = static_cast<uint8_t*>(std::calloc(kRelocMaxCorners, 1));
   v->ba = static_cast<BaFrame*>(std::calloc(kBaWindow, sizeof(BaFrame)));
   v->ba_poses = static_cast<double*>(std::calloc(12 * kBaWindow, sizeof(double)));
   v->ba_pose_fixed = static_cast<uint8_t*>(std::calloc(kBaWindow, 1));
@@ -832,7 +940,8 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->ba_obs_xy = static_cast<double*>(std::calloc(2 * kBaMaxObs, sizeof(double)));
   v->ba_scratch_cap = ba_scratch_bytes(kBaWindow, kBaMaxPoints, kBaMaxObs, kBaWindow);
   v->ba_scratch = std::calloc(1, v->ba_scratch_cap);
-  if (!v->ba || !v->ba_poses || !v->ba_pose_fixed || !v->ba_points || !v->ba_point_fixed || !v->ba_point_lm ||
+  if (!v->blurred || !v->blur_tmp || !v->q_desc || !v->q_xy || !v->t_desc || !v->t_ids || !v->match_scratch || !v->matches ||
+      !v->r_X || !v->r_p || !v->r_w || !v->r_depth || !v->r_bear || !v->r_inl || !v->ba || !v->ba_poses || !v->ba_pose_fixed || !v->ba_points || !v->ba_point_fixed || !v->ba_point_lm ||
       !v->ba_obs_idx || !v->ba_obs_xy || !v->ba_scratch || !v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
       !v->guesses || !v->klt_out || !v->klt_ok || !v->corner_scratch || !v->corner_out || !v->occ || !v->pX || !v->pp ||
       !v->pw || !v->pdepth || !v->pinl || !v->pidx) {
@@ -874,6 +983,20 @@ void vo_destroy(Vo* v) {
   std::free(v->ba_obs_idx);
   std::free(v->ba_obs_xy);
   std::free(v->ba_scratch);
+  std::free(v->blurred);
+  std::free(v->blur_tmp);
+  std::free(v->q_desc);
+  std::free(v->q_xy);
+  std::free(v->t_desc);
+  std::free(v->t_ids);
+  std::free(v->match_scratch);
+  std::free(v->matches);
+  std::free(v->r_X);
+  std::free(v->r_p);
+  std::free(v->r_w);
+  std::free(v->r_depth);
+  std::free(v->r_bear);
+  std::free(v->r_inl);
   std::free(v);
 }
 
@@ -895,6 +1018,8 @@ void vo_reset(Vo* v) {
   v->path_since_marker = 0;
   v->was_tracking = false;
   v->n_ba = 0;
+  v->lost_frames = 0;
+  v->rng = Rng{1};  // tracker.ts seed 1
 }
 
 void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
@@ -911,6 +1036,7 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
   const int prev_slot = v->cur;
   const int slot = 1 - v->cur;
   build_pyramid(v, slot, f);
+  v->blurred_valid = false;
   const bool same_size = v->has_prev && v->dims[prev_slot][0] == static_cast<int32_t>(f.width) &&
                          v->dims[prev_slot][1] == static_cast<int32_t>(f.height);
   v->cur = slot;
@@ -1090,6 +1216,27 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
       posed = true;
     }
 
+    // 6. Relocalisation by descriptors when nothing else gives a pose.
+    bool reloc = false;
+    if (!posed) {
+      v->lost_frames++;
+      if (v->n_lm_alive >= kMinInliers && v->lost_frames % kRelocEvery == 1) {
+        double stats[4];
+        if (relocalize(v, f, T, stats)) {
+          reloc = true;
+          posed = true;
+          r.source = kVoSrcReloc;
+          r.state = stats[3] * kAssumedSigmaPx <= kMaxRelStd ? kVoTracking : kVoLimited;
+          r.rms = stats[1];
+          r.inliers = static_cast<uint32_t>(stats[0]);
+          ref_n_inl = stats[0];
+          ref_rel_std = stats[3];
+          v->n_ba = 0;  // a relocalised pose breaks the BA window's chain
+        }
+      }
+    }
+    if (posed) v->lost_frames = 0;
+
     if (posed) {
       if (v->has_last && !gap) {
         double c0[3], c1[3];
@@ -1131,13 +1278,16 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
                                      ref_rel_std * kAssumedSigmaPx <= kMaxRelStd * kLimitedMapFactor));
     if (mappable) {
       // 5a. Local bundle adjustment when a new window frame is taken (no marker in view).
-      if (vo.ok && !conflict && local_ba(v, K, f.ts_us, T, mk)) r.ba = true;
+      if (vo.ok && !conflict && !reloc && local_ba(v, K, f.ts_us, T, mk)) r.ba = true;
       // With the marker in view, map from the marker-only pose: its errors are independent frame to frame.
       const double* mapT = T;
       if (mk && !conflict) {
         double dt, dr;
         rt_distance(m.T, T, &dt, &dr);
-        if (dt < 0.05 && dr < 2 * kDeg) mapT = m.T;
+        // tracker.ts maps from the marker pose within 5 cm at 640 px; a marker of the same size in a smaller image
+        // is fewer pixels across and its pose proportionally noisier, so the gate shrinks with the image width.
+        const double gate_m = std::clamp(0.05 * f.width / 640.0, 0.02, 0.05);
+        if (dt < gate_m && dr < 2 * kDeg) mapT = m.T;
       }
       r.new_landmarks = extend_map(v, f, mapT, mapT == m.T);
       spawn_tracks(v, f, mapT);

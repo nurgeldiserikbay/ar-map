@@ -31,7 +31,7 @@ constexpr double kLimitedMapFactor = 3.5;
 constexpr double kReprojPx = 2;
 constexpr double kMinParallaxDeg = 3;
 constexpr double kMaxTriDepthM = 20;
-constexpr double kMarkerWeight = 10;
+constexpr double kMarkerWeight = 30;  // tracker.ts uses 10; at 320 px 30 is better over 3 noise seeds (docs/native-tracker.md)
 constexpr double kMinMarkerSidePx = 14;
 constexpr double kMaxMarkerRmsPx = 1.5;
 constexpr int64_t kMarkerGapUs = 400000;
@@ -72,6 +72,7 @@ struct Landmark {
   int32_t ba_pt;     // scratch: point index in the current BA problem, or -1
   int32_t ba_count;  // scratch: window frames that see it
   uint32_t desc[kDescWords];  // brief256-v1 at creation (for relocalisation)
+  int64_t recorr_us;  // the reacquisition whose late correction moved it (recorrect_after_reacq), 0: none
   bool alive, anchored;
 };
 
@@ -353,6 +354,8 @@ struct Vo {
   int64_t last_us, prev_us, last_frame_us;
   bool has_frame_ts;
   int64_t last_marker_us;
+  // Last reacquisition (camera time) and the marker sighting before it: points made in between carry the drift.
+  int64_t reacq_us, reacq_prev_marker_us;
   double path_since_marker;
   bool was_tracking;
 };
@@ -612,6 +615,35 @@ void correct_drifting(Vo* v, const double* voT, const double* trueT, int64_t now
     std::memcpy(l.X, X, sizeof X);
     l.anchored = true;
     // The rays were taken in the drifted frame: restart the accumulator at the corrected point.
+    std::memset(l.A, 0, sizeof l.A);
+    std::memset(l.b, 0, sizeof l.b);
+    l.n_obs = 0;
+  }
+}
+
+// tracker.ts recorrectAfterReacq: in the first seconds after a reacquisition the map pose may still sit off the marker
+// (the joint fit is a compromise when few points were steady). Once, per point: the inliers made while the marker was
+// away get inv(marker) ∘ map, so the map follows the marker instead of pulling the pose back.
+constexpr int64_t kPostReacqUs = 3000000;
+constexpr double kPostReacqGateM = 0.04;
+void recorrect_after_reacq(Vo* v, const double* voT, const double* mkT, const uint8_t* inl, uint32_t nm) {
+  double dt, dr;
+  rt_distance(voT, mkT, &dt, &dr);
+  if (dt <= kPostReacqGateM) return;
+  double inv[12], full[12];
+  rt_inverse(mkT, inv);
+  rt_compose(inv, voT, full);
+  for (uint32_t i = 0; i < nm; i++) {
+    if (!inl[i]) continue;
+    const Track& t = v->tracks[v->pidx[i]];
+    if (t.lm < 0) continue;
+    Landmark& l = v->lms[t.lm];
+    if (l.recorr_us == v->reacq_us || l.created_us <= v->reacq_prev_marker_us || l.created_us > v->reacq_us) continue;
+    double X[3];
+    rt_apply(full, l.X, X);
+    std::memcpy(l.X, X, sizeof X);
+    l.recorr_us = v->reacq_us;
+    l.anchored = true;
     std::memset(l.A, 0, sizeof l.A);
     std::memset(l.b, 0, sizeof l.b);
     l.n_obs = 0;
@@ -1020,6 +1052,7 @@ void vo_reset(Vo* v) {
   v->has_frame_ts = false;
   v->last_frame_us = 0;
   v->last_marker_us = 0;
+  v->reacq_us = v->reacq_prev_marker_us = 0;
   v->path_since_marker = 0;
   v->was_tracking = false;
   v->n_ba = 0;
@@ -1220,6 +1253,12 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
           r.state = kVoTracking;
           r.marker_used = true;
           if (reacquire && steady_only) correct_drifting(v, vo.T, T, f.ts_us);
+          if (reacquire) {
+            v->reacq_us = f.ts_us;
+            v->reacq_prev_marker_us = v->last_marker_us;
+          } else if (within && v->reacq_us > 0 && f.ts_us - v->reacq_us <= kPostReacqUs) {
+            recorrect_after_reacq(v, vo.T, m.T, vo_inl, nm);
+          }
           v->last_marker_us = f.ts_us;
         } else {
           // A confident map disagrees with the marker (moved marker, a copy, or drift beyond the gate): report the

@@ -311,6 +311,42 @@ void describe(const float* g, int w, int h, double x, double y, uint32_t out[kDe
   }
 }
 
+void describe_affine(const float* g, int w, int h, double x, double y, const double* A, uint32_t out[kDescWords]) {
+  const double a = A[0], b = A[1], c = A[2], d = A[3];
+  for (int k = 0; k < kDescWords; k++) out[k] = 0;
+  for (int i = 0; i < 256; i++) {
+    const double x1 = kPairs[4 * i], y1 = kPairs[4 * i + 1], x2 = kPairs[4 * i + 2], y2 = kPairs[4 * i + 3];
+    const double v1 = sample(g, w, h, x + a * x1 + b * y1, y + c * x1 + d * y1);
+    const double v2 = sample(g, w, h, x + a * x2 + b * y2, y + c * x2 + d * y2);
+    if (v1 < v2) out[i >> 5] |= 1u << (i & 31);
+  }
+}
+
+int affine_distance(const float* g, int w, int h, double x, double y, const double* A, const uint32_t* ref, int bound) {
+  const double a = A[0], b = A[1], c = A[2], d = A[3];
+  int dist = 0;
+  for (int k = 0; k < kDescWords; k++) {
+    uint32_t word = 0;
+    for (int j = 0; j < 32; j++) {
+      const int i = 32 * k + j;
+      const double x1 = kPairs[4 * i], y1 = kPairs[4 * i + 1], x2 = kPairs[4 * i + 2], y2 = kPairs[4 * i + 3];
+      const double v1 = sample(g, w, h, x + a * x1 + b * y1, y + c * x1 + d * y1);
+      const double v2 = sample(g, w, h, x + a * x2 + b * y2, y + c * x2 + d * y2);
+      if (v1 < v2) word |= 1u << j;
+    }
+    dist += popcount32(word ^ ref[k]);
+    if (dist > bound) return dist;
+  }
+  return dist;
+}
+
+bool can_describe_affine(int w, int h, double x, double y, const double* A) {
+  const double r = kPatchRadius - 2;
+  const double ex = r * (std::fabs(A[0]) + std::fabs(A[1])) + 1;
+  const double ey = r * (std::fabs(A[2]) + std::fabs(A[3])) + 1;
+  return x - ex >= 0 && y - ey >= 0 && x + ex < w - 1 && y + ey < h - 1;
+}
+
 int hamming(const uint32_t* a, const uint32_t* b) {
   int d = 0;
   for (int k = 0; k < kDescWords; k++) d += popcount32(a[k] ^ b[k]);

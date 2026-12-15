@@ -3,7 +3,7 @@ set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 # Called while the disposable Compose services are healthy.
 tmp="$(mktemp -d /tmp/armap-gateway-XXXXXXXX)"
-cleanup(){ status=$?; if [[ "$status" != 0 ]]; then docker logs armap-ci-gateway 2>&1 || true; fi; docker rm -f armap-ci-gateway >/dev/null 2>&1 || true; sudo ip addr del 10.253.254.1/32 dev lo 2>/dev/null || true; rm -rf "$tmp"; }
+cleanup(){ status=$?; sudo sed -i '/# armap-ci-probe$/d' /etc/hosts 2>/dev/null || true; if [[ "$status" != 0 ]]; then docker logs armap-ci-gateway 2>&1 || true; fi; docker rm -f armap-ci-gateway >/dev/null 2>&1 || true; sudo ip addr del 10.253.254.1/32 dev lo 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
 sudo ip addr add 10.253.254.1/32 dev lo
 export API_DOMAIN=api.armap.test IDENTITY_DOMAIN=identity.armap.test IDENTITY_PRIVATE_IP=10.253.254.1
@@ -46,3 +46,16 @@ printf 'Invalid assertion with trusted client cert: HTTP %s\n' "$code"
 expect 'Malformed assertion body' 400 "$code"
 node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1]));if(x.code!=="REQUEST")process.exit(1)' "$tmp/identity-body"
 echo GATEWAY_TLS_MTLS_RUNTIME_OK
+# Test real probe with DNS and CA trust on this disposable runner.
+printf '127.0.0.1 api.armap.test # armap-ci-probe\n' | sudo tee -a /etc/hosts >/dev/null
+export AR_MAP_PROBE_ORIGIN=https://api.armap.test:18443
+NODE_EXTRA_CA_CERTS="$tmp/ca.crt" node infra/monitoring/external-probe.mjs
+if env -u NODE_EXTRA_CA_CERTS node infra/monitoring/external-probe.mjs; then
+  echo 'Untrusted certificate accepted' >&2; exit 1
+fi
+docker stop armap-ci-gateway >/dev/null
+if NODE_EXTRA_CA_CERTS="$tmp/ca.crt" node infra/monitoring/external-probe.mjs; then
+  echo 'Stopped gateway accepted' >&2; exit 1
+fi
+sudo sed -i '/# armap-ci-probe$/d' /etc/hosts
+echo EXTERNAL_PROBE_FAILURE_DETECTION_OK

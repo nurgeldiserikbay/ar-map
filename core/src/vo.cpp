@@ -1173,7 +1173,18 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
           const double X[4][3] = {{-h, 0, -h}, {h, 0, -h}, {h, 0, h}, {-h, 0, h}};
           for (int c = 0; c < 4; c++) put_corr(v, k + c, X[c], m.corners[2 * c], m.corners[2 * c + 1], kMarkerWeight);
           const Refine fused = refine(v, K, k + 4, m.T, kReprojPx * 1.5);
+          double fused_off = 0, vo_off = 0, unused;
           if (fused.ok) {
+            rt_distance(fused.T, m.T, &fused_off, &unused);
+            rt_distance(vo.T, m.T, &vo_off, &unused);
+          }
+          if (fused.ok && fused_off > 1.5 * vo_off + 0.01) {
+            // The fit landed farther from the marker than the map pose alone: the drifted points won over the marker
+            // corners (large-area reacquisition: map 10 cm off, fused 19 cm). Trust the marker for this frame.
+            std::memcpy(T, m.T, sizeof T);
+            r.rms = m.rms;
+            r.inliers = 4;
+          } else if (fused.ok) {
             std::memcpy(T, fused.T, sizeof T);
             r.rms = fused.rms;
             r.inliers = fused.n_inl;

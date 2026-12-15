@@ -2,7 +2,9 @@
   "dependencies": {
     "com.armap.sdk": "file:../../../sdk/unity/com.armap.sdk",
     "com.unity.test-framework": "1.4.6",
-    "com.unity.xr.arfoundation": "6.3.5"
+    "com.unity.xr.arfoundation": "6.3.5",
+    "com.unity.modules.imgui": "1.0.0",
+    "com.unity.modules.androidjni": "1.0.0"
   },
   "testables": [
     "com.armap.sdk"

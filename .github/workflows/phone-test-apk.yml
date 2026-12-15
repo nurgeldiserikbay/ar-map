@@ -1,0 +1,111 @@
+name: Phone test APK (Android, no ARCore)
+# The phone test app (examples/unity-sample PhoneTest: native tracker, room, recording) as an installable APK for
+# Android arm64-v8a. The native core is built here with the pinned NDK (as core-android.yml) and put into the package's
+# Plugins/Android/arm64-v8a, then Unity builds the APK (game-ci/unity-builder, buildMethod PhoneTestBuild.Build).
+# Artifact: armap-phone-test-<sha>; on main also the pre-release "phone-test" with a fixed link:
+# https://github.com/nurgeldiserikbay/ar-map/releases/download/phone-test/armap-phone-test.apk
+# Debug-signed, for testing only. Building proves nothing about A51 / Note 13 Pro.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['core/**', 'sdk/unity/com.armap.sdk/**', 'sdk/unity/android-plugin/**', 'examples/unity-sample/**', '.github/workflows/phone-test-apk.yml']
+  pull_request:
+    paths: ['examples/unity-sample/**', '.github/workflows/phone-test-apk.yml']
+permissions:
+  contents: write   # main only: the APK is published as the pre-release "phone-test" (stable download link)
+env:
+  NDK_VERSION: 27.2.12479018   # pinned NDK r27c, as core-android.yml
+  ANDROID_PLATFORM: android-23
+concurrency:
+  group: phone-test-apk-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+      UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+      UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+    steps:
+      - name: Unity licence present?
+        id: lic
+        run: |
+          if [ -z "$UNITY_LICENSE" ]; then
+            echo "::warning::No UNITY_LICENSE secret: the APK was NOT built (see examples/unity-sample/README.md)."
+            echo "ok=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v7
+        if: steps.lic.outputs.ok == 'true'
+      - name: Native core for arm64-v8a
+        if: steps.lic.outputs.ok == 'true'
+        run: |
+          # `yes` dies of SIGPIPE when sdkmanager exits, so no pipefail for this line.
+          (yes || true) | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}" > /dev/null
+          set -euo pipefail
+          NDK="$ANDROID_SDK_ROOT/ndk/${NDK_VERSION}"
+          cmake -S core -B build-android -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=${ANDROID_PLATFORM} -DANDROID_STL=c++_static -DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON \
+            -DCMAKE_SHARED_LINKER_FLAGS="-Wl,-z,max-page-size=16384 -Wl,--no-undefined" -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF
+          cmake --build build-android
+          SO=$(find build-android -name 'libar_map_core.so' | head -1)
+          test -n "$SO"
+          P=sdk/unity/com.armap.sdk/Plugins/Android/arm64-v8a
+          mkdir -p "$P"
+          cp "$SO" "$P/"
+          cp sdk/unity/android-plugin/libar_map_core.so.meta "$P/"
+          for d in Plugins Plugins/Android Plugins/Android/arm64-v8a; do
+            g=$(printf '%s' "com.armap.sdk/$d" | md5sum | cut -c1-32)
+            printf 'fileFormatVersion: 2\nguid: %s\nfolderAsset: yes\nDefaultImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n' "$g" > "sdk/unity/com.armap.sdk/$d.meta"
+          done
+          sha256sum "$P/libar_map_core.so"
+      - name: Free disk space for the Unity Android image
+        if: steps.lic.outputs.ok == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - uses: game-ci/unity-builder@v4.8.2 # v6 uses game-ci/cli, whose activation fails Personal .ulf licences (see unity.yml)
+        if: steps.lic.outputs.ok == 'true'
+        with:
+          unityVersion: 6000.3.28f1
+          projectPath: examples/unity-sample
+          targetPlatform: Android
+          buildName: armap-phone-test
+          buildMethod: ArMapSample.Editor.PhoneTestBuild.Build
+          androidExportType: androidPackage
+          versioning: None
+          allowDirtyBuild: true # the native .so and its metas were just added to the package
+      - name: APK present?
+        if: steps.lic.outputs.ok == 'true'
+        run: |
+          set -euo pipefail
+          sudo chown -R "$(id -u)" build || true
+          APK=$(find build -name '*.apk' | head -1)
+          test -n "$APK"
+          ls -la "$APK"
+          sha256sum "$APK" | tee "$APK.sha256"
+          echo "APK=$APK" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v7
+        if: steps.lic.outputs.ok == 'true'
+        with:
+          name: armap-phone-test-${{ github.sha }}
+          path: |
+            ${{ env.APK }}
+            ${{ env.APK }}.sha256
+          retention-days: 30
+      - name: Publish as the phone-test pre-release (main only)
+        if: steps.lic.outputs.ok == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cp "$APK" armap-phone-test.apk
+          sha256sum armap-phone-test.apk > armap-phone-test.apk.sha256
+          gh release delete phone-test --yes --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create phone-test armap-phone-test.apk armap-phone-test.apk.sha256 -R "$GITHUB_REPOSITORY" \
+            --prerelease --target "$GITHUB_SHA" --title "Тест на телефоне (без ARCore)" \
+            --notes "Сборка ${GITHUB_SHA::8}. Android arm64, отладочная подпись, только для проверки. Маркер ArUco id 0, 15 см, на полу."

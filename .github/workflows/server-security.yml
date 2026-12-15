@@ -40,7 +40,18 @@ jobs:
   image:
     needs: dependencies
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: armap
+          POSTGRES_PASSWORD: test-only-password
+          POSTGRES_DB: armap
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U armap -d armap"
+          --health-interval 5s --health-timeout 5s --health-retries 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Base image pinned by exact version and digest
@@ -93,9 +104,9 @@ jobs:
 
       # Preserve the exact scanned bytes, never rebuild for this handoff.
       # Main pushes matching the existing path filter or explicit main dispatch.
-      # No PR/scheduled export, registry push or public exposure.
-      - name: Export scanned staging image
-        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && success()
+      # Archive roundtrip tested on every run; no PR/scheduled upload,
+      # registry push or public exposure.
+      - name: Prepare scanned staging image archive
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/armap-release"
@@ -105,6 +116,32 @@ jobs:
           printf '%s\n' "$GITHUB_SHA" > "$dir/commit.txt"
           cp trivy-image.json image-sbom.cdx.json "$dir/"
           (cd "$dir" && sha256sum armap-server.tar.gz image-id.txt commit.txt trivy-image.json image-sbom.cdx.json > SHA256SUMS)
+      - name: Reload exact scanned archive and verify image identity
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/armap-release"
+          (cd "$dir" && sha256sum -c SHA256SUMS)
+          test "$(cat "$dir/commit.txt")" = "$GITHUB_SHA"
+          docker image rm armap:scan
+          docker load -i "$dir/armap-server.tar.gz"
+          test "$(docker image inspect armap:scan --format '{{.Id}}')" = "$(cat "$dir/image-id.txt")"
+          docker tag armap:scan armap:staging
+      - name: Run reloaded scanned image against disposable PostgreSQL
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: armap
+          PGPASSWORD: test-only-password
+          PGDATABASE: armap
+          DATABASE_URL: postgresql://ar_map_api_test:ci-api-only-password@127.0.0.1:5432/armap
+          IDENTITY_DATABASE_URL: postgresql://ar_map_exchange_test:ci-exchange-only-password@127.0.0.1:5432/armap
+        run: |
+          set -euo pipefail
+          bash server/deploy/migrate.sh
+          psql -X -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql
+          bash server/deploy/cache-runtime-smoke.sh
+          bash server/deploy/smoke.sh
+          echo SCANNED_ARCHIVE_RUNTIME_OK
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && success()
         with:

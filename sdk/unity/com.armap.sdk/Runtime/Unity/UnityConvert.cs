@@ -17,5 +17,26 @@ namespace ArMap.Sdk.Unity
             position = ToVector3(u.T);
             rotation = ToQuaternion(u.Q);
         }
+
+        /// <summary>
+        /// Colour pixels → grey (BT.601 luma, rounded), row 0 at the top. Unity textures are bottom-up
+        /// (<paramref name="bottomUp"/>). <paramref name="grey"/> is reused when it already holds width*height bytes.
+        /// </summary>
+        public static byte[] ToGrey(Color32[] pixels, int width, int height, bool bottomUp, byte[] grey = null)
+        {
+            int n = width * height;
+            if (pixels == null || pixels.Length < n) throw new System.ArgumentException("pixels must hold width*height colours");
+            if (grey == null || grey.Length != n) grey = new byte[n];
+            for (int y = 0; y < height; y++)
+            {
+                int src = (bottomUp ? height - 1 - y : y) * width, dst = y * width;
+                for (int x = 0; x < width; x++)
+                {
+                    var c = pixels[src + x];
+                    grey[dst + x] = (byte)((int)(c.r * 0.299 + c.g * 0.587 + c.b * 0.114 + 0.5) & 0xff);
+                }
+            }
+            return grey;
+        }
     }
 }

@@ -1,0 +1,161 @@
+using System;
+using UnityEngine;
+
+namespace ArMap.Sdk.Unity
+{
+    /// <summary>
+    /// AR Map on phones without ARCore with full camera tracking: the plain camera (WebCamTexture) → ArUco detector →
+    /// the native C++ visual tracker (libar_map_core, <see cref="NativeTrackingSource"/>). The printed marker defines
+    /// the map; after that the tracker holds the pose from the room's own texture when the marker leaves the view, and
+    /// finds itself again after a loss. The result is an <see cref="ISpatialSession"/> in STANDARD mode: the scene
+    /// camera is moved to the tracked pose (scene = map frame, marker centre at the origin lying flat, Unity axes),
+    /// and content under an <see cref="ArMapContentRoot"/> bound to <see cref="Session"/> stays put in the room.
+    /// Needs the native library in the build (Android arm64-v8a: the com.armap.sdk UPM package from CI carries it);
+    /// without it <see cref="Available"/> is false and <see cref="UnavailableReason"/> says why — fall back to
+    /// <see cref="ArMapMarkerCamera"/> then. Tested on synthetic frames only, not yet on a phone.
+    /// </summary>
+    [DisallowMultipleComponent]
+    public sealed class ArMapNativeCamera : MonoBehaviour
+    {
+        [Tooltip("Id in ARUCO_MIP_36h12 (0–249) of the printed marker that defines the map.")]
+        public int markerId;
+        [Tooltip("Printed side of the black square, metres.")]
+        [Min(0.01f)] public float markerSizeM = 0.15f;
+        [Tooltip("Horizontal field of view of the phone camera image, degrees.")]
+        [Range(20, 120)] public float horizontalFovDeg = 65;
+        [Tooltip("Open the device camera on Start (off: feed frames with PushFrame).")]
+        public bool startCamera = true;
+        [Tooltip("Camera image size to ask for; the tracker allocates for the larger of this and the first frame once.")]
+        public int requestedWidth = 640, requestedHeight = 480;
+        [Tooltip("While the map carries the pose, run the marker detector only on every n-th frame.")]
+        [Min(1)] public int detectEvery = 3;
+        [Tooltip("The scene camera: moved to the tracked pose.")]
+        public Camera targetCamera;
+        [Tooltip("Content root to bind automatically on Start (optional).")]
+        public ArMapContentRoot contentRoot;
+        public string mapId = "room";
+        public string mapRevision = "1";
+
+        public MarkerSpatialSession Session { get; private set; }
+        public NativeTrackingSource Source { get; private set; }
+        public WebCamTexture Texture { get; private set; }
+        /// <summary>Whether the native tracker loaded; when false, frames are ignored and the session never tracks.</summary>
+        public bool Available => Source != null;
+        public string UnavailableReason { get; private set; }
+
+        private Color32[] _pixels;
+        private byte[] _grey;
+        private double _lastMs;
+        private int _maxW, _maxH;
+
+        private void Awake() => Build();
+
+        /// <summary>Creates the session and, when the native library is there, the tracker (Awake calls it; call it yourself when adding the component from code in the editor). No-op once built.</summary>
+        public void Build()
+        {
+            if (Session != null) return;
+            Session = new MarkerSpatialSession(mapId, mapRevision, worldTracking: true, source: "native-tracker");
+            if (!NativeTracker.IsAvailable(out string why))
+            {
+                UnavailableReason = why;
+                Debug.LogWarning("AR Map native tracker unavailable: " + why);
+            }
+        }
+
+        private void EnsureSource(int width, int height)
+        {
+            // Created once, for the larger of the requested size and the first frame; a larger frame later is refused.
+            if (Source != null || UnavailableReason != null) return;
+            _maxW = Math.Max(width, requestedWidth);
+            _maxH = Math.Max(height, requestedHeight);
+            try
+            {
+                Source = new NativeTrackingSource(markerId, markerSizeM, _maxW, _maxH) { DetectEvery = detectEvery };
+            }
+            catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is DllNotFoundException)
+            {
+                UnavailableReason = e.Message;
+                Debug.LogWarning("AR Map native tracker unavailable: " + e.Message);
+            }
+        }
+
+        private void Start()
+        {
+            if (contentRoot != null) contentRoot.Bind(Session);
+            if (startCamera && UnavailableReason == null && WebCamTexture.devices.Length > 0)
+            {
+                Texture = new WebCamTexture(requestedWidth, requestedHeight);
+                Texture.Play();
+            }
+        }
+
+        private double NowMs()
+        {
+            double now = Time.realtimeSinceStartupAsDouble * 1000.0;
+            if (now <= _lastMs) now = _lastMs + 0.001;
+            return _lastMs = now;
+        }
+
+        private void Update()
+        {
+            if (Session == null) return;
+            double now = NowMs();
+            if (Texture != null && Texture.isPlaying && Texture.didUpdateThisFrame && Texture.width > 16)
+            {
+                int n = Texture.width * Texture.height;
+                if (_pixels == null || _pixels.Length != n) _pixels = new Color32[n];
+                Texture.GetPixels32(_pixels);
+                PushFrame(_pixels, Texture.width, Texture.height, now, bottomUp: true);
+            }
+            else Session.Tick(now);
+            if (contentRoot == null || !contentRoot.pumpSession) Session.Pump();
+        }
+
+        /// <summary>
+        /// One camera image: track it and move <see cref="targetCamera"/> to the pose. Unity textures are bottom-up
+        /// (<paramref name="bottomUp"/>). Returns false when the native tracker is unavailable or refused the frame.
+        /// </summary>
+        public bool PushFrame(Color32[] pixels, int width, int height, double nowMs, bool bottomUp = true)
+        {
+            Build();
+            EnsureSource(width, height);
+            if (Source == null || width > _maxW || height > _maxH) return false;
+            _grey = UnityConvert.ToGrey(pixels, width, height, bottomUp, _grey);
+            var k = CameraIntrinsics.FromHfov(width, height, horizontalFovDeg * Math.PI / 180);
+            FrameSample sample;
+            try { sample = Source.Step(nowMs, _grey, width, height, k); }
+            catch (ArgumentException) { return false; }
+            Session.Push(sample);
+            var r = Source.Last;
+            if (r.HasPose && targetCamera != null)
+            {
+                CameraPoseInUnity(r.MapFromCamera, out var pos, out var rot);
+                targetCamera.transform.SetPositionAndRotation(pos, rot);
+            }
+            return true;
+        }
+
+        /// <summary>
+        /// The tracker's camera pose (map frame, right-handed; camera +Y up, looking along −Z) as a Unity camera
+        /// transform (left-handed, looking along +Z).
+        /// </summary>
+        public static void CameraPoseInUnity(RigidPose mapFromCamera, out Vector3 position, out Quaternion rotation)
+        {
+            var u = EngineFrames.ToUnity(mapFromCamera);
+            position = UnityConvert.ToVector3(u.T);
+            rotation = UnityConvert.ToQuaternion(u.Q);
+        }
+
+        /// <summary>Forget the map (e.g. a new room); the next pose opens a new epoch.</summary>
+        public void ResetTracking() => Source?.Reset();
+
+        private void OnDestroy()
+        {
+            if (Texture != null) { Texture.Stop(); Destroy(Texture); }
+            if (contentRoot != null) contentRoot.Unbind();
+            _ = Session?.StopAsync();
+            Source?.Dispose();
+            Source = null;
+        }
+    }
+}

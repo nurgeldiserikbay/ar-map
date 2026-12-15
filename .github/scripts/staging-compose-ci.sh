@@ -84,3 +84,5 @@ compose up -d --wait --wait-timeout 90
 bash infra/staging/smoke.sh
 echo COMPOSE_TLS_RUNTIME_OK
 bash .github/scripts/staging-gateway-ci.sh
+
+source .github/scripts/staging-monitoring-ci.sh

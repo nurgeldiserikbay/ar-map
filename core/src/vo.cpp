@@ -1674,7 +1674,12 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
             rt_distance(fused.T, m.T, &fused_off, &unused);
             rt_distance(vo.T, m.T, &vo_off, &unused);
           }
-          if (fused.ok && fused_off > 1.5 * vo_off + 0.01) {
+          const bool take_marker = fused.ok && fused_off > vo_off + 0.01;
+          // Reacquisition with too few steady points and a fit worse than the map alone: the drifted points are in the
+          // fit, so the marker is the only reference. Move them onto it now; left in place they fight every later
+          // marker frame and the tracker loses the map when the marker leaves (large-area seed 2: 9 s lost).
+          if (take_marker && reacquire && !steady_only) correct_drifting(v, vo.T, m.T, f.ts_us);
+          if (take_marker) {
             // The fit landed farther from the marker than the map pose alone: the drifted points won over the marker
             // corners (large-area reacquisition: map 10 cm off, fused 19 cm). Trust the marker for this frame.
             std::memcpy(T, m.T, sizeof T);

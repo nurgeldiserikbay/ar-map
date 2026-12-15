@@ -97,7 +97,7 @@ namespace ArMap.Sdk.Tests.Editor
             Assert.That(path, Is.Not.Null);
             Assert.That(path.Count, Is.GreaterThanOrEqualTo(3), "a detour, not a straight line");
             Assert.That(path.All(p => p.y == 0.02f));
-            Assert.That(Vector3.Distance(path[path.Count - 1], new Vector3(0.625f, 0.02f, 1.625f)), Is.LessThan(0.2f), "ends at the goal's cell");
+            Assert.That(Vector3.Distance(path[path.Count - 1], new Vector3(0.625f, 0.02f, 1.875f)), Is.LessThan(0.05f), "ends at the nearest walkable cell to the goal (snapped off the sofa's margin)");
             for (int i = 1; i < path.Count; i++)
                 for (int s = 0; s <= 20; s++)
                     Assert.That(ArMapRoomObjects.CanStand(nav, Vector3.Lerp(path[i - 1], path[i], s / 20f)), Is.True, "every step on walkable floor");

@@ -1,14 +1,15 @@
 name: Core for Android (arm64-v8a)
 # Native core as a shared library for Unity on Android (plan C3, Android build handed to Claude on PR #180).
 # Builds core/ unchanged with the NDK toolchain and BUILD_SHARED_LIBS=ON, checks exported C symbols,
-# 16 KiB page alignment (Android 15+ devices) and no libc++_shared dependency, uploads the .so.
+# 16 KiB page alignment (Android 15+ devices) and no libc++_shared dependency, uploads the .so and a UPM tarball of
+# com.armap.sdk with the .so in Plugins/Android/arm64-v8a (sdk/unity/android-plugin).
 # Compiling here proves nothing about A51 / Note 13 Pro: device runs are separate.
 on:
   push:
     branches: [main]
-    paths: ['core/**', '.github/workflows/core-android.yml']
+    paths: ['core/**', 'sdk/unity/com.armap.sdk/**', 'sdk/unity/android-plugin/**', '.github/workflows/core-android.yml']
   pull_request:
-    paths: ['core/**', '.github/workflows/core-android.yml']
+    paths: ['core/**', 'sdk/unity/com.armap.sdk/**', 'sdk/unity/android-plugin/**', '.github/workflows/core-android.yml']
 permissions:
   contents: read
 env:
@@ -66,4 +67,32 @@ jobs:
             libar_map_core.so
             libar_map_core.sha256
             exported.txt
+          retention-days: 30
+      - name: Unity package with the library (UPM tarball)
+        run: |
+          set -euo pipefail
+          VER=$(python3 -c "import json;print(json.load(open('sdk/unity/com.armap.sdk/package.json'))['version'])")
+          STAGE=upm/package
+          mkdir -p upm
+          cp -r sdk/unity/com.armap.sdk "$STAGE"
+          mkdir -p "$STAGE/Plugins/Android/arm64-v8a"
+          cp libar_map_core.so "$STAGE/Plugins/Android/arm64-v8a/"
+          cp sdk/unity/android-plugin/libar_map_core.so.meta "$STAGE/Plugins/Android/arm64-v8a/"
+          # Folder metas with fixed GUIDs so re-installs keep them.
+          for d in Plugins Plugins/Android Plugins/Android/arm64-v8a; do
+            g=$(printf '%s' "com.armap.sdk/$d" | md5sum | cut -c1-32)
+            printf 'fileFormatVersion: 2\nguid: %s\nfolderAsset: yes\nDefaultImporter:\n  externalObjects: {}\n  userData: \n  assetBundleName: \n  assetBundleVariant: \n' "$g" > "$STAGE/$d.meta"
+          done
+          TGZ="com.armap.sdk-${VER}-${GITHUB_SHA::8}.tgz"
+          tar -C upm -czf "$TGZ" package
+          tar -tzf "$TGZ" | grep -q 'package/Plugins/Android/arm64-v8a/libar_map_core.so$'
+          tar -tzf "$TGZ" | grep -q 'package/package.json$'
+          sha256sum "$TGZ" | tee "$TGZ.sha256"
+          echo "TGZ=$TGZ" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: com.armap.sdk-upm-${{ github.sha }}
+          path: |
+            ${{ env.TGZ }}
+            ${{ env.TGZ }}.sha256
           retention-days: 30

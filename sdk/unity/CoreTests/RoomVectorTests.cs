@@ -88,5 +88,40 @@ namespace ArMap.Sdk.Tests
             Assert.Throws<SdkException>(() => RoomGeometry.FromJson(text.Replace("\"cols\":24", "\"cols\":25")));
             Assert.Throws<SdkException>(() => RoomGeometry.FromJson(text.Replace("\"walls\":[", "\"walls\":7,\"x\":[")));
         }
+
+        [Test]
+        public void NavGridsAndPaths()
+        {
+            foreach (var c in Root.GetProperty("nav").EnumerateArray())
+            {
+                var name = c.GetProperty("name").GetString();
+                var o = c.GetProperty("options");
+                var opts = new RoomNavGrid.Options();
+                if (o.TryGetProperty("agentRadiusM", out var ar)) opts.AgentRadiusM = ar.GetDouble();
+                if (o.TryGetProperty("unknown", out var u)) opts.UnknownCost = u.ValueKind == JsonValueKind.String ? (double?)null : u.GetDouble();
+                var n = RoomNavGrid.Build(G, opts);
+                var cost = Arr(c.GetProperty("cost"));
+                Assert.That(n.Cost.Length, Is.EqualTo(cost.Length), name);
+                for (int i = 0; i < cost.Length; i++) Assert.That((double)n.Cost[i], Is.EqualTo(cost[i]), name + " cell " + i);
+                foreach (var s in c.GetProperty("canStand").EnumerateArray())
+                    Assert.That(n.CanStand(s.GetProperty("x").GetDouble(), s.GetProperty("z").GetDouble()), Is.EqualTo(s.GetProperty("expected").GetBoolean()), name + " " + s.GetRawText());
+                foreach (var pc in c.GetProperty("paths").EnumerateArray())
+                {
+                    var a = Arr(pc.GetProperty("from"));
+                    var b = Arr(pc.GetProperty("to"));
+                    var got = n.FindPath(a[0], a[1], b[0], b[1]);
+                    var want = pc.GetProperty("expected");
+                    var what = name + " " + pc.GetProperty("from").GetRawText() + "->" + pc.GetProperty("to").GetRawText();
+                    if (want.ValueKind == JsonValueKind.Null) { Assert.That(got, Is.Null, what); continue; }
+                    Assert.That(got, Is.Not.Null, what);
+                    var pts = want.GetProperty("points").EnumerateArray().Select(Arr).ToArray();
+                    Assert.That(got.Points.Count, Is.EqualTo(pts.Length), what);
+                    for (int i = 0; i < pts.Length; i++) { Near(got.Points[i].X, pts[i][0], what); Near(got.Points[i].Z, pts[i][1], what); }
+                    Near(got.LengthM, want.GetProperty("lengthM").GetDouble(), what);
+                    Near(got.UnknownShare, want.GetProperty("unknownShare").GetDouble(), what);
+                }
+            }
+            Assert.That(RoomNavGrid.Build(new RoomGeometry()), Is.Null, "no grid");
+        }
     }
 }

@@ -49,5 +49,21 @@ namespace ArMap.Sdk.Unity
         /// <summary>Is the spot at a Unity-axes position (y ignored) free floor, blocked or not seen yet?</summary>
         public static FloorSpot FloorSpotAt(RoomGeometry g, Vector3 unityPosition, float radiusM) =>
             g.FloorSpotAt(unityPosition.x, -unityPosition.z, radiusM);
+
+        /// <summary>Can an agent stand at this Unity-axes position (y ignored)?</summary>
+        public static bool CanStand(RoomNavGrid nav, Vector3 unityPosition) => nav.CanStand(unityPosition.x, -unityPosition.z);
+
+        /// <summary>
+        /// A walking path on the real floor between two Unity-axes positions, as Unity points at height y
+        /// (e.g. the floor height), or null when there is no way. Use RoomNavGrid.Build(geometry) once per room.
+        /// </summary>
+        public static List<Vector3> FindPath(RoomNavGrid nav, Vector3 from, Vector3 to, float y, float snapM = 0.5f)
+        {
+            var p = nav.FindPath(from.x, -from.z, to.x, -to.z, snapM);
+            if (p == null) return null;
+            var pts = new List<Vector3>(p.Points.Count);
+            foreach (var q in p.Points) pts.Add(new Vector3((float)q.X, y, (float)-q.Z));
+            return pts;
+        }
     }
 }

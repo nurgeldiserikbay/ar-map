@@ -38,6 +38,7 @@ jobs:
           name: server-npm-sbom
           path: ${{ runner.temp }}/sbom.cdx.json
   image:
+    needs: dependencies
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -91,9 +92,10 @@ jobs:
             image-sbom.cdx.json
 
       # Preserve the exact scanned bytes, never rebuild for this handoff.
-      # Explicit main dispatch only; no registry push or public exposure.
+      # Main pushes matching the existing path filter or explicit main dispatch.
+      # No PR/scheduled export, registry push or public exposure.
       - name: Export scanned staging image
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && success()
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && success()
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/armap-release"
@@ -104,10 +106,10 @@ jobs:
           cp trivy-image.json image-sbom.cdx.json "$dir/"
           (cd "$dir" && sha256sum armap-server.tar.gz image-id.txt commit.txt trivy-image.json image-sbom.cdx.json > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && success()
+        if: (github.event_name == 'workflow_dispatch' || github.event_name == 'push') && github.ref == 'refs/heads/main' && success()
         with:
           name: armap-scanned-image-${{ github.sha }}
           path: ${{ runner.temp }}/armap-release/
-          retention-days: 7
+          retention-days: 3
           compression-level: 0
           if-no-files-found: error

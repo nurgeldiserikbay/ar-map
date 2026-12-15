@@ -55,3 +55,15 @@ test('409 reason is passed through only when known',async()=>{
   await assert.rejects(make(async()=>reply(body,409)).update(upd),e=>e.code==='CONFLICT'&&!('reason' in e));
  await assert.rejects(make(async()=>new Response('not json',{status:409})).update(upd),e=>e.code==='CONFLICT'&&e.reason===undefined);
 });
+
+test('mutation receipt must advance exactly one int64 version including delete replay',async()=>{
+ for(const anchorVersion of ['1','3','9223372036854775807']){
+  const client=make(async()=>reply({anchorId:'a',anchorVersion,deleted:true}));
+  await assert.rejects(client.remove({anchorId:'a',anchorVersion:'1'}),{code:'INTERNAL'});
+ }
+ const prior='9007199254740993',next='9007199254740994';
+ const client=make(async()=>reply({anchorId:'a',anchorVersion:next,deleted:true}));
+ for(let i=0;i<2;i++)assert.equal((await client.remove({anchorId:'a',anchorVersion:prior})).anchorVersion,next);
+ const stale=make(async()=>reply({anchorId:'a',anchorVersion:'1',deleted:false}));
+ await assert.rejects(stale.update({anchorId:'a',anchorVersion:'1',t:[0,0,0],q:[0,0,0,1]}),{code:'INTERNAL'});
+});

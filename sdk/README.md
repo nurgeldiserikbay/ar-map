@@ -77,6 +77,8 @@ session.SubscribePose(e => {
 // Update(): session.Push(...); session.Pump();
 ```
 Или готовый компонент пакета `ArMapContentRoot` (`com.armap.sdk`, Runtime/Unity): повесить на корень контента, разложенного в координатах комнаты, и вызвать `root.Bind(session)`. Он сам двигает корень по позе комнаты, мягко сглаживает мелкие поправки (`smoothingSeconds`), сразу перескакивает после потери и на скачках больше `snapDistanceM`, прячет контент, пока комнаты нет (`showWhileLimited` решает, показывать ли при `Limited`), и вызывает `Pump()` у `MarkerSpatialSession` (`pumpSession`). Проверен в настоящем Unity (`Tests/Editor/ContentRootTests.cs`).
+
+Реальная комната в Unity (`room-geometry-v0`, черновой формат): `RoomGeometry.FromJson(json)`, затем `ArMapRoomObjects.BuildColliders(root, g)` — статичные BoxCollider пола, стен и мебели (виртуальные предметы падают на настоящий пол и упираются в диван); `ArMapRoomObjects.BuildOccluderMesh(g)` — невидимая сетка стен и мебели для перекрытия (материал только в глубину, двусторонний, рисовать первым — выбирает игра); `ArMapRoomObjects.FloorSpotAt(g, pos, r)` — свободно ли место на полу. C#-версия сверяется с веб-версией по общему эталону `sdk/vectors/room-geometry-v0.json`.
 Перевести позу в свои игровые понятия (корень ёлки в virtual-world, `PlaceFrame` в PetFriend) игра делает у себя.
 
 ## Предложения к контракту (для ChatGPT)

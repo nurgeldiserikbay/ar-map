@@ -1,0 +1,77 @@
+using System.Collections.Generic;
+using System.Linq;
+using ArMap.Sdk;
+using ArMap.Sdk.Unity;
+using NUnit.Framework;
+using UnityEngine;
+
+namespace ArMap.Sdk.Tests.Editor
+{
+    /// <summary>Room colliders and occluder as real Unity objects; checked with Unity's own physics queries.</summary>
+    public class RoomObjectsTests
+    {
+        // Room x ±3, z −4..3 in ar-map (right-handed); a sofa at x 1..2, z −2..−1, 0.8 m high.
+        private const string Json = "{\"version\":\"room-geometry-v0\",\"floor\":{\"y\":0},\"ceiling\":null," +
+            "\"walls\":[{\"normal\":[-1,0],\"d\":-3,\"from\":[3,-4],\"to\":[3,3]},{\"normal\":[0,1],\"d\":-4,\"from\":[-3,-4],\"to\":[3,-4]}]," +
+            "\"obstacles\":[{\"min\":[1,0,-2],\"max\":[2,0.8,-1]}]," +
+            "\"grid\":{\"cellM\":0.5,\"x0\":-3,\"z0\":-4,\"cols\":2,\"rows\":2,\"cells\":[1,1,1,2]}}";
+
+        private GameObject _root;
+
+        [SetUp] public void Make() => _root = new GameObject("room");
+        [TearDown] public void Clean() => Object.DestroyImmediate(_root);
+
+        private static bool Solid(List<GameObject> objs, Vector3 p) =>
+            objs.Any(o => { var c = o.GetComponent<BoxCollider>(); Physics.SyncTransforms(); return (c.ClosestPoint(p) - p).sqrMagnitude < 1e-8f; });
+
+        [Test]
+        public void CollidersStandWhereTheRealRoomIsInUnityAxes()
+        {
+            var g = RoomGeometry.FromJson(Json);
+            var objs = ArMapRoomObjects.BuildColliders(_root.transform, g);
+            Assert.That(objs.Count, Is.EqualTo(4)); // floor, 2 walls, sofa
+            Assert.That(objs.All(o => o.transform.parent == _root.transform));
+            // ar-map z → Unity −z.
+            Assert.That(Solid(objs, new Vector3(1.5f, 0.4f, 1.5f)), Is.True, "sofa");
+            Assert.That(Solid(objs, new Vector3(1.5f, 0.4f, -1.5f)), Is.False, "mirror of the sofa is empty");
+            Assert.That(Solid(objs, new Vector3(3.05f, 1f, 0f)), Is.True, "behind the right wall");
+            Assert.That(Solid(objs, new Vector3(2.95f, 1f, 0f)), Is.False, "in front of it");
+            Assert.That(Solid(objs, new Vector3(0f, 1f, 4.05f)), Is.True, "behind the back wall (ar-map z = −4)");
+            Assert.That(Solid(objs, new Vector3(0f, -0.05f, 0f)), Is.True, "floor slab");
+            Assert.That(Solid(objs, new Vector3(0f, 0.05f, 0f)), Is.False, "just above the floor");
+        }
+
+        [Test]
+        public void CollidersMoveWithTheirParent()
+        {
+            var objs = ArMapRoomObjects.BuildColliders(_root.transform, RoomGeometry.FromJson(Json));
+            _root.transform.position = new Vector3(10, 0, 0);
+            Assert.That(Solid(objs, new Vector3(11.5f, 0.4f, 1.5f)), Is.True);
+        }
+
+        [Test]
+        public void OccluderMeshCoversWallsAndFurniture()
+        {
+            var mesh = ArMapRoomObjects.BuildOccluderMesh(RoomGeometry.FromJson(Json));
+            try
+            {
+                Assert.That(mesh.triangles.Length, Is.EqualTo(3 * (2 * 2 + 1 * 10))); // 2 wall quads, 1 box (5 quads)
+                var b = mesh.bounds;
+                Assert.That(b.max.x, Is.EqualTo(3.06f).Within(1e-4f), "right wall pushed back 6 cm");
+                Assert.That(b.max.z, Is.EqualTo(4.06f).Within(1e-4f), "back wall at Unity z = +4, pushed back");
+                Assert.That(b.max.y, Is.EqualTo(2.5f).Within(1e-4f), "default wall top without a ceiling");
+            }
+            finally { Object.DestroyImmediate(mesh); }
+        }
+
+        [Test]
+        public void FloorSpotTakesUnityPositions()
+        {
+            var g = RoomGeometry.FromJson(Json);
+            // Grid cells: ar-map x −3..−2, z −4..−3 (Unity z 3..4); the furniture cell is x −2.5..−2, z −3.5..−3.
+            Assert.That(ArMapRoomObjects.FloorSpotAt(g, new Vector3(0f, 0f, 0f), 0.2f), Is.EqualTo(FloorSpot.Unknown));
+            Assert.That(ArMapRoomObjects.FloorSpotAt(g, new Vector3(-2.3f, 0f, 3.3f), 0.1f), Is.EqualTo(FloorSpot.Blocked));
+            Assert.That(ArMapRoomObjects.FloorSpotAt(g, new Vector3(-2.75f, 0f, 3.25f), 0.1f), Is.EqualTo(FloorSpot.Free));
+        }
+    }
+}

@@ -89,3 +89,25 @@ jobs:
           path: |
             trivy-image.json
             image-sbom.cdx.json
+
+      # Preserve the exact scanned bytes, never rebuild for this handoff.
+      # Explicit main dispatch only; no registry push or public exposure.
+      - name: Export scanned staging image
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && success()
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/armap-release"
+          mkdir -p "$dir"
+          docker image save armap:scan | gzip -n > "$dir/armap-server.tar.gz"
+          docker image inspect armap:scan --format '{{.Id}}' > "$dir/image-id.txt"
+          printf '%s\n' "$GITHUB_SHA" > "$dir/commit.txt"
+          cp trivy-image.json image-sbom.cdx.json "$dir/"
+          (cd "$dir" && sha256sum armap-server.tar.gz image-id.txt commit.txt trivy-image.json image-sbom.cdx.json > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && success()
+        with:
+          name: armap-scanned-image-${{ github.sha }}
+          path: ${{ runner.temp }}/armap-release/
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error

@@ -44,6 +44,10 @@ constexpr double kBaMinMoveM = 0.1;
 constexpr int64_t kBaMaxGapUs = 700000;
 constexpr double kBaMaxStepM = 0.05, kBaMaxStepDeg = 2;
 constexpr uint32_t kBaIterations = 5;
+// With the gyroscope (tracker.ts baGyro): a turn alone also makes a window frame, and consecutive window frames get
+// a relative rotation prior from the gyroscope, σ² = (σ_bias·dt)² + σ_noise²·dt + 1e-6.
+constexpr double kBaMinTurnDeg = 5;
+constexpr double kGyroBiasSigma = 0.003, kGyroNoise = 0.006;
 constexpr uint32_t kBaMaxPoints = kBaWindow * kMaxTracks, kBaMaxObs = kBaWindow * kMaxTracks;
 // Relocalisation by descriptors when lost (tracker.ts relocalize, in-session: one image scale).
 constexpr uint32_t kRelocEvery = 2;
@@ -117,6 +121,9 @@ struct BaFrame {
   int64_t us;
   double T[12];
   bool anchored;  // the marker was in view: the frame carries the metric frame
+  bool has_prior;    // gyroscope rotation from the previous window frame known
+  double prior_R[9];  // R_this · R_previousᵀ (camera from map) by the gyroscope
+  double prior_dt;    // seconds since the previous window frame
   uint32_t n_obs;
   BaObs obs[kMaxTracks];
 };
@@ -356,6 +363,10 @@ struct Vo {
   int32_t* ba_point_lm;
   int32_t* ba_obs_idx;
   double* ba_obs_xy;
+  int32_t ba_prior_idx[2 * kBaWindow];
+  double ba_prior_rel[10 * kBaWindow];
+  double ba_gacc[9];  // gyroscope rotation since the last window frame
+  bool ba_gacc_ok;
   void* ba_scratch;
   size_t ba_scratch_cap;
 
@@ -1209,12 +1220,18 @@ bool try_loop(Vo* v, const VoFrame& f, const double* T, double* Tout) {
 // unless they carry the metric frame (made with the marker or older than the window); the two oldest frames and
 // every frame with the marker are fixed. Returns true and writes T when the adjustment is accepted.
 bool local_ba(Vo* v, const double* K, int64_t now, double* T, bool marker_in_view) {
+  const bool gyro = v->ba_gacc_ok;
   if (v->n_ba) {
     const BaFrame& last = v->ba[v->n_ba - 1];
     double dt, dr;
     rt_distance(last.T, T, &dt, &dr);
-    if (dt < kBaMinMoveM && now - last.us < kBaMaxGapUs) return false;
+    // A turn alone is a reason only with the gyroscope: without it, frames from a fast turn have no baseline and the
+    // window's rotation goes unconstrained.
+    const double turn_deg = gyro ? kBaMinTurnDeg : INFINITY;
+    if (dt < kBaMinMoveM && dr / kDeg < turn_deg && now - last.us < kBaMaxGapUs) return false;
   }
+  const bool prior = v->n_ba > 0 && gyro;
+  const int64_t prev_us = v->n_ba ? v->ba[v->n_ba - 1].us : now;
   if (v->n_ba == kBaWindow) {
     std::memmove(v->ba, v->ba + 1, sizeof(BaFrame) * (kBaWindow - 1));
     v->n_ba--;
@@ -1223,6 +1240,14 @@ bool local_ba(Vo* v, const double* K, int64_t now, double* T, bool marker_in_vie
   fr.us = now;
   std::memcpy(fr.T, T, sizeof fr.T);
   fr.anchored = marker_in_view;
+  fr.has_prior = prior;
+  std::memcpy(fr.prior_R, v->ba_gacc, sizeof fr.prior_R);
+  fr.prior_dt = static_cast<double>(now - prev_us) / 1e6;
+  {
+    const double I[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+    std::memcpy(v->ba_gacc, I, sizeof I);
+    v->ba_gacc_ok = true;
+  }
   fr.n_obs = 0;
   for (uint32_t i = 0; i < v->n_tracks; i++) {
     const Track& t = v->tracks[i];
@@ -1269,9 +1294,20 @@ bool local_ba(Vo* v, const double* K, int64_t now, double* T, bool marker_in_vie
       nO++;
     }
   }
+  uint32_t nP = 0;
+  for (uint32_t i = 1; i < nW; i++) {
+    const BaFrame& f = v->ba[i];
+    if (!f.has_prior) continue;
+    v->ba_prior_idx[2 * nP] = static_cast<int32_t>(i - 1);
+    v->ba_prior_idx[2 * nP + 1] = static_cast<int32_t>(i);
+    std::memcpy(v->ba_prior_rel + 10 * nP, f.prior_R, sizeof f.prior_R);
+    const double dt = f.prior_dt;
+    v->ba_prior_rel[10 * nP + 9] = std::sqrt((kGyroBiasSigma * dt) * (kGyroBiasSigma * dt) + kGyroNoise * kGyroNoise * dt + 1e-6);
+    nP++;
+  }
   double stats[4];
   const ar_status s = ba_solve_planes(K, nW, v->ba_poses, v->ba_pose_fixed, nX, v->ba_points, v->ba_point_fixed, nO,
-                                      v->ba_obs_idx, v->ba_obs_xy, 0, nullptr, nullptr, 0, nullptr, nullptr, kAssumedSigmaPx,
+                                      v->ba_obs_idx, v->ba_obs_xy, nP, v->ba_prior_idx, v->ba_prior_rel, 0, nullptr, nullptr, kAssumedSigmaPx,
                                       kReprojPx, kBaIterations, stats, v->ba_scratch, v->ba_scratch_cap, nullptr);
   (void)nFree;
   if (s != AR_OK || !(stats[1] < stats[0]) || stats[3] > nO * 0.2) return false;
@@ -1447,6 +1483,7 @@ void vo_reset(Vo* v) {
   v->path_since_marker = 0;
   v->was_tracking = false;
   v->n_ba = 0;
+  v->ba_gacc_ok = false;
   v->lost_frames = 0;
   v->rng = Rng{1};  // tracker.ts seed 1
   v->n_kf = v->kf_head = 0;
@@ -1471,6 +1508,13 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
   double gyro_now[9];
   const bool gyro_now_ok = f.has_gyro && v->has_last && v->gyro_acc_ok;
   if (gyro_now_ok) mat_mul(f.gyro_dR, v->gyro_acc, gyro_now);
+  if (f.has_gyro && v->ba_gacc_ok) {
+    double tmp[9];
+    mat_mul(f.gyro_dR, v->ba_gacc, tmp);
+    std::memcpy(v->ba_gacc, tmp, sizeof tmp);
+  } else {
+    v->ba_gacc_ok = false;
+  }
 
   // Pyramid of this frame; the previous one stays usable if the size did not change.
   const int prev_slot = v->cur;

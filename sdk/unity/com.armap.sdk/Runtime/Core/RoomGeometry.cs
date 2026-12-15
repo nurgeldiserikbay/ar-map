@@ -23,11 +23,15 @@ namespace ArMap.Sdk
             public double D;
             /// <summary>Ends of the seen part on the floor, map (x, z).</summary>
             public double FromX, FromZ, ToX, ToZ;
+            /// <summary>Heights seen, m (map y); points on it and their RMS distance to the plane, m (0 when parsed from JSON without them).</summary>
+            public double YMin, YMax, RmsM;
+            public int Points;
         }
 
         public sealed class Box
         {
             public V3 Min, Max;
+            public int Points;
         }
 
         public sealed class FloorGrid
@@ -40,6 +44,8 @@ namespace ArMap.Sdk
 
         public double? FloorY;
         public double? CeilingY;
+        /// <summary>Map points on the floor / ceiling plane and map points used / given (0 when parsed from JSON without them).</summary>
+        public int FloorPoints, CeilingPoints, PointsUsed, PointsTotal;
         public readonly List<Wall> Walls = new List<Wall>();
         public readonly List<Box> Obstacles = new List<Box>();
         public FloorGrid Grid;

@@ -145,6 +145,7 @@ const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
 
 void lifecycle() {
   check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
+  check(ar_tracker_capabilities() == AR_TRACKER_CAP_MARKER_POSE, "capabilities: marker pose only");
   ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
   auto c = config();
   check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");

@@ -154,6 +154,12 @@ typedef struct {
 /* Tracker ABI version (AR_TRACKER_ABI_VERSION of the build). */
 uint32_t ar_tracker_abi_version(void);
 
+/* What this build can do, as AR_TRACKER_CAP_* bits. A wrapper checks the bits
+   it needs instead of guessing from the version; later phases add bits (and
+   their own versioned structs) without changing v1. Unknown bits are ignored. */
+#define AR_TRACKER_CAP_MARKER_POSE 0x1u /* pose from the defining marker (phase 1) */
+uint32_t ar_tracker_capabilities(void);
+
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out);
 
 /* Process one frame. On AR_OK *out is fully written. */

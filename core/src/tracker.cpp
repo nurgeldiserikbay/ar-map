@@ -307,6 +307,8 @@ extern "C" {
 
 uint32_t ar_tracker_abi_version(void) { return AR_TRACKER_ABI_VERSION; }
 
+uint32_t ar_tracker_capabilities(void) { return AR_TRACKER_CAP_MARKER_POSE; }
+
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out) {
   if (!out || !valid_config(config)) return AR_INVALID;
   if (sizeof(void*) != 8) return AR_RANGE;  // tracker ABI 1 layouts are pinned for 64-bit targets only

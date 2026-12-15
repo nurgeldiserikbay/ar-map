@@ -75,7 +75,13 @@ namespace ArMap.Sdk
                 var f = RoomFix.FromSingleMarker(sessionFromMarker, roomFromMarker);
                 if (f.Kind == FixKind.Ok) fixes.Add(f.SessionFromRoom);
             }
-            if (fixes.Count == 0) return RoomFix.NoFix;
+            return Combine(fixes);
+        }
+
+        /// <summary>Room fix from several session_from_room candidates (one per seen, bound marker).</summary>
+        public RoomFix Combine(IReadOnlyList<RigidPose> fixes)
+        {
+            if (fixes == null || fixes.Count == 0) return RoomFix.NoFix;
             if (fixes.Count == 1) return RoomFix.Ok(fixes[0], Consistency.Unverified);
             for (int i = 0; i < fixes.Count; i++)
                 for (int j = i + 1; j < fixes.Count; j++)
@@ -83,6 +89,9 @@ namespace ArMap.Sdk
                         return RoomFix.ConflictFix;
             return RoomFix.Ok(fixes[0], Consistency.Consistent);
         }
+
+        /// <summary>The bindings this fusion uses.</summary>
+        public MarkerBindings Bindings => _bindings;
 
         /// <summary>One frame for MarkerSpatialSession.Push.</summary>
         public FrameSample Sample(double captureMonotonicMs, WorldTracking world, IEnumerable<ImageObservation> images) =>

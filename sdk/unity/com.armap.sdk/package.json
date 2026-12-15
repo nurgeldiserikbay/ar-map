@@ -8,6 +8,7 @@
     "name": "ar-map"
   },
   "dependencies": {
-    "com.unity.modules.physics": "1.0.0"
+    "com.unity.modules.physics": "1.0.0",
+    "com.unity.modules.audio": "1.0.0"
   }
 }

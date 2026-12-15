@@ -57,8 +57,9 @@ test('conditional head requests: large map, real PostgreSQL and authorization',{
  async function head(replica,token,etag){
   const start=performance.now();
   const r=await fetch(urls[replica]+path+'/head',{headers:{authorization:'Bearer '+token,...(etag?{'if-none-match':etag}:{})},signal:AbortSignal.timeout(10000)});
-  const bytes=(await r.arrayBuffer()).byteLength;
-  return {status:r.status,ms:performance.now()-start,bytes,etag:r.headers.get('etag'),generation:r.headers.get('x-map-generation'),revision:r.headers.get('x-map-revision')};
+  const raw=await r.arrayBuffer(),bytes=raw.byteLength;
+  let errorCode=null;if(r.status>=400&&bytes<=1024){try{const code=JSON.parse(Buffer.from(raw).toString('utf8')).code;if(['BUSY','UNAVAILABLE','INTEGRITY','ACCESS_DENIED','RATE_LIMITED','NOT_FOUND','INTERNAL'].includes(code))errorCode=code}catch{}}
+  return {status:r.status,errorCode,ms:performance.now()-start,bytes,etag:r.headers.get('etag'),generation:r.headers.get('x-map-generation'),revision:r.headers.get('x-map-revision')};
  }
  const initial=await head(0,owner.token);
  assert.equal(initial.status,200);assert.match(initial.etag,/^"[a-f0-9]{64}"$/);assert.equal(initial.generation,'1');assert.equal(initial.revision,published.revisionId);
@@ -74,6 +75,11 @@ test('conditional head requests: large map, real PostgreSQL and authorization',{
    await Promise.all(players.map(async(p,i)=>{
     for(let j=0;j<4;j++){
      const r=await head((i+j)%2,p.token,conditional?initial.etag:null);
+     if(r.status!==(conditional?304:200)){
+      const replica=(i+j)%2,pool=pools[replica];
+      t.diagnostic('AR_MAP_CONDITIONAL_FAILURE '+JSON.stringify({round:roundIndex+1,conditional,replica,status:r.status,errorCode:r.errorCode,ms:round(r.ms),pool:{total:pool.totalCount,idle:pool.idleCount,waiting:pool.waitingCount}}));
+      t.diagnostic(metrics[replica].render({pool,delay}));
+     }
      assert.equal(r.status,conditional?304:200);assert.equal(r.etag,initial.etag);assert.equal(r.generation,'1');assert.equal(r.revision,published.revisionId);
      assert.equal(r.bytes,conditional?0:initial.bytes);samples.push(r);
     }

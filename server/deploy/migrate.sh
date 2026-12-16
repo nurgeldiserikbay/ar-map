@@ -80,13 +80,13 @@ SQL
   owner_line='CREATE ROLE ar_map_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;'
   [[ "$(grep -Fxc "$owner_line" "$f")" == 1 ]] || exit 1
   cat >>"$tmp" <<'SQL'
-DO $
+DO $$
 BEGIN
  IF current_setting('server_version_num')::int NOT BETWEEN 160000 AND 169999
  OR NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcreaterole AND NOT rolsuper)
  OR NOT EXISTS(SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname=current_database() AND r.rolname=current_user)
  THEN RAISE EXCEPTION 'managed migration requires PostgreSQL 16 non-superuser database owner'; END IF;
-END $;
+END $$;
 SQL
   while IFS= read -r line; do
    printf '%s\n' "$line" >>"$tmp"
@@ -100,12 +100,12 @@ SQL
   done < <(sed '1d;$d' "$f")
   cat >>"$tmp" <<'SQL'
 SELECT format('REVOKE CREATE ON DATABASE %I FROM ar_map_owner',current_database()) \gexec
-DO $
+DO $$
 BEGIN
  IF has_database_privilege('ar_map_owner',current_database(),'CREATE') THEN
   RAISE EXCEPTION 'unexpected owner database CREATE privilege';
  END IF;
-END $;
+END $$;
 SQL
  else
   sed '1d;$d' "$f" >>"$tmp"

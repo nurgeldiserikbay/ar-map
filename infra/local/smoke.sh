@@ -62,12 +62,22 @@ if [[ ! -f "$tmp/issuer.json" ]]; then
   docker --context default run --rm --network none node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 node -e 'const {publicKey}=require("node:crypto").generateKeyPairSync("ed25519");console.log(JSON.stringify([{projectId:"local-demo",issuer:"local",kid:"demo",publicKeyPem:publicKey.export({type:"spki",format:"pem"})}]))' > "$tmp/issuer.json.new"
   mv "$tmp/issuer.json.new" "$tmp/issuer.json"
 fi
-# Only the disposable HTTPS test has a signing key. Never provision a
-# permanent signing key or a token issuance endpoint in the local LAN profile.
-if [[ "$mode" == https-test ]]; then
-  openssl genpkey -algorithm ED25519 -out "$tmp/test-signer.pem"
+# Explicit operator mode only; private signer stays in owner-only host state.
+operator="${AR_MAP_LOCAL_OPERATOR_SESSIONS:-NO}"
+[[ "$operator" == YES || "$operator" == NO ]] || exit 1
+if [[ "$mode" == https-test || ( "$mode" == start && "$operator" == YES ) ]]; then
+  if [[ "$mode" == start && -z "${AR_MAP_LOCAL_HTTPS_BIND:-}" ]]; then echo 'Operator mode requires explicit HTTPS bind'; exit 1; fi
+  if [[ ! -f "$tmp/test-signer.pem" ]]; then
+    openssl genpkey -algorithm ED25519 -out "$tmp/test-signer.pem"
+  fi
   openssl pkey -in "$tmp/test-signer.pem" -pubout -out "$tmp/test-signer.pub"
   docker --context default run --rm -i --network none node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 node -e 'const publicKeyPem=require("node:fs").readFileSync(0,"utf8");console.log(JSON.stringify([{projectId:"local-demo",issuer:"local",kid:"demo",publicKeyPem}]))' < "$tmp/test-signer.pub" > "$tmp/issuer.json"
+fi
+# Disabling operator mode rotates away from its public signing key.
+if [[ "$mode" == start && "$operator" == NO && -f "$tmp/test-signer.pem" ]]; then
+  docker --context default run --rm --network none node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 node -e 'const {publicKey}=require("node:crypto").generateKeyPairSync("ed25519");console.log(JSON.stringify([{projectId:"local-demo",issuer:"local",kid:"demo",publicKeyPem:publicKey.export({type:"spki",format:"pem"})}]))' > "$tmp/issuer.json.new"
+  mv "$tmp/issuer.json.new" "$tmp/issuer.json"
+  rm -f "$tmp/test-signer.pem" "$tmp/test-signer.pub"
 fi
 export LOCAL_ISSUER="$(cat "$tmp/issuer.json")"
 export LOCAL_ROOT="$root" LOCAL_TLS="$tmp/tls" LOCAL_IMAGE="$project:demo"
@@ -210,7 +220,7 @@ GRANT ar_map_api TO local_api;
 GRANT ar_map_exchange TO local_exchange;
 INSERT INTO ar_map.projects(id) VALUES('local-demo') ON CONFLICT DO NOTHING;
 SQL
-if [[ "$mode" == https-test ]]; then
+if [[ "$mode" == https-test || ( "$mode" == start && "$operator" == YES ) ]]; then
   compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 <<'SQL'
 INSERT INTO ar_map.project_actors(project_id,actor_id,child_mode,adult_write_consent)
 VALUES('local-demo','synthetic-owner',false,true),('local-demo','synthetic-reader',false,true),('local-demo','synthetic-outsider',false,true) ON CONFLICT DO NOTHING;

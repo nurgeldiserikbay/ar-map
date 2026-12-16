@@ -29,6 +29,7 @@ jobs:
         run: |
           (cd prototypes/marker-core && npm ci)
           (cd prototypes/visual-tracking && npm ci)
+          python3 -c 'import numpy' 2>/dev/null || python3 -m pip install --user numpy==2.2.6 || python3 -m pip install --user --break-system-packages numpy==2.2.6
       - name: Build the replay tool
         run: |
           cmake -S core -B build/core -DCMAKE_BUILD_TYPE=Release
@@ -64,6 +65,13 @@ jobs:
               build/core/tracker_replay "replay/$s.world.arfr" --json | tee "replay/world/$s.short.json"
               build/core/tracker_replay "replay/$s.world1.arfr" --json | tee "replay/world/$s.same.json"
               rm "replay/$s.world.arfr" "replay/$s.world1.arfr"
+            fi
+            if [ "$s" = room-loop ]; then
+              # IMU axes, clock offset and bias found from the poses alone (what a phone recording with ARCore needs).
+              build/core/tracker_replay "replay/$s.arfr" --no-imu --dump replay/imu.dump > /dev/null
+              python3 core/tools/imu_check.py "replay/$s.arfr" replay/imu.dump
+              python3 core/tools/imu_check.py "replay/$s.arfr" replay/imu.dump --json > replay/imu-check.out
+              rm replay/imu.dump
             fi
             rm "replay/$s.arfr"
           done
@@ -115,6 +123,19 @@ jobs:
           print(f"twin-walls (gait, gyro): native {g['coverage']*100:.0f}% p95 {g['posP95Cm']:.2f} cm")
           if g['coverage'] < 0.95: bad.append(f"twin-walls (gait, gyro): native coverage {g['coverage']*100:.0f}% < 95%")
           if not (g["posP95Cm"] <= 15): bad.append(f"twin-walls (gait, gyro): native p95 {g['posP95Cm']:.1f} cm > 15 cm")
+          if bad: print('\n'.join(bad)); sys.exit(1)
+          PY
+      - name: Check (IMU calibration from poses)
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          r = json.load(open('replay/imu-check.out'))
+          bad = []
+          if r['cameraFromDeviceRounded'] != [1, 0, 0, 0, -1, 0, 0, 0, -1]: bad.append(f"camera ← device {r['cameraFromDevice']}")
+          if abs(r['imuMinusCameraMs'] - 30) > 6: bad.append(f"offset {r['imuMinusCameraMs']} ms, simulated 30")
+          if any(abs(abs(b) - 0.012) > 0.004 for b in r['gyroBiasRadS']): bad.append(f"gyro bias {r['gyroBiasRadS']}, simulated ±0.012")
+          if abs(r['accelWorldMean'][1] - 9.81) > 0.3: bad.append(f"gravity {r['accelWorldMean']}")
+          print(r)
           if bad: print('\n'.join(bad)); sys.exit(1)
           PY
       - name: Frame time, base → this change (same machine, same frames)

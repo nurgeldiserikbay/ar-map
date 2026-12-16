@@ -118,6 +118,21 @@ namespace ArMap.Sdk
             _imuOffUs = imuMinusCameraUs;
         }
 
+        /// <summary>
+        /// Write IMU readings into the <see cref="Recorder"/> file without giving them to the tracker (e.g. while the
+        /// phone's axes and clock are still to be calibrated offline). Call before the recording's first frame: the
+        /// file header then carries <paramref name="cameraFromDevice"/> and <paramref name="imuMinusCameraUs"/>.
+        /// </summary>
+        public void RecordImuOnly(double[] cameraFromDevice, long imuMinusCameraUs = 0)
+        {
+            if (cameraFromDevice == null || cameraFromDevice.Length != 9) throw new ArgumentException("cameraFromDevice must hold 9 values", nameof(cameraFromDevice));
+            _imuCfd = (double[])cameraFromDevice.Clone();
+            _imuOffUs = imuMinusCameraUs;
+        }
+
+        /// <summary>Readings for the recording only (see <see cref="RecordImuOnly"/>); nothing without a recorder.</summary>
+        public void RecordImu(IReadOnlyList<ImuReading> samples) => Recorder?.AddImu(samples);
+
         /// <summary>IMU readings stamped up to the next frame's capture time (see <see cref="NativeTracker.PushImu"/>).</summary>
         public void PushImu(IReadOnlyList<ImuReading> samples)
         {

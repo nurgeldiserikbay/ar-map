@@ -1,0 +1,37 @@
+name: ARM64 local server runtime
+on:
+  push:
+    paths: ['server/**','contracts/**','infra/local/**','.github/workflows/server-arm64.yml']
+  pull_request:
+    paths: ['server/**','contracts/**','infra/local/**','.github/workflows/server-arm64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify native ARM64 runner and Docker
+        run: |
+          set -euo pipefail
+          [[ "$(uname -m)" == aarch64 ]]
+          [[ "$(docker info --format '{{.Architecture}}')" == aarch64 ]]
+          echo ARM64_NATIVE_RUNNER_OK
+      - name: Native ARM64 signed map and persistence
+        run: AR_MAP_LOCAL_SYNTHETIC_ONLY=YES bash infra/local/smoke.sh https-test
+      - name: Confirm native image architecture
+        run: |
+          set -euo pipefail
+          found=0
+          while read -r image; do
+            [[ -n "$image" ]] || continue
+            [[ "$(docker image inspect --format '{{.Architecture}}' "$image")" == arm64 ]]
+            [[ "$(docker run --rm --network none --entrypoint node "$image" -p process.arch)" == arm64 ]]
+            found=1
+          done < <(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E '^armap-local-[a-f0-9]{12}:demo$' || true)
+          [[ "$found" == 1 ]]
+          echo ARM64_SERVER_RUNTIME_OK

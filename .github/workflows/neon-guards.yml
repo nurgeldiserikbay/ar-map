@@ -1,0 +1,18 @@
+name: Neon migration guard tests
+on:
+  push:
+    paths: ['infra/neon/**','.github/workflows/neon-guards.yml']
+  pull_request:
+    paths: ['infra/neon/**','.github/workflows/neon-guards.yml']
+permissions:
+  contents: read
+jobs:
+  guards:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash -n infra/neon/migrate-synthetic.sh infra/neon/guard-test.sh
+      - run: bash infra/neon/guard-test.sh

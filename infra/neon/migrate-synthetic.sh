@@ -3,6 +3,8 @@ set -euo pipefail
 # Only the dedicated disposable-data Neon project. Never accepts another host.
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 umask 077
+# Refuse ambiguous apply flags instead of silently interpreting them.
+[[ "${AR_MAP_NEON_APPLY:-false}" =~ ^(true|false)$ ]] || { echo INVALID_NEON_APPLY; exit 1; }
 # Construct a private libpq service file from the secret; no secret in argv.
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -16,10 +18,12 @@ try {
  const password=decodeURIComponent(u.password);
  if(!password||/[\r\n\x00]/.test(password)||password.trim()!==password)throw Error();
  // Ignore URI connection options. Require hostname verification with system roots.
- writeFileSync(process.env.AR_MAP_NEON_SERVICE_FILE,'[armap_neon]\nhost='+host+'\nport=5432\ndbname=armap_staging\nuser=armap_admin\npassword='+password+'\nsslmode=verify-full\nsslrootcert=/etc/ssl/certs/ca-certificates.crt\nconnect_timeout=15\n',{mode:0o600});
+ writeFileSync(process.env.AR_MAP_NEON_SERVICE_FILE,'[armap_neon]\nhost='+host+'\nport=5432\ndbname=armap_staging\nuser=armap_admin\npassword='+password+'\nsslmode=verify-full\ngssencmode=disable\nsslrootcert=/etc/ssl/certs/ca-certificates.crt\nconnect_timeout=15\n',{mode:0o600});
 }catch{console.error('INVALID_NEON_TARGET');process.exit(1)}
 JS
-unset AR_MAP_NEON_DATABASE_URL PGHOST PGHOSTADDR PGPORT PGDATABASE PGUSER PGPASSWORD PGPASSFILE PGOPTIONS PGSSLMODE PGSSLROOTCERT PGSSLCERT PGSSLKEY PGSERVICE PGSERVICEFILE PGCHANNELBINDING
+unset AR_MAP_NEON_DATABASE_URL
+# Remove all inherited libpq overrides, including less common TLS/GSS settings.
+for name in ${!PG@}; do unset "$name"; done
 export PGSERVICEFILE="$tmp/service" PGSERVICE=armap_neon
 # Do not print SQL errors: provider diagnostics might include sensitive context.
 run(){ if ! "$@" >"$tmp/log" 2>&1; then echo NEON_STEP_FAILED >&2; exit 1; fi; }

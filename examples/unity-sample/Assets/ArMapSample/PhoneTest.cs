@@ -37,6 +37,9 @@ namespace ArMapSample
         private float _fps;
         private int _frames;
         private float _fpsT;
+        private readonly RecordingShare _share = new RecordingShare();
+        private bool _hasRecordings;
+        private float _recCheckT;
         private bool _gyro;
         private GUIStyle _text, _button;
         private Transform _world;  // marker, cube and grid: the tracker's map frame
@@ -232,6 +235,7 @@ namespace ArMapSample
             else if (_arRoom != null) s.AppendFormat("\nточек ARCore для комнаты: {0}", _arRoom.Points.Count);
             if (_arRef.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_arRef.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_arRef.RecordingPath);
+            if (_share.Status != null) s.Append('\n').Append(_share.Status);
             _status = s.ToString();
         }
 
@@ -255,6 +259,7 @@ namespace ArMapSample
 
         private void Update()
         {
+            if ((_recCheckT -= Time.unscaledDeltaTime) <= 0) { _recCheckT = 1f; _hasRecordings = RecordingShare.Recordings().Count > 0; }
             _frames++;
             _fpsT += Time.unscaledDeltaTime;
             if (_fpsT >= 1f) { _fps = _frames / _fpsT; _frames = 0; _fpsT = 0; }
@@ -281,6 +286,7 @@ namespace ArMapSample
             if (_cam.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_cam.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_cam.RecordingPath);
             if (_arMessage != null) s.Append('\n').Append(_arMessage);
+            if (_share.Status != null) s.Append('\n').Append(_share.Status);
             _status = s.ToString();
         }
 
@@ -331,6 +337,8 @@ namespace ArMapSample
                     if (arRec) _arRef.StopRecording();
                     else _arRef.StartRecording();
                 }
+                if (!arRec && _hasRecordings && !_share.Busy && GUI.Button(new Rect(2 * u + bw, y, bw, bh), "Поделиться записью", _button))
+                    StartCoroutine(_share.ExportAndShare());
                 if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _arRef != null)
                 {
                     _arRef.ResetTracking();
@@ -353,6 +361,8 @@ namespace ArMapSample
             if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) _cam.ResetTracking();
             if (HasArLoader() && !_arStarting && GUI.Button(new Rect(u, y - bh - u, Screen.width - 2 * u, bh), "Сравнить с ARCore", _button))
                 StartCoroutine(StartArCore());
+            if (!rec && _hasRecordings && !_share.Busy && GUI.Button(new Rect(u, y - 2 * (bh + u), Screen.width - 2 * u, bh), "Поделиться записью (Telegram, Диск…)", _button))
+                StartCoroutine(_share.ExportAndShare());
         }
     }
 }

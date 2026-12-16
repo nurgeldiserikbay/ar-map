@@ -57,7 +57,7 @@ try{
   console.log('LOCAL_PUBLISHED_MAP_RESTART_OK');
   // Verify the existing optimistic-concurrency contract through real HTTPS.
   // The contributor creates the anchor; the space owner can also edit it.
-  const o=owner.body.token,r=reader.body.token,x=outsider.body.token;
+  let o=owner.body.token,r=reader.body.token,x=outsider.body.token;
   const map=JSON.parse(proof.body);
   const baseline=await checked(proof.path+'/changes',o,'GET',undefined,200);
   assert.equal(baseline.status,'reset');
@@ -114,7 +114,7 @@ try{
   assert.deepEqual(retry,deleted);
   const reconnected=exchange(assertion('synthetic-reader'));
   assert.equal(reconnected.status,201);
-  const fresh=reconnected.body.token;
+  let fresh=reconnected.body.token;
   let cursor=offlineCursor;
   const recovered=[];
   for(let page=0;page<3;page++){
@@ -167,7 +167,7 @@ try{
   // Stay below its documented 10 requests/s and 12 connection limits.
   // Separate signed sessions, alternating full and conditional reads, with
   // outsider and revoked-session probes in every batch.
-  const tokens=[owner.body.token,reader.body.token];
+  const tokens=[o,r];
   const etag='"'+proof.digest+'"',samples=[];
   const soak=process.env.AR_MAP_LOCAL_SOAK??'NO';
   assert.ok(['YES','NO','EXTENDED'].includes(soak));
@@ -182,9 +182,21 @@ try{
   await sleep(1200);
   for(let batch=0;batch<batches;batch++){
    const start=performance.now();
+   if(soak==='EXTENDED'&&batch===450){
+    // Signed sessions expire after 900 seconds. Renew through the normal
+    // identity exchange without changing the production session lifetime.
+    const renewedOwner=exchange(assertion('synthetic-owner'));
+    const renewedReader=exchange(assertion('synthetic-reader'));
+    const renewedOutsider=exchange(assertion('synthetic-outsider'));
+    const renewedFresh=exchange(assertion('synthetic-reader'));
+    for(const renewed of [renewedOwner,renewedReader,renewedOutsider,renewedFresh])assert.equal(renewed.status,201);
+    o=renewedOwner.body.token;r=renewedReader.body.token;x=renewedOutsider.body.token;fresh=renewedFresh.body.token;
+    tokens[0]=o;tokens[1]=r;
+    console.log('LOCAL_HTTPS_SOAK_SESSION_RENEWAL_OK');
+   }
    const jobs=[
     ...Array.from({length:4},(_,i)=>({token:tokens[i%2],conditional:(i+batch)%2===0,status:(i+batch)%2===0?304:200})),
-    {token:outsider.body.token,conditional:true,status:403},
+    {token:x,conditional:true,status:403},
     {token:proof.revokedToken,conditional:true,status:403}
    ];
    await Promise.all(jobs.map(async j=>{

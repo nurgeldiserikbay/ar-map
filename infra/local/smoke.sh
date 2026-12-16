@@ -251,7 +251,30 @@ if [[ -n "$LOCAL_HTTPS_BIND" ]]; then
   if [[ "$mode" == https-test ]]; then
     # Host-side test runner uses docker exec to reach the private identity
     # loopback. The signing key stays on the disposable host.
-    node infra/local/auth-map.test.mjs "$project" "$tmp/test-signer.pem" "$tmp/https/ca.crt"
+    node infra/local/auth-map.test.mjs "$project" "$tmp/test-signer.pem" "$tmp/https/ca.crt" publish "$tmp/map-proof.json"
+    # Recreate every container, retaining only the named DB volume and
+    # synthetic configuration. The gateway must bind to the new API namespace.
+    compose down --remove-orphans
+    compose up -d --wait --wait-timeout 90 db
+    compose up -d --no-build api identity
+    for service in api identity; do
+      port=8080; [[ "$service" != identity ]] || port=8081
+      ready=0
+      for i in $(seq 1 30); do
+        if compose exec -T "$service" node -e 'fetch("http://127.0.0.1:"+process.argv[1]+"/readyz",{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))' "$port"; then ready=1; break; fi
+        sleep 2
+      done
+      [[ "$ready" == 1 ]]
+    done
+    compose up -d gateway
+    ready=0
+    for i in $(seq 1 20); do
+      if [[ "$(curl --noproxy '*' --cacert "$tmp/https/ca.crt" -sS --max-time 3 -o /dev/null -w '%{http_code}' "$url/healthz" || true)" == 404 ]]; then ready=1; break; fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]]
+    node infra/local/auth-map.test.mjs "$project" "$tmp/test-signer.pem" "$tmp/https/ca.crt" restore "$tmp/map-proof.json"
+    rm -f "$tmp/map-proof.json"
   fi
   if [[ "$mode" == start ]]; then printf 'Map API: %s\nCA: %s\n' "$url" "$tmp/https/ca.crt"; fi
 fi

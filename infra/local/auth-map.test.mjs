@@ -1,0 +1,86 @@
+// Disposable local synthetic integration test. Never accepts a remote target.
+import assert from 'node:assert/strict';
+import {readFileSync,writeFileSync} from 'node:fs';
+import {randomUUID,sign,createHash} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import https from 'node:https';
+const [project,keyPath,caPath,phase,proofPath]=process.argv.slice(2);
+assert.ok(['publish','restore'].includes(phase)&&proofPath);
+assert.match(project,/^armap-local-[a-f0-9]{12}$/);
+assert.equal(process.env.AR_MAP_LOCAL_SYNTHETIC_ONLY,'YES');
+const key=readFileSync(keyPath),ca=readFileSync(caPath);
+const enc=x=>Buffer.from(JSON.stringify(x)).toString('base64url');
+function assertion(actor){
+ const now=Math.floor(Date.now()/1000);
+ const data=enc({alg:'EdDSA',typ:'ar-map+jwt',kid:'demo'})+'.'+enc({iss:'local',aud:'ar-map-session-v1',project:'local-demo',sub:actor,jti:randomUUID(),iat:now,exp:now+60});
+ return data+'.'+sign(null,Buffer.from(data),key).toString('base64url');
+}
+function exchange(value){
+ const code='let s="";for await(const c of process.stdin)s+=c;const r=await fetch("http://127.0.0.1:8081/v1/session/exchange",{method:"POST",headers:{"content-type":"application/json"},body:s,signal:AbortSignal.timeout(10000)});console.log(JSON.stringify({status:r.status,body:await r.json()}))';
+ return JSON.parse(execFileSync('docker',['--context','default','exec','-i',project+'-identity-1','node','--input-type=module','-e',code],{input:JSON.stringify({assertion:value}),encoding:'utf8',timeout:15000}));
+}
+function call(path,token,method='GET',value,extra={}){
+ return new Promise((resolve,reject)=>{
+  const body=value===undefined?undefined:Buffer.from(JSON.stringify(value));
+  const req=https.request({hostname:'127.0.0.1',port:18443,path,method,ca,rejectUnauthorized:true,headers:{authorization:'Bearer '+token,...(body?{'content-type':'application/json','content-length':body.length}:{}),...extra}},res=>{
+   const parts=[];let total=0;
+   res.on('data',x=>{total+=x.length;if(total>1024*1024){req.destroy(Error('response too large'));return}parts.push(x)});
+   res.on('error',reject);res.on('end',()=>resolve({status:res.statusCode,headers:res.headers,raw:Buffer.concat(parts)}));
+  });
+  req.on('error',reject);req.setTimeout(10000,()=>req.destroy(Error('timeout')));req.end(body);
+ });
+}
+async function checked(path,token,method,value,status,extra){
+ const r=await call(path,token,method,value,extra);
+ assert.equal(r.status,status,method+' '+path.replace(/[a-f0-9-]{36}/g,'<id>'));
+ return r.raw.length?JSON.parse(r.raw):null;
+}
+try{
+ if(phase==='restore'){
+  const proof=JSON.parse(readFileSync(proofPath,'utf8'));
+  assert.match(proof.path,/^\/v1\/spaces\/[A-Za-z0-9_-]+\/maps\/[A-Za-z0-9_-]+$/);
+  const owner=exchange(assertion('synthetic-owner')),reader=exchange(assertion('synthetic-reader')),outsider=exchange(assertion('synthetic-outsider'));
+  assert.equal(owner.status,201);assert.equal(reader.status,201);assert.equal(outsider.status,201);
+  for(const t of [owner.body.token,reader.body.token]){
+   const head=await call(proof.path+'/head',t);
+   assert.equal(head.status,200);
+   assert.equal(head.headers['x-map-revision'],proof.revision);
+   assert.equal(head.headers['x-map-sha256'],proof.digest);
+   assert.equal(createHash('sha256').update(head.raw).digest('hex'),proof.digest);
+   assert.equal(head.raw.toString(),proof.body,'restored canonical bytes');
+  }
+  await checked(proof.path+'/head',outsider.body.token,'GET',undefined,403);
+  await checked(proof.path+'/head',proof.revokedToken,'GET',undefined,403);
+  console.log('LOCAL_PUBLISHED_MAP_RESTART_OK');
+ }else{
+ const signed=assertion('synthetic-owner'),owner=exchange(signed);
+ assert.equal(owner.status,201);assert.equal(exchange(signed).status,401);
+ const reader=exchange(assertion('synthetic-reader')),outsider=exchange(assertion('synthetic-outsider'));
+ assert.equal(reader.status,201);assert.equal(outsider.status,201);
+ const o=owner.body.token,r=reader.body.token,x=outsider.body.token;
+ for(const t of [o,r,x])assert.ok(typeof t==='string'&&t.length>=43,'session token issued');
+ const {spaceId}=await checked('/v1/spaces',o,'POST',{scope:'home'},201);
+ const root='/v1/spaces/'+spaceId;
+ await checked(root+'/members/synthetic-reader',o,'PUT',{role:'contributor'},200);
+ const {mapId,frameId}=await checked(root+'/maps',o,'POST',{},201);
+ const path=root+'/maps/'+mapId;
+ const points=[[0,0,0],[1,0,0],[0,1,0],[1,1,0],[0,0,1],[1,0,1],[0,1,1],[1,1,1],[2,1,0]];
+ const draft={schema:1,spaceId,mapId,baseRevision:null,frameId,convention:'RH_Y_UP',producer:'device',descriptorAlgorithm:null,landmarks:points.map((position,i)=>({id:'p'+i,position,descriptor:null,observations:2}))};
+ const receipt=await checked(path+'/drafts',r,'POST',draft,202,{'idempotency-key':'local-map-first','x-map-generation':'0'});
+ await checked(path+'/review',o,'POST',{candidateId:receipt.candidateId,accept:true},200);
+ const published=await checked(path+'/publish',o,'POST',{candidateId:receipt.candidateId,expectedRevision:null,expectedGeneration:0},200);
+ const head=await call(path+'/head',r);
+ assert.equal(head.status,200);assert.equal(head.headers['x-map-revision'],published.revisionId);
+ assert.equal(head.raw.toString(),JSON.stringify(draft));
+ assert.equal(head.headers['x-map-sha256'],createHash('sha256').update(head.raw).digest('hex'));
+ await checked(path+'/head',x,'GET',undefined,403);
+ await checked('/v1/session',r,'DELETE',undefined,204);
+ await checked(path+'/head',r,'GET',undefined,403);
+ writeFileSync(proofPath,JSON.stringify({path,revision:published.revisionId,digest:createHash('sha256').update(head.raw).digest('hex'),body:head.raw.toString(),revokedToken:r}),{mode:0o600,flag:'wx'});
+ console.log('LOCAL_SIGNED_MAP_ROUNDTRIP_OK');
+ }
+}catch(e){
+ // Do not log assertion/token material or server responses.
+ console.error('LOCAL_SIGNED_MAP_ROUNDTRIP_FAILED',e instanceof assert.AssertionError?'assertion failed':'request failed');
+ process.exitCode=1;
+}

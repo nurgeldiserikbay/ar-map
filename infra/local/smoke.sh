@@ -62,6 +62,13 @@ if [[ ! -f "$tmp/issuer.json" ]]; then
   docker --context default run --rm --network none node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 node -e 'const {publicKey}=require("node:crypto").generateKeyPairSync("ed25519");console.log(JSON.stringify([{projectId:"local-demo",issuer:"local",kid:"demo",publicKeyPem:publicKey.export({type:"spki",format:"pem"})}]))' > "$tmp/issuer.json.new"
   mv "$tmp/issuer.json.new" "$tmp/issuer.json"
 fi
+# Only the disposable HTTPS test has a signing key. Never provision a
+# permanent signing key or a token issuance endpoint in the local LAN profile.
+if [[ "$mode" == https-test ]]; then
+  openssl genpkey -algorithm ED25519 -out "$tmp/test-signer.pem"
+  openssl pkey -in "$tmp/test-signer.pem" -pubout -out "$tmp/test-signer.pub"
+  docker --context default run --rm -i --network none node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 node -e 'const publicKeyPem=require("node:fs").readFileSync(0,"utf8");console.log(JSON.stringify([{projectId:"local-demo",issuer:"local",kid:"demo",publicKeyPem}]))' < "$tmp/test-signer.pub" > "$tmp/issuer.json"
+fi
 export LOCAL_ISSUER="$(cat "$tmp/issuer.json")"
 export LOCAL_ROOT="$root" LOCAL_TLS="$tmp/tls" LOCAL_IMAGE="$project:demo"
 # HTTPS is opt-in; only explicit private IPv4 or loopback, never wildcard.
@@ -203,6 +210,12 @@ GRANT ar_map_api TO local_api;
 GRANT ar_map_exchange TO local_exchange;
 INSERT INTO ar_map.projects(id) VALUES('local-demo') ON CONFLICT DO NOTHING;
 SQL
+if [[ "$mode" == https-test ]]; then
+  compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO ar_map.project_actors(project_id,actor_id,child_mode,adult_write_consent)
+VALUES('local-demo','synthetic-owner',false,true),('local-demo','synthetic-reader',false,true),('local-demo','synthetic-outsider',false,true) ON CONFLICT DO NOTHING;
+SQL
+fi
 compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -f /repo/server/deploy/install-signed-session-policy.sql
 compose build api
 compose up -d --no-build api identity
@@ -235,6 +248,34 @@ if [[ -n "$LOCAL_HTTPS_BIND" ]]; then
   done
   if curl --noproxy '*' -sS --max-time 5 -o /dev/null "$url/healthz"; then exit 1; fi
   echo LOCAL_HTTPS_AUTH_BOUNDARY_OK
+  if [[ "$mode" == https-test ]]; then
+    # Host-side test runner uses docker exec to reach the private identity
+    # loopback. The signing key stays on the disposable host.
+    node infra/local/auth-map.test.mjs "$project" "$tmp/test-signer.pem" "$tmp/https/ca.crt" publish "$tmp/map-proof.json"
+    # Recreate every container, retaining only the named DB volume and
+    # synthetic configuration. The gateway must bind to the new API namespace.
+    compose down --remove-orphans
+    compose up -d --wait --wait-timeout 90 db
+    compose up -d --no-build api identity
+    for service in api identity; do
+      port=8080; [[ "$service" != identity ]] || port=8081
+      ready=0
+      for i in $(seq 1 30); do
+        if compose exec -T "$service" node -e 'fetch("http://127.0.0.1:"+process.argv[1]+"/readyz",{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))' "$port"; then ready=1; break; fi
+        sleep 2
+      done
+      [[ "$ready" == 1 ]]
+    done
+    compose up -d gateway
+    ready=0
+    for i in $(seq 1 20); do
+      if [[ "$(curl --noproxy '*' --cacert "$tmp/https/ca.crt" -sS --max-time 3 -o /dev/null -w '%{http_code}' "$url/healthz" || true)" == 404 ]]; then ready=1; break; fi
+      sleep 1
+    done
+    [[ "$ready" == 1 ]]
+    node infra/local/auth-map.test.mjs "$project" "$tmp/test-signer.pem" "$tmp/https/ca.crt" restore "$tmp/map-proof.json"
+    rm -f "$tmp/map-proof.json"
+  fi
   if [[ "$mode" == start ]]; then printf 'Map API: %s\nCA: %s\n' "$url" "$tmp/https/ca.crt"; fi
 fi
 if [[ "$mode" == restart-test ]]; then

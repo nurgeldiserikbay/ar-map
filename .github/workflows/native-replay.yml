@@ -75,6 +75,12 @@ jobs:
             fi
             rm "replay/$s.arfr"
           done
+          # A hand-held walk (steps: bob and sway, --gait) through the two-walls room with the gyroscope: the slow turn
+          # to the second wall once ran the map out and the pose was lost until the marker came back (seed 3: 40 % posed).
+          mkdir -p replay/gait
+          (cd prototypes/visual-tracking && npm run -s export-frames -- --scenario twin-walls --gait --seed 3 --out "$GITHUB_WORKSPACE/replay/gait/twin-walls.arfr" --imu)
+          build/core/tracker_replay replay/gait/twin-walls.arfr --json | tee replay/gait/twin-walls.gyro.json
+          rm replay/gait/twin-walls.arfr
       - name: Check (phase 2 regression gates)
         run: |
           python3 - <<'PY'
@@ -113,6 +119,10 @@ jobs:
               if n['coverage'] < cov_min: bad.append(f"{s}: native coverage {n['coverage']*100:.0f}% < {cov_min*100:.0f}%")
               if not (n['posP95Cm'] <= p95_max): bad.append(f"{s}: native p95 {n['posP95Cm']:.1f} cm > {p95_max} cm")
               print(f"{s}: native {n['coverage']*100:.0f}% p95 {n['posP95Cm']:.2f} cm, {r['frameMs']['mean']:.2f} ms/frame mean, p95 {r['frameMs']['p95']:.1f} | ts {r['ts']['coverage']*100:.0f}% p95 {r['ts']['posP95Cm']:.2f} cm")
+          g = json.load(open('replay/gait/twin-walls.gyro.json'))['native']
+          print(f"twin-walls (gait, gyro): native {g['coverage']*100:.0f}% p95 {g['posP95Cm']:.2f} cm")
+          if g['coverage'] < 0.95: bad.append(f"twin-walls (gait, gyro): native coverage {g['coverage']*100:.0f}% < 95%")
+          if not (g["posP95Cm"] <= 15): bad.append(f"twin-walls (gait, gyro): native p95 {g['posP95Cm']:.1f} cm > 15 cm")
           if bad: print('\n'.join(bad)); sys.exit(1)
           PY
       - name: Check (IMU calibration from poses)

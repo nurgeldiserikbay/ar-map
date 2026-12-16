@@ -225,6 +225,48 @@ try{
    console.log('LOCAL_HTTPS_RESOURCE_OK');
    console.log('LOCAL_HTTPS_SOAK_OK');
   }
+  // Change the published map only after the unchanged-map read workload.
+  // An old cursor must reset rather than replay events in a stale context.
+  await sleep(1200);
+  const nextDraft={...map,baseRevision:proof.revision,landmarks:map.landmarks.map((v,i)=>i===0?{...v,observations:v.observations+1}:v)};
+  const candidate=await checked(proof.path+'/drafts',r,'POST',nextDraft,202,{'idempotency-key':'local-generation-second','x-map-generation':'1'});
+  await checked(proof.path+'/review',o,'POST',{candidateId:candidate.candidateId,accept:true},200);
+  const next=await checked(proof.path+'/publish',o,'POST',{candidateId:candidate.candidateId,expectedRevision:proof.revision,expectedGeneration:1},200);
+  assert.equal(next.generation,'2');
+  const stalePoll=proof.path+'/changes?generation=1&cursor='+cursor;
+  const reset=await checked(stalePoll,fresh,'GET',undefined,200);
+  assert.equal(reset.status,'reset');
+  assert.equal(reset.generation,'2');
+  assert.equal(reset.mapRevision,next.revisionId);
+  assert.equal(reset.frameId,map.frameId);
+  assert.equal(reset.hasMore,false);
+  assert.deepEqual(reset.events,[]);
+  const staleEdit=await call(extraPath,o,'PATCH',{...updateBase,anchorVersion:'1',t:[9,0,0]});
+  assert.equal(staleEdit.status,409);
+  assert.equal(JSON.parse(staleEdit.raw).reason,'STALE_VERSION');
+  const newHead=await call(proof.path+'/head',fresh,'GET',undefined,{'if-none-match':etag});
+  assert.equal(newHead.status,200);
+  assert.equal(newHead.headers['x-map-revision'],next.revisionId);
+  assert.equal(newHead.headers['x-map-generation'],'2');
+  assert.equal(newHead.raw.toString(),JSON.stringify(nextDraft));
+  assert.equal(newHead.headers['x-map-sha256'],createHash('sha256').update(newHead.raw).digest('hex'));
+  localView.clear();
+  const snapshot=await checked(proof.path+'/anchors',fresh,'GET',undefined,200);
+  assert.equal(snapshot.cursor,null);
+  assert.equal(snapshot.anchors.length,1);
+  for(const a of snapshot.anchors){
+   assert.equal(a.generation,reset.generation);
+   assert.equal(a.mapRevision,reset.mapRevision);
+   localView.set(a.anchorId,a);
+  }
+  assert.equal(localView.has(created.anchorId),false);
+  assert.deepEqual(localView.get(extra.anchorId).t,[4,0,1]);
+  const newTail=await checked(proof.path+'/changes?generation=2&cursor='+reset.cursor,fresh,'GET',undefined,200);
+  assert.equal(newTail.status,'ok');
+  assert.deepEqual(newTail.events,[]);
+  assert.equal(newTail.cursor,reset.cursor);
+  await checked(stalePoll,x,'GET',undefined,403);
+  console.log('LOCAL_HTTPS_MAP_GENERATION_RESET_OK');
  }else{
  const signed=assertion('synthetic-owner'),owner=exchange(signed);
  assert.equal(owner.status,201);assert.equal(exchange(signed).status,401);

@@ -68,8 +68,24 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
-      - uses: game-ci/unity-builder@v4.8.2 # v6 uses game-ci/cli, whose activation fails Personal .ulf licences (see unity.yml)
+      # Gradle sometimes cannot resolve the Android Gradle plugin from Google's repository (seen 3 times on
+      # 2026-12-16, always passing on the next try): one more attempt, then the APK check below decides.
+      - id: build1
+        continue-on-error: true
+        uses: game-ci/unity-builder@v4.8.2 # v6 uses game-ci/cli, whose activation fails Personal .ulf licences (see unity.yml)
         if: steps.lic.outputs.ok == 'true'
+        with:
+          unityVersion: 6000.3.28f1
+          projectPath: examples/unity-sample
+          targetPlatform: Android
+          buildName: armap-phone-test
+          buildMethod: ArMapSample.Editor.PhoneTestBuild.Build
+          androidExportType: androidPackage
+          versioning: None
+          allowDirtyBuild: true # the native .so and its metas were just added to the package
+      - name: Build again after a failed first attempt
+        if: steps.lic.outputs.ok == 'true' && steps.build1.outcome == 'failure'
+        uses: game-ci/unity-builder@v4.8.2
         with:
           unityVersion: 6000.3.28f1
           projectPath: examples/unity-sample

@@ -9,7 +9,7 @@ cd "$root"
 umask 077
 # Persistent mode is explicit and uses a private, dedicated state directory.
 mode="${1:-smoke}"
-[[ $# -le 1 && "$mode" =~ ^(smoke|start|stop|status|restart-test)$ ]] || exit 1
+[[ $# -le 1 && "$mode" =~ ^(smoke|start|stop|status|restart-test|https-test)$ ]] || exit 1
 persistent=0
 if [[ "$mode" == start || "$mode" == stop || "$mode" == status ]]; then
   persistent=1
@@ -30,7 +30,11 @@ else
   printf '%s\n' "$project" > "$tmp/project"
 fi
 [[ "$project" =~ ^armap-local-[a-f0-9]{12}$ ]] || exit 1
-compose(){ docker --context default compose --project-name "$project" -f "$tmp/compose.yaml" "$@"; }
+compose(){
+  local files=(-f "$tmp/compose.yaml")
+  [[ ! -f "$tmp/https.yaml" ]] || files+=(-f "$tmp/https.yaml")
+  docker --context default compose --project-name "$project" "${files[@]}" "$@"
+}
 cleanup(){
   if [[ "$persistent" == 0 ]]; then
     compose down --volumes --remove-orphans >/dev/null 2>&1 || true
@@ -60,6 +64,18 @@ if [[ ! -f "$tmp/issuer.json" ]]; then
 fi
 export LOCAL_ISSUER="$(cat "$tmp/issuer.json")"
 export LOCAL_ROOT="$root" LOCAL_TLS="$tmp/tls" LOCAL_IMAGE="$project:demo"
+# HTTPS is opt-in; only explicit private IPv4 or loopback, never wildcard.
+export LOCAL_HTTPS_BIND="${AR_MAP_LOCAL_HTTPS_BIND:-}"
+if [[ "$mode" == https-test ]]; then LOCAL_HTTPS_BIND=127.0.0.1; fi
+if [[ -n "$LOCAL_HTTPS_BIND" ]]; then
+  [[ "$mode" == start || "$mode" == https-test || "$mode" == stop || "$mode" == status ]] || exit 1
+  [[ "$LOCAL_HTTPS_BIND" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || exit 1
+  IFS=. read -r a b c d <<< "$LOCAL_HTTPS_BIND"
+  for octet in "$a" "$b" "$c" "$d"; do
+    [[ "$octet" =~ ^(0|[1-9][0-9]{0,2})$ ]] && (( octet <= 255 )) || exit 1
+  done
+  [[ "$LOCAL_HTTPS_BIND" == 127.0.0.1 || "$a" == 10 || ( "$a" == 172 && "$b" -ge 16 && "$b" -le 31 ) || ( "$a" == 192 && "$b" == 168 ) ]] || exit 1
+fi
 cat > "$tmp/compose.yaml" <<'YAML'
 services:
   db:
@@ -133,13 +149,45 @@ if [[ "$mode" == stop ]]; then compose down --remove-orphans; echo LOCAL_DATA_RE
 if [[ "$mode" == status ]]; then compose ps; exit 0; fi
 # Rotate the short-lived synthetic CA before every start. Stop old containers first
 # so they cannot retain outdated certificate mounts. Never remove the DB volume.
+# Existing overlay must be used for teardown even if HTTPS is now disabled.
+# Its bind is literal and validated when written, not read from caller env.
 compose down --remove-orphans
+rm -f "$tmp/https.yaml"
 mkdir -p "$tmp/tls"
 openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=ARMap-Local-CA -keyout "$tmp/ca.key" -out "$tmp/tls/ca.crt" 2>/dev/null
 openssl req -newkey rsa:2048 -nodes -subj /CN=db.armap.test -keyout "$tmp/tls/server.key" -out "$tmp/server.csr" 2>/dev/null
 printf 'subjectAltName=DNS:db.armap.test\nextendedKeyUsage=serverAuth\n' > "$tmp/ext"
 openssl x509 -req -in "$tmp/server.csr" -CA "$tmp/tls/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -days 2 -extfile "$tmp/ext" -out "$tmp/tls/server.crt" 2>/dev/null
 chmod 644 "$tmp/tls/ca.crt" "$tmp/tls/server.crt"
+if [[ -n "$LOCAL_HTTPS_BIND" ]]; then
+  mkdir -p "$tmp/https"
+  # Separate short-lived client trust root, never expose DB CA private key.
+  openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=ARMap-Local-HTTPS-CA -keyout "$tmp/https-ca.key" -out "$tmp/https/ca.crt" 2>/dev/null
+  openssl req -newkey rsa:2048 -nodes -subj /CN=ARMap-Local-HTTPS -keyout "$tmp/https/server.key" -out "$tmp/https.csr" 2>/dev/null
+  printf 'subjectAltName=IP:%s\nextendedKeyUsage=serverAuth\n' "$LOCAL_HTTPS_BIND" > "$tmp/https.ext"
+  openssl x509 -req -in "$tmp/https.csr" -CA "$tmp/https/ca.crt" -CAkey "$tmp/https-ca.key" -CAcreateserial -days 2 -extfile "$tmp/https.ext" -out "$tmp/https/server.crt" 2>/dev/null
+  chmod 644 "$tmp/https/ca.crt" "$tmp/https/server.crt"
+  cp "$root/infra/local/nginx.conf" "$tmp/https/nginx.conf"
+  # nginx sidecar shares only API namespace; no route to identity service.
+  cat > "$tmp/https.yaml" <<EOF
+services:
+  api:
+    ports:
+      - "$LOCAL_HTTPS_BIND:18443:8443"
+  gateway:
+    image: nginx:stable
+    network_mode: service:api
+    depends_on: [api]
+    entrypoint: [nginx, -c, /local-https/nginx.conf, -g, 'daemon off;']
+    volumes:
+      - "$tmp/https:/local-https:ro"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 128m
+EOF
+fi
 compose up -d --wait --wait-timeout 90 db
 compose exec -T -e PGUSER=armap -e PGDATABASE=armap_development db bash /repo/server/deploy/migrate.sh
 compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -v api="$LOCAL_API_PASSWORD" -v exchange="$LOCAL_EXCHANGE_PASSWORD" <<'SQL'
@@ -171,6 +219,24 @@ for service in api identity; do
 done
 [[ "$(compose exec -T db psql -X -U armap -d armap_development -Atc "select count(distinct a.usename) from pg_stat_activity a join pg_stat_ssl s using(pid) where a.usename in ('local_api','local_exchange') and s.ssl")" == 2 ]]
 echo LOCAL_SYNTHETIC_TLS_SMOKE_OK
+if [[ -n "$LOCAL_HTTPS_BIND" ]]; then
+  compose up -d gateway
+  url="https://$LOCAL_HTTPS_BIND:18443"
+  ready=0
+  for i in $(seq 1 20); do
+    if curl --noproxy '*' --cacert "$tmp/https/ca.crt" -sS --max-time 3 -o /dev/null "$url/healthz"; then ready=1; break; fi
+    sleep 1
+  done
+  [[ "$ready" == 1 ]]
+  code="$(curl --noproxy '*' --cacert "$tmp/https/ca.crt" -sS --max-time 5 -o "$tmp/response" -w '%{http_code}' -H 'Content-Type: application/json' -d '{}' "$url/v1/spaces")"
+  [[ "$code" == 401 ]] && grep -q '"AUTH_REQUIRED"' "$tmp/response"
+  for route in /healthz /readyz /metrics /v1/session/exchange; do
+    [[ "$(curl --noproxy '*' --cacert "$tmp/https/ca.crt" -sS --max-time 5 -o /dev/null -w '%{http_code}' "$url$route")" == 404 ]]
+  done
+  if curl --noproxy '*' -sS --max-time 5 -o /dev/null "$url/healthz"; then exit 1; fi
+  echo LOCAL_HTTPS_AUTH_BOUNDARY_OK
+  if [[ "$mode" == start ]]; then printf 'Map API: %s\nCA: %s\n' "$url" "$tmp/https/ca.crt"; fi
+fi
 if [[ "$mode" == restart-test ]]; then
   # Test persistence with a synthetic project row, not a real private map.
   compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -c "INSERT INTO ar_map.projects(id) VALUES('local-restart-proof')"
@@ -189,4 +255,4 @@ if [[ "$mode" == restart-test ]]; then
   done
   echo LOCAL_VOLUME_RESTART_OK
 fi
-if [[ "$mode" == start ]]; then echo LOCAL_SYNTHETIC_RUNNING_NO_HOST_PORTS; fi
+if [[ "$mode" == start && -z "$LOCAL_HTTPS_BIND" ]]; then echo LOCAL_SYNTHETIC_RUNNING_NO_HOST_PORTS; fi

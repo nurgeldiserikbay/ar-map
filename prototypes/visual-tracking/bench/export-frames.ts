@@ -4,7 +4,7 @@
  * detector's markers (refined corners, tracking pixels), ground truth and the TS tracker's own answer per frame.
  * The C++ tracker is then measured on exactly the same input and compared with the TS reference.
  *
- *   npm run export-frames -- --scenario walk-3m --out /tmp/walk-3m.arfr [--seconds 20] [--seed 1] [--imu]
+ *   npm run export-frames -- --scenario walk-3m --out /tmp/walk-3m.arfr [--seconds 20] [--seed 1] [--imu] [--gait]
  *
  * --imu: the synthetic IMU stream of `npm run bench -- --imu` (sim/imu.ts defaults: 60 Hz, IMU stamps 30 ms after the
  * camera's, noise, biases) is written too, and the TS reference runs with it. The file is then ARFR2: the header adds
@@ -22,6 +22,7 @@
 import { openSync, writeSync, closeSync } from 'node:fs';
 import { runScenario } from '../sim/runner.ts';
 import { scenario, MARKER_ID, MARKER_SIZE_M } from '../sim/scenarios.ts';
+import { GaitTrajectory } from '../sim/trajectory.ts';
 import { simulateImu, DEFAULT_SIM_IMU } from '../sim/imu.ts';
 import { cameraFromDevice, type ImuSample } from '../src/imu.ts';
 import type { MarkerInput } from '../src/tracker.ts';
@@ -41,7 +42,10 @@ if (!name || !out) {
 const seconds = arg('--seconds') ? Number(arg('--seconds')) : undefined;
 const seed = Number(arg('--seed', '1'));
 const useImu = args.includes('--imu');
-const sc = scenario(name);
+const sc0 = scenario(name);
+// --gait: the same walk with the bob and sway of a hand-held phone (sim/trajectory.ts GaitTrajectory), so the
+// accelerometer sees real steps, as in `npm run seedbench -- --gait`.
+const sc = args.includes('--gait') ? { ...sc0, traj: new GaitTrajectory(sc0.traj.waypoints) } : sc0;
 const imuStream: ImuSample[] = useImu ? simulateImu(sc.traj, { screenAngleDeg: 0 }) : [];
 let imuK = 0;
 

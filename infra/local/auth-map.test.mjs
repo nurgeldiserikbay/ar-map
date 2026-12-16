@@ -60,8 +60,12 @@ try{
   // outsider and revoked-session probes in every batch.
   const tokens=[owner.body.token,reader.body.token];
   const etag='"'+proof.digest+'"',samples=[];
+  const soak=process.env.AR_MAP_LOCAL_SOAK??'NO';
+  assert.ok(['YES','NO'].includes(soak));
+  const batches=soak==='YES'?300:12;
+  const started=performance.now();
   await sleep(1200);
-  for(let batch=0;batch<12;batch++){
+  for(let batch=0;batch<batches;batch++){
    const start=performance.now();
    const jobs=[
     ...Array.from({length:4},(_,i)=>({token:tokens[i%2],conditional:(i+batch)%2===0,status:(i+batch)%2===0?304:200})),
@@ -85,14 +89,19 @@ try{
     samples.push({status:result.status,ms:performance.now()-t,bytes:result.raw.length});
    }));
    // Fixed paced batches, not an unbounded stress generator.
-   if(batch<11)await sleep(Math.max(0,1000-(performance.now()-start)));
+   if(soak==='YES'&&(batch+1)%60===0){
+    const recent=samples.slice(-360).map(x=>x.ms).sort((a,b)=>a-b);
+    console.log('LOCAL_HTTPS_SOAK_WINDOW '+JSON.stringify({window:(batch+1)/60,requests:recent.length,p95Ms:Math.round(recent[Math.ceil(recent.length*.95)-1]*100)/100}));
+   }
+   if(batch<batches-1)await sleep(Math.max(0,1000-(performance.now()-start)));
   }
   const sorted=samples.map(x=>x.ms).sort((a,b)=>a-b);
   const percentile=p=>Math.round(sorted[Math.ceil(p*sorted.length)-1]*100)/100;
   const statuses={};for(const v of samples)statuses[v.status]=(statuses[v.status]??0)+1;
-  assert.deepEqual(statuses,{'200':24,'304':24,'403':24});
-  console.log('LOCAL_HTTPS_CONCURRENT_READS '+JSON.stringify({requests:samples.length,simultaneousRequests:6,authorizedActors:2,p50Ms:percentile(.5),p95Ms:percentile(.95),p99Ms:percentile(.99),statuses}));
+  assert.deepEqual(statuses,{'200':batches*2,'304':batches*2,'403':batches*2});
+  console.log('LOCAL_HTTPS_CONCURRENT_READS '+JSON.stringify({requests:samples.length,elapsedMs:Math.round(performance.now()-started),simultaneousRequests:6,authorizedActors:2,p50Ms:percentile(.5),p95Ms:percentile(.95),p99Ms:percentile(.99),statuses}));
   console.log('LOCAL_HTTPS_CONCURRENT_READS_OK');
+  if(soak==='YES')console.log('LOCAL_HTTPS_SOAK_OK');
  }else{
  const signed=assertion('synthetic-owner'),owner=exchange(signed);
  assert.equal(owner.status,201);assert.equal(exchange(signed).status,401);

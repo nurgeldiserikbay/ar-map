@@ -1,0 +1,20 @@
+name: Local HTTPS five-minute soak
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['infra/local/auth-map.test.mjs','.github/workflows/local-https-soak.yml']
+  push:
+    branches: [main]
+    paths: ['.github/workflows/local-https-soak.yml']
+permissions:
+  contents: read
+jobs:
+  soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Bounded five-minute synthetic HTTPS soak
+        run: AR_MAP_LOCAL_SYNTHETIC_ONLY=YES AR_MAP_LOCAL_SOAK=YES bash infra/local/smoke.sh https-test

@@ -21,6 +21,9 @@ namespace ArMap.Sdk.ARFoundation
     /// XR Origin camera's in origin space, read in LateUpdate for the latest image (both are ARCore's latest frame).
     /// Positions compare camera centres, so the camera axes (sensor vs display orientation) do not matter; the replay
     /// also removes one constant camera-side rotation before measuring rotation. Compiled only with AR Foundation.
+    /// The detector and the tracker run on their own thread (<see cref="TrackingWorker{TFrame}"/>) unless
+    /// <see cref="trackInBackground"/> is off, so ARCore's frame does not wait for them; read results through
+    /// <see cref="Last"/> and the fit properties below (refreshed on the main thread), not through Source.
     /// Not yet run on a phone.
     /// </summary>
     [DisallowMultipleComponent]
@@ -37,16 +40,32 @@ namespace ArMap.Sdk.ARFoundation
         [Min(1)] public int detectEvery = 3;
         [Tooltip("Write the phone's gyroscope and accelerometer into recordings (not given to the tracker): with ARCore's poses in the same file, their axes, clock offset and noise can be measured on a computer.")]
         public bool recordImu = true;
+        [Tooltip("Run the detector and the tracker on their own thread (results come a frame later). Off: in LateUpdate.")]
+        public bool trackInBackground = true;
 
         public NativeTrackingSource Source { get; private set; }
+        /// <summary>The comparison itself; the tracking thread writes it, so hold <see cref="SourceGate"/> to read it (or use the fit properties).</summary>
         public ReferenceComparison Comparison { get; } = new ReferenceComparison();
+        /// <summary>Hold this to use <see cref="Source"/> or <see cref="Comparison"/> directly.</summary>
+        public object SourceGate => _worker != null ? _worker.Gate : _gate;
+        /// <summary>The tracker's last answer (main thread).</summary>
+        public NativeTrackerResult Last { get; private set; }
+        /// <summary>Snapshot of <see cref="Comparison"/> after the last answer (main thread).</summary>
+        public bool FitKnown { get; private set; }
+        public RigidPose MapFromWorld { get; private set; } = new RigidPose(new V3(0, 0, 0), Q4.Identity);
+        public double FitScale { get; private set; } = double.NaN;
+        public double FitRmsM { get; private set; } = double.NaN;
+        public double FitLastErrorM { get; private set; } = double.NaN;
+        public int FitPairs { get; private set; }
+        /// <summary>Images skipped because the tracker was still busy (background mode).</summary>
+        public int DroppedFrames => _worker?.Dropped ?? 0;
         public string UnavailableReason { get; private set; }
         /// <summary>Images given to the tracker.</summary>
         public int Frames { get; private set; }
         /// <summary>Size of the last image.</summary>
         public int ImageWidth { get; private set; }
         public int ImageHeight { get; private set; }
-        /// <summary>Time the last image took (grey copy, detector, tracker), milliseconds.</summary>
+        /// <summary>Time the last image took on the tracking side (grey, detector, tracker, recording), milliseconds.</summary>
         public double LastStepMs { get; private set; }
         /// <summary>Whether ARCore tracked on the last image (only then is its pose a reference).</summary>
         public bool ReferenceTracking { get; private set; }
@@ -59,6 +78,8 @@ namespace ArMap.Sdk.ARFoundation
         private double _cameraMinusRealtimeS = double.NaN;  // image clock − Time.realtimeSinceStartup, from the first image
         private long _lastImuUs = long.MinValue;
         private readonly ImuReading[] _imu = new ImuReading[1];
+        private TrackingWorker<byte[]> _worker;
+        private readonly object _gate = new object();
 
         private void Start()
         {
@@ -81,11 +102,15 @@ namespace ArMap.Sdk.ARFoundation
             var w = Input.gyro.rotationRateUnbiased;
             var a = Input.acceleration * 9.80665f;  // Unity's Input axes and sign, as delivered
             _imu[0] = new ImuReading(us, new V3(w.x, w.y, w.z), new V3(a.x, a.y, a.z));
-            Source.RecordImu(_imu);
+            if (!_imu[0].Gyro.IsFinite || !_imu[0].Accel.IsFinite) return;
+            if (_worker != null) _worker.AddImu(_imu[0]);  // goes into the file before the next image
+            else Source.RecordImu(_imu);
         }
 
         private void LateUpdate()
         {
+            if (_worker != null)
+                while (_worker.TryTake(out var done)) Took(done.Result, done.WorkMs);
             if (UnavailableReason != null || cameraManager == null || origin == null || origin.Camera == null) return;
             if (!cameraManager.TryAcquireLatestCpuImage(out XRCpuImage image)) return;
             using (image)
@@ -108,6 +133,13 @@ namespace ArMap.Sdk.ARFoundation
                     Source = new NativeTrackingSource(markerId, markerSizeM, w, h) { DetectEvery = detectEvery, Comparison = Comparison };
                     _maxW = w;
                     _maxH = h;
+                    if (trackInBackground)
+                        _worker = new TrackingWorker<byte[]>(Source, (f, fw, fh, reuse) =>
+                        {
+                            var g = reuse != null && reuse.Length == fw * fh ? reuse : new byte[fw * fh];
+                            Buffer.BlockCopy(f, 0, g, 0, fw * fh);
+                            return g;
+                        });
                 }
                 catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is DllNotFoundException)
                 {
@@ -118,18 +150,21 @@ namespace ArMap.Sdk.ARFoundation
             if (w > _maxW || h > _maxH) return;  // allocated for the first image's size
             var t0 = Time.realtimeSinceStartupAsDouble;
 
-            // Luma plane → tight grey rows (row 0 at the top, as the CPU image).
+            // Luma plane → tight grey rows (row 0 at the top, as the CPU image); in background mode into a buffer the
+            // tracking thread owns until it gives it back.
             var plane = image.GetPlane(0);
             var data = plane.data;
-            if (_grey == null || _grey.Length != w * h) _grey = new byte[w * h];
+            byte[] grey = _worker != null ? _worker.Rent() : _grey;
+            if (grey == null || grey.Length != w * h) grey = new byte[w * h];
+            if (_worker == null) _grey = grey;
             if (plane.pixelStride == 1)
             {
-                for (int y = 0; y < h; y++) NativeArraySlice(data, y * plane.rowStride, _grey, y * w, w);
+                for (int y = 0; y < h; y++) NativeArraySlice(data, y * plane.rowStride, grey, y * w, w);
             }
             else
             {
                 for (int y = 0; y < h; y++)
-                    for (int x = 0; x < w; x++) _grey[y * w + x] = data[y * plane.rowStride + x * plane.pixelStride];
+                    for (int x = 0; x < w; x++) grey[y * w + x] = data[y * plane.rowStride + x * plane.pixelStride];
             }
 
             // ARCore's intrinsics are for its image resolution; scale them to this image if it differs.
@@ -151,12 +186,37 @@ namespace ArMap.Sdk.ARFoundation
                 var q = Quaternion.Inverse(ot.rotation) * ct.rotation;
                 reference = EngineFrames.FromUnity(new RigidPose(UnityConvert.ToV3(p), UnityConvert.ToQ4(q)));
             }
-            try { Source.Step(image.timestamp * 1000.0, _grey, w, h, k, reference); }
-            catch (ArgumentException) { return; }
             ImageWidth = w;
             ImageHeight = h;
+            if (_worker != null)
+            {
+                _worker.Submit(grey, w, h, image.timestamp * 1000.0, k, reference);
+                return;
+            }
+            NativeTrackerResult r;
+            lock (_gate)
+            {
+                try { Source.Step(image.timestamp * 1000.0, grey, w, h, k, reference); }
+                catch (ArgumentException) { return; }
+                r = Source.Last;
+            }
+            Took(r, (Time.realtimeSinceStartupAsDouble - t0) * 1000.0);
+        }
+
+        private void Took(NativeTrackerResult r, double ms)
+        {
+            Last = r;
             Frames++;
-            LastStepMs = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
+            LastStepMs = ms;
+            lock (SourceGate)
+            {
+                FitKnown = Comparison.HasFit;
+                MapFromWorld = Comparison.MapFromWorld;
+                FitScale = Comparison.Scale;
+                FitRmsM = Comparison.RmsM;
+                FitLastErrorM = Comparison.LastErrorM;
+                FitPairs = Comparison.Pairs;
+            }
         }
 
         private static void NativeArraySlice(global::Unity.Collections.NativeArray<byte> src, int start, byte[] dst, int dstStart, int count)
@@ -165,8 +225,15 @@ namespace ArMap.Sdk.ARFoundation
         /// <summary>Forget the tracker's map and the comparison (e.g. after moving the marker).</summary>
         public void ResetTracking()
         {
-            Source?.Reset();
-            Comparison.Clear();
+            if (Source == null) { Comparison.Clear(); return; }
+            lock (SourceGate)
+            {
+                Source.Reset();
+                Comparison.Clear();
+            }
+            Last = default;
+            FitKnown = false;
+            FitPairs = 0;
         }
 
         /// <summary>
@@ -180,6 +247,11 @@ namespace ArMap.Sdk.ARFoundation
         {
             if (Source == null) return null;
             StopRecording();
+            lock (SourceGate) return StartRecordingLocked(maxMegabytes);
+        }
+
+        private string StartRecordingLocked(int maxMegabytes)
+        {
             string path = System.IO.Path.Combine(Application.persistentDataPath, "armap-arcore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".arfr");
             if (recordImu && SystemInfo.supportsGyroscope)
             {
@@ -195,9 +267,14 @@ namespace ArMap.Sdk.ARFoundation
         /// <summary>Finish the recording. Returns frames written.</summary>
         public int StopRecording()
         {
-            var r = Source?.Recorder;
-            if (r == null) return 0;
-            Source.Recorder = null;
+            if (Source == null) return 0;
+            ArfrRecorder r;
+            lock (SourceGate)
+            {
+                r = Source.Recorder;
+                if (r == null) return 0;
+                Source.Recorder = null;
+            }
             int n = r.Frames;
             r.Dispose();
             return n;
@@ -205,6 +282,8 @@ namespace ArMap.Sdk.ARFoundation
 
         private void OnDestroy()
         {
+            _worker?.Dispose();
+            _worker = null;
             StopRecording();
             Source?.Dispose();
             Source = null;

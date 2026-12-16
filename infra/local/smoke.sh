@@ -143,14 +143,14 @@ chmod 644 "$tmp/tls/ca.crt" "$tmp/tls/server.crt"
 compose up -d --wait --wait-timeout 90 db
 compose exec -T -e PGUSER=armap -e PGDATABASE=armap_development db bash /repo/server/deploy/migrate.sh
 compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -v api="$LOCAL_API_PASSWORD" -v exchange="$LOCAL_EXCHANGE_PASSWORD" <<'SQL'
-SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='local_api') AS create_api \\gset
-\\if :create_api
+SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='local_api') AS create_api \gset
+\if :create_api
 CREATE ROLE local_api LOGIN PASSWORD :'api';
-\\endif
-SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='local_exchange') AS create_exchange \\gset
-\\if :create_exchange
+\endif
+SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='local_exchange') AS create_exchange \gset
+\if :create_exchange
 CREATE ROLE local_exchange LOGIN PASSWORD :'exchange';
-\\endif
+\endif
 GRANT ar_map_api TO local_api;
 GRANT ar_map_exchange TO local_exchange;
 INSERT INTO ar_map.projects(id) VALUES('local-demo') ON CONFLICT DO NOTHING;

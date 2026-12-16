@@ -7,7 +7,11 @@ A recording from the Unity sample's «Сравнить с ARCore» mode carries 
 not yet given to the tracker: their axes, clock offset and noise are unknown. This tool finds them:
 
   core/tools/tracker_replay FILE.arfr --no-imu --dump /tmp/rec.dump
-  python3 core/tools/imu_check.py FILE.arfr /tmp/rec.dump [--json]
+  python3 core/tools/imu_check.py FILE.arfr /tmp/rec.dump [--json] [--reference native]
+
+--reference native: a recording without ARCore (phone without it) has no reference poses; the tracker's own poses
+from the dump stand in. Fine for the gyroscope (the tracker's rotation is good to a degree or so); the accelerometer
+scale check then measures our tracker's scale, not the sensor.
 
 1. Axes and clock: the camera's angular rate from consecutive reference poses against the gyroscope, for every IMU time
    offset in ±300 ms: the best rotation camera ← device (orthogonal Procrustes) and offset are the ones with the least
@@ -68,6 +72,8 @@ def procrustes(A, B):
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith('--')]
     as_json = '--json' in sys.argv
+    native_ref = 'native' in sys.argv[sys.argv.index('--reference') + 1:sys.argv.index('--reference') + 2] if '--reference' in sys.argv else False
+    args = [a for a in args if a != 'native']
     if len(args) != 2:
         raise SystemExit(__doc__)
     h = header(args[0])
@@ -77,12 +83,15 @@ def main():
     t = F[:, 0] / 1000.0
     Rg = F[:, 15:24].reshape(-1, 3, 3)  # reference cam_from_world (CV axes)
     tg = F[:, 24:27]
+    if native_ref:  # the tracker's own cam_from_map, where it had a pose
+        Rg = np.where((F[:, 1] > 0)[:, None, None], F[:, 3:12].reshape(-1, 3, 3), 0.0)
+        tg = F[:, 12:15]
     has_ref = np.abs(Rg).sum(axis=(1, 2)) > 0.5
     ti = I[:, 0] / 1000.0
     gyro, acc = I[:, 1:4], I[:, 4:7]
     out = {'frames': int(len(F)), 'referenceFrames': int(has_ref.sum()), 'imuSamples': int(len(I)),
            'imuRateHz': float((len(ti) - 1) / (ti[-1] - ti[0])) if ti[-1] > ti[0] else 0.0,
-           'headerOffsetMs': float(h.get('imu', {}).get('offsetMs', 0.0))}
+           'headerOffsetMs': float(h.get('imu', {}).get('offsetMs', 0.0)), 'reference': 'native' if native_ref else 'file'}
 
     # 1. Camera angular rate (camera frame) between consecutive reference frames.
     k = np.nonzero(has_ref[:-1] & has_ref[1:] & (np.diff(t) > 1e-3) & (np.diff(t) < 0.2))[0]

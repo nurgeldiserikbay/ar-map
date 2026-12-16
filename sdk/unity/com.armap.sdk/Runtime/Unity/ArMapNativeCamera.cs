@@ -33,6 +33,8 @@ namespace ArMap.Sdk.Unity
         public bool useGyro;
         [Tooltip("Angle of the tracked image from the phone's natural portrait, degrees (0, 90, 180, 270), as screen.orientation.angle in the web SDK.")]
         public int gyroImageAngleDeg;
+        [Tooltip("Without useGyro: still write the gyroscope and accelerometer into recordings (not given to the tracker), so their axes can be checked on a computer against the tracker's own turns.")]
+        public bool recordImu = true;
         [Tooltip("The scene camera: moved to the tracked pose.")]
         public Camera targetCamera;
         [Tooltip("Content root to bind automatically on Start (optional).")]
@@ -131,10 +133,17 @@ namespace ArMap.Sdk.Unity
         /// </summary>
         private void PushGyro(double nowMs)
         {
-            if (Source == null || !Source.Tracker.ImuEnabled || !Input.gyro.enabled) return;
+            if (Source == null || !Input.gyro.enabled) return;
+            bool toTracker = Source.Tracker.ImuEnabled;
+            if (!toTracker && !(recordImu && Recording)) return;
             var w = Input.gyro.rotationRateUnbiased;
             var a = Input.acceleration * 9.80665f;
             _gyro[0] = new ImuReading((long)Math.Round(nowMs * 1000), new V3(w.x, w.y, w.z), new V3(a.x, a.y, a.z));
+            if (!toTracker)
+            {
+                if (_gyro[0].Gyro.IsFinite && _gyro[0].Accel.IsFinite) Source.RecordImu(_gyro);
+                return;
+            }
             try { Source.PushImu(_gyro); }
             catch (ArgumentException) { }  // a non-finite or out-of-range reading: skipped
         }
@@ -186,13 +195,20 @@ namespace ArMap.Sdk.Unity
         /// Application.persistentDataPath, for replay on a computer (core/tools/tracker_replay). Large: about
         /// 0.3 MB per 640×480 frame; stops by itself at <paramref name="maxMegabytes"/>. The file shows the user's
         /// room: it stays on the phone unless the user sends it. Returns the path, or null when the tracker is not available.
-        /// Enable the gyroscope before starting if it should be in the file.
+        /// With <see cref="useGyro"/> the gyroscope the tracker gets is in the file; without it, <see cref="recordImu"/>
+        /// writes the gyroscope and accelerometer for offline checks only (replay such files with --no-imu).
         /// </summary>
         public string StartRecording(int maxMegabytes = 512)
         {
             if (Source == null) return null;
             StopRecording();
             string path = System.IO.Path.Combine(Application.persistentDataPath, "armap-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".arfr");
+            if (!Source.Tracker.ImuEnabled && recordImu && SystemInfo.supportsGyroscope)
+            {
+                // Recorded only (the tracker does not get them): same clock as the frames, so offset 0.
+                Input.gyro.enabled = true;
+                Source.RecordImuOnly(NativeTracker.CameraFromDevice(gyroImageAngleDeg), 0);
+            }
             Source.Recorder = new ArfrRecorder(System.IO.File.Create(path), "device", (long)maxMegabytes << 20);
             RecordingPath = path;
             return path;

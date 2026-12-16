@@ -32,6 +32,7 @@ run psql -X -At -v ON_ERROR_STOP=1 -c "SELECT current_database()='armap_staging'
 echo NEON_TARGET_PREFLIGHT_OK
 if [[ "${AR_MAP_NEON_APPLY:-false}" != true ]]; then exit 0; fi
 # Use the exact existing migrator, including its advisory lock and ledger.
+export AR_MAP_MANAGED_PG16=YES
 run bash server/deploy/migrate.sh
 run psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-signed-session-policy.sql
 run psql -X -At -v ON_ERROR_STOP=1 -c "SELECT count(*) FROM ar_map_deploy.migrations"

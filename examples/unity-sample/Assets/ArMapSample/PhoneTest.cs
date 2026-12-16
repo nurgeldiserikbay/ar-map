@@ -5,6 +5,7 @@ using ArMap.Sdk.ARFoundation;
 using ArMap.Sdk.Unity;
 using Unity.XR.CoreUtils;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.Management;
 

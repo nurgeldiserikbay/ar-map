@@ -4,6 +4,8 @@ import {readFileSync,writeFileSync} from 'node:fs';
 import {randomUUID,sign,createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import https from 'node:https';
+import {performance} from 'node:perf_hooks';
+import {setTimeout as sleep} from 'node:timers/promises';
 const [project,keyPath,caPath,phase,proofPath]=process.argv.slice(2);
 assert.ok(['publish','restore'].includes(phase)&&proofPath);
 assert.match(project,/^armap-local-[a-f0-9]{12}$/);
@@ -52,6 +54,45 @@ try{
   await checked(proof.path+'/head',outsider.body.token,'GET',undefined,403);
   await checked(proof.path+'/head',proof.revokedToken,'GET',undefined,403);
   console.log('LOCAL_PUBLISHED_MAP_RESTART_OK');
+  // A bounded simultaneous-client scenario through the actual TLS gateway.
+  // Stay below its documented 10 requests/s and 12 connection limits.
+  // Separate signed sessions, alternating full and conditional reads, with
+  // outsider and revoked-session probes in every batch.
+  const tokens=[owner.body.token,reader.body.token];
+  const etag='"'+proof.digest+'"',samples=[];
+  await sleep(1200);
+  for(let batch=0;batch<12;batch++){
+   const start=performance.now();
+   const jobs=[
+    ...Array.from({length:4},(_,i)=>({token:tokens[i%2],conditional:(i+batch)%2===0,status:(i+batch)%2===0?304:200})),
+    {token:outsider.body.token,conditional:true,status:403},
+    {token:proof.revokedToken,conditional:true,status:403}
+   ];
+   await Promise.all(jobs.map(async j=>{
+    const t=performance.now();
+    const result=await call(proof.path+'/head',j.token,'GET',undefined,j.conditional?{'if-none-match':etag}:{});
+    assert.equal(result.status,j.status);
+    if(j.status===403){
+     assert.equal(result.headers.etag,undefined);
+     assert.equal(result.headers['x-map-sha256'],undefined);
+     assert.equal(result.headers['x-map-revision'],undefined);
+    }else{
+     assert.equal(result.headers.etag,etag);
+     assert.equal(result.headers['x-map-revision'],proof.revision);
+     if(j.status===304)assert.equal(result.raw.length,0);
+     else assert.equal(createHash('sha256').update(result.raw).digest('hex'),proof.digest);
+    }
+    samples.push({status:result.status,ms:performance.now()-t,bytes:result.raw.length});
+   }));
+   // Fixed paced batches, not an unbounded stress generator.
+   if(batch<11)await sleep(Math.max(0,1000-(performance.now()-start)));
+  }
+  const sorted=samples.map(x=>x.ms).sort((a,b)=>a-b);
+  const percentile=p=>Math.round(sorted[Math.ceil(p*sorted.length)-1]*100)/100;
+  const statuses={};for(const v of samples)statuses[v.status]=(statuses[v.status]??0)+1;
+  assert.deepEqual(statuses,{'200':24,'304':24,'403':24});
+  console.log('LOCAL_HTTPS_CONCURRENT_READS '+JSON.stringify({requests:samples.length,simultaneousRequests:6,authorizedActors:2,p50Ms:percentile(.5),p95Ms:percentile(.95),p99Ms:percentile(.99),statuses}));
+  console.log('LOCAL_HTTPS_CONCURRENT_READS_OK');
  }else{
  const signed=assertion('synthetic-owner'),owner=exchange(signed);
  assert.equal(owner.status,201);assert.equal(exchange(signed).status,401);

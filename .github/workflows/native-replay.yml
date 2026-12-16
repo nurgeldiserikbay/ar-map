@@ -71,6 +71,8 @@ jobs:
               build/core/tracker_replay "replay/$s.arfr" --no-imu --dump replay/imu.dump > /dev/null
               python3 core/tools/imu_check.py "replay/$s.arfr" replay/imu.dump
               python3 core/tools/imu_check.py "replay/$s.arfr" replay/imu.dump --json > replay/imu-check.out
+              # A phone without ARCore: the tracker's own poses as the reference.
+              python3 core/tools/imu_check.py "replay/$s.arfr" replay/imu.dump --json --reference native > replay/imu-check-native.out
               rm replay/imu.dump
             fi
             rm "replay/$s.arfr"
@@ -129,13 +131,14 @@ jobs:
         run: |
           python3 - <<'PY'
           import json, sys
-          r = json.load(open('replay/imu-check.out'))
           bad = []
-          if r['cameraFromDeviceRounded'] != [1, 0, 0, 0, -1, 0, 0, 0, -1]: bad.append(f"camera ← device {r['cameraFromDevice']}")
-          if abs(r['imuMinusCameraMs'] - 30) > 6: bad.append(f"offset {r['imuMinusCameraMs']} ms, simulated 30")
-          if any(abs(abs(b) - 0.012) > 0.004 for b in r['gyroBiasRadS']): bad.append(f"gyro bias {r['gyroBiasRadS']}, simulated ±0.012")
-          if abs(r['accelWorldMean'][1] - 9.81) > 0.3: bad.append(f"gravity {r['accelWorldMean']}")
-          print(r)
+          for out in ['replay/imu-check.out', 'replay/imu-check-native.out']:
+            r = json.load(open(out))
+            if r['cameraFromDeviceRounded'] != [1, 0, 0, 0, -1, 0, 0, 0, -1]: bad.append(f"camera ← device {r['cameraFromDevice']}")
+            if abs(r['imuMinusCameraMs'] - 30) > 6: bad.append(f"offset {r['imuMinusCameraMs']} ms, simulated 30")
+            if any(abs(abs(b) - 0.012) > 0.004 for b in r['gyroBiasRadS']): bad.append(f"gyro bias {r['gyroBiasRadS']}, simulated ±0.012")
+            if abs(r['accelWorldMean'][1] - 9.81) > 0.3: bad.append(f"gravity {r['accelWorldMean']}")
+            print(r)
           if bad: print('\n'.join(bad)); sys.exit(1)
           PY
       - name: Frame time, base → this change (same machine, same frames)

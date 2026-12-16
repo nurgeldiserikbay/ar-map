@@ -1,8 +1,12 @@
 using System.Collections;
 using System.Text;
 using ArMap.Sdk;
+using ArMap.Sdk.ARFoundation;
 using ArMap.Sdk.Unity;
+using Unity.XR.CoreUtils;
 using UnityEngine;
+using UnityEngine.XR.ARFoundation;
+using UnityEngine.XR.Management;
 
 namespace ArMapSample
 {
@@ -13,6 +17,12 @@ namespace ArMapSample
     /// marker, a 1 m floor grid) seen from the tracked camera. Buttons: start/stop a recording for replay on a
     /// computer, gyroscope on/off, reset. Everything is created from code so the APK build needs no scene asset
     /// (Editor/PhoneTestBuild.cs makes one with this component). Not a game: a measuring tool.
+    ///
+    /// On a phone with ARCore (Galaxy A51) the «Сравнить с ARCore» button switches to ARCore's camera: the same images
+    /// go through our tracker (<see cref="ArMapArCoreReference"/>) and the screen shows how far it is from ARCore
+    /// (after fitting the two worlds onto each other) and its scale; the marker, cube and grid are drawn where our map
+    /// puts them, over ARCore's camera image, so they should sit on the printed marker. «Запись» then also stores
+    /// ARCore's poses. ARCore is optional in the APK: phones without it keep the plain-camera mode.
     /// </summary>
     public sealed class PhoneTest : MonoBehaviour
     {
@@ -29,6 +39,12 @@ namespace ArMapSample
         private float _fpsT;
         private bool _gyro;
         private GUIStyle _text, _button;
+        private Transform _world;  // marker, cube and grid: the tracker's map frame
+        // ARCore comparison mode
+        private bool _arMode, _arStarting;
+        private GameObject _arSession, _arOrigin;
+        private ArMapArCoreReference _arRef;
+        private string _arMessage;
 
         private IEnumerator Start()
         {
@@ -69,18 +85,21 @@ namespace ArMapSample
 
         private void BuildWorld()
         {
+            _world = new GameObject("map frame").transform;
             // Marker: a flat cube on the map origin; a 10 cm cube above it; a 1 m grid on the floor (Unity axes).
             var marker = GameObject.CreatePrimitive(PrimitiveType.Cube);
             marker.transform.localScale = new Vector3(markerSizeM, 0.002f, markerSizeM);
             Paint(marker, Color.white);
+            marker.transform.SetParent(_world, false);
             var cube = GameObject.CreatePrimitive(PrimitiveType.Cube);
             cube.transform.localScale = Vector3.one * 0.1f;
             cube.transform.position = new Vector3(0, 0.05f, 0);
             Paint(cube, new Color(1f, 0.55f, 0.1f));
+            cube.transform.SetParent(_world, false);
             for (int i = -3; i <= 3; i++)
             {
-                Line(new Vector3(i, 0, -3), new Vector3(i, 0, 3));
-                Line(new Vector3(-3, 0, i), new Vector3(3, 0, i));
+                Line(new Vector3(i, 0, -3), new Vector3(i, 0, 3)).SetParent(_world, false);
+                Line(new Vector3(-3, 0, i), new Vector3(3, 0, i)).SetParent(_world, false);
             }
             var light = new GameObject("Light").AddComponent<Light>();
             light.type = LightType.Directional;
@@ -93,23 +112,135 @@ namespace ArMapSample
             Destroy(go.GetComponent<Collider>());
         }
 
-        private static void Line(Vector3 a, Vector3 b)
+        private static Transform Line(Vector3 a, Vector3 b)
         {
             var go = new GameObject("grid");
             var l = go.AddComponent<LineRenderer>();
+            l.useWorldSpace = false;
             l.positionCount = 2;
             l.SetPosition(0, a);
             l.SetPosition(1, b);
             l.startWidth = l.endWidth = 0.005f;
             l.material = new Material(Shader.Find("Sprites/Default"));
             l.startColor = l.endColor = new Color(0.4f, 0.8f, 1f, 0.6f);
+            return go.transform;
         }
+
+        /// <summary>Whether the APK carries an XR loader (ARCore); phones without ARCore find out when it starts.</summary>
+        private static bool HasArLoader()
+        {
+            var m = XRGeneralSettings.Instance != null ? XRGeneralSettings.Instance.Manager : null;
+            return m != null && m.activeLoaders != null && m.activeLoaders.Count > 0;
+        }
+
+        private IEnumerator StartArCore()
+        {
+            _arStarting = true;
+            _arMessage = "Запуск ARCore…";
+            var manager = XRGeneralSettings.Instance.Manager;
+            if (manager.activeLoader == null) yield return manager.InitializeLoader();
+            if (manager.activeLoader == null)
+            {
+                _arMessage = "ARCore не запустился на этом телефоне";
+                _arStarting = false;
+                yield break;
+            }
+            yield return ARSession.CheckAvailability();
+            if (ARSession.state == ARSessionState.Unsupported || ARSession.state == ARSessionState.None)
+            {
+                _arMessage = "На этом телефоне нет ARCore";
+                manager.DeinitializeLoader();
+                _arStarting = false;
+                yield break;
+            }
+            // The plain camera must be free for ARCore.
+            if (_cam != null) { _cam.StopRecording(); Destroy(_cam.gameObject); _cam = null; _room = null; }
+            yield return null;
+            manager.StartSubsystems();
+
+            _arSession = new GameObject("AR Session");
+            _arSession.AddComponent<ARSession>();
+            _arOrigin = new GameObject("XR Origin");
+            _arOrigin.SetActive(false);
+            var origin = _arOrigin.AddComponent<XROrigin>();
+            var offset = new GameObject("Camera Offset").transform;
+            offset.SetParent(_arOrigin.transform, false);
+            var camGo = new GameObject("AR Camera");
+            camGo.transform.SetParent(offset, false);
+            var cam = camGo.AddComponent<Camera>();
+            cam.clearFlags = CameraClearFlags.SolidColor;
+            cam.backgroundColor = Color.black;
+            cam.nearClipPlane = 0.02f;
+            cam.tag = "MainCamera";
+            var camManager = camGo.AddComponent<ARCameraManager>();
+            camGo.AddComponent<ARCameraBackground>();
+            camGo.AddComponent<XrPoseDriver>();
+            origin.Camera = cam;
+            origin.CameraFloorOffsetObject = offset.gameObject;
+            _arRef = _arOrigin.AddComponent<ArMapArCoreReference>();
+            _arRef.origin = origin;
+            _arRef.cameraManager = camManager;
+            _arRef.markerId = markerId;
+            _arRef.markerSizeM = markerSizeM;
+            _arOrigin.SetActive(true);
+            _view.gameObject.SetActive(false);
+            _world.gameObject.SetActive(false);  // shown once the two worlds are fitted
+            _arMode = true;
+            _arStarting = false;
+            _arMessage = null;
+        }
+
+        private void UpdateArCore()
+        {
+            var s = new StringBuilder();
+            s.Append("ARCore: ").Append(ArState(ARSession.state));
+            if (_arRef.UnavailableReason != null) { _status = s.Append("\nнаш трекер недоступен: ").Append(_arRef.UnavailableReason).ToString(); return; }
+            var src = _arRef.Source;
+            if (src == null) { _status = s.Append("\nждём кадр ARCore…").ToString(); return; }
+            var r = src.Last;
+            s.Append("\nнаш трекер: ").Append(State(r.State)).Append(", ").Append(Source(r.Source));
+            s.AppendFormat("\nкадр {0}×{1}, {2:F1} мс, {3:F0} кадр/с", _arRef.ImageWidth, _arRef.ImageHeight, _arRef.LastStepMs, _fps);
+            var c = _arRef.Comparison;
+            if (c.HasFit)
+            {
+                s.AppendFormat("\nрасхождение с ARCore: сейчас {0:F1} см, в среднем {1:F1} см", c.LastErrorM * 100, c.RmsM * 100);
+                s.AppendFormat("\nмасштаб нашего трекера: {0:F3} (1 = точно), кадров для сравнения {1}", c.Scale, c.Pairs);
+                // Draw the map frame (marker, cube, grid) where our tracker puts it in ARCore's world.
+                var worldFromMap = EngineFrames.ToUnity(Inverse(c.MapFromWorld));
+                _world.SetPositionAndRotation(UnityConvert.ToVector3(worldFromMap.T), UnityConvert.ToQuaternion(worldFromMap.Q));
+                _world.gameObject.SetActive(true);
+            }
+            else s.AppendFormat("\nпройдитесь немного: сравнение начнётся после ~5 см движения ({0} кадров)", c.Pairs);
+            if (_arRef.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
+            else if (_arRef.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_arRef.RecordingPath);
+            _status = s.ToString();
+        }
+
+        private static RigidPose Inverse(RigidPose p)
+        {
+            var qi = new Q4(-p.Q.X, -p.Q.Y, -p.Q.Z, p.Q.W);
+            var t = qi.Rotate(p.T);
+            return new RigidPose(new V3(-t.X, -t.Y, -t.Z), qi);
+        }
+
+        private static string ArState(ARSessionState s) => s switch
+        {
+            ARSessionState.SessionTracking => "следит",
+            ARSessionState.SessionInitializing => "запускается (поводите телефоном)",
+            ARSessionState.NeedsInstall => "нужно установить «Сервисы Google Play для AR»",
+            ARSessionState.Installing => "устанавливается",
+            ARSessionState.Ready => "готов",
+            ARSessionState.CheckingAvailability => "проверка",
+            _ => "недоступен",
+        };
 
         private void Update()
         {
             _frames++;
             _fpsT += Time.unscaledDeltaTime;
             if (_fpsT >= 1f) { _fps = _frames / _fpsT; _frames = 0; _fpsT = 0; }
+            if (_arMode) { UpdateArCore(); return; }
+            if (_arMessage != null) { _status = _arMessage; if (_arStarting) return; }
             if (_cam == null) return;
             if (!_cam.Available && _cam.UnavailableReason != null) { _status = "Трекер недоступен: " + _cam.UnavailableReason; return; }
             var src = _cam.Source;
@@ -129,6 +260,7 @@ namespace ArMapSample
             }
             if (_cam.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_cam.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_cam.RecordingPath);
+            if (_arMessage != null) s.Append('\n').Append(_arMessage);
             _status = s.ToString();
         }
 
@@ -169,8 +301,23 @@ namespace ArMapSample
                 GUI.DrawTexture(rect, tex, ScaleMode.ScaleToFit);
                 GUI.matrix = m;
             }
-            GUI.Label(new Rect(u, u, Screen.width * 0.6f, u * 14), _status, _text);
+            GUI.Label(new Rect(u, u, Screen.width * 0.6f, u * 16), _status, _text);
             float bw = (Screen.width - 4 * u) / 3, bh = u * 4, y = Screen.height - bh - u;
+            if (_arMode)
+            {
+                bool arRec = _arRef != null && _arRef.Recording;
+                if (GUI.Button(new Rect(u, y, bw, bh), arRec ? "Стоп записи" : "Запись", _button) && _arRef != null)
+                {
+                    if (arRec) _arRef.StopRecording();
+                    else _arRef.StartRecording();
+                }
+                if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _arRef != null)
+                {
+                    _arRef.ResetTracking();
+                    _world.gameObject.SetActive(false);
+                }
+                return;
+            }
             bool rec = _cam != null && _cam.Recording;
             if (GUI.Button(new Rect(u, y, bw, bh), rec ? "Стоп записи" : "Запись", _button) && _cam != null)
             {
@@ -183,6 +330,8 @@ namespace ArMapSample
                 StartTracking(_gyro);  // the gyroscope is set up when the tracker is made
             }
             if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) _cam.ResetTracking();
+            if (HasArLoader() && !_arStarting && GUI.Button(new Rect(u, y - bh - u, Screen.width - 2 * u, bh), "Сравнить с ARCore", _button))
+                StartCoroutine(StartArCore());
         }
     }
 }

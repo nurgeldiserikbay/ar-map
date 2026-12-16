@@ -31,6 +31,13 @@ namespace ArMap.Sdk
         /// </summary>
         public ArfrRecorder Recorder;
 
+        /// <summary>
+        /// Optional: compares the tracker with an outside reference passed to <see cref="Step(double, byte[], int, int, CameraIntrinsics, RigidPose?)"/>
+        /// (e.g. ARCore's camera on the same frames), refitted every <see cref="ReferenceRefitEvery"/> pairs.
+        /// </summary>
+        public ReferenceComparison Comparison;
+        public int ReferenceRefitEvery = 15;
+
         private long _lastUs = long.MinValue;
         private int _frame;
         private readonly int _markerId;
@@ -55,6 +62,14 @@ namespace ArMap.Sdk
         /// is in <see cref="Last"/>. Capture times must not go backwards; equal ones are nudged forward by 1 µs.
         /// </summary>
         public FrameSample Step(double captureMonotonicMs, byte[] grey, int width, int height, CameraIntrinsics k)
+            => Step(captureMonotonicMs, grey, width, height, k, null);
+
+        /// <summary>
+        /// As <see cref="Step(double, byte[], int, int, CameraIntrinsics)"/>, with an outside reference's camera on the
+        /// same frame (world_from_camera in its own world, right-handed Y-up, camera looking along −Z; null: none on
+        /// this frame). It goes to <see cref="Comparison"/> and into the recording; the tracker never sees it.
+        /// </summary>
+        public FrameSample Step(double captureMonotonicMs, byte[] grey, int width, int height, CameraIntrinsics k, RigidPose? referenceWorldFromCamera)
         {
             if (grey == null) throw new ArgumentNullException(nameof(grey));
             if (width <= 0 || height <= 0 || grey.Length < width * height) throw new ArgumentException("grey must hold width*height bytes");
@@ -85,7 +100,12 @@ namespace ArMap.Sdk
             if (Recorder != null)
             {
                 if (!Recorder.Started) Recorder.Begin(width, height, k, _markerId, _markerSizeM, _imuCfd, _imuOffUs);
-                Recorder.Frame(us, grey, width, height, markers, Last);
+                Recorder.Frame(us, grey, width, height, markers, Last, referenceWorldFromCamera);
+            }
+            if (Comparison != null && Last.HasPose && referenceWorldFromCamera.HasValue && referenceWorldFromCamera.Value.IsRigid)
+            {
+                Comparison.Add(Last.MapFromCamera.T, referenceWorldFromCamera.Value.T);
+                if (Comparison.Pairs % Math.Max(1, ReferenceRefitEvery) == 0) Comparison.Refit();
             }
             return ToSample(captureMonotonicMs, Last);
         }
@@ -126,6 +146,7 @@ namespace ArMap.Sdk
             LastMarkers = Array.Empty<ArucoMarker>();
             _lastUs = long.MinValue;
             _frame = 0;
+            Comparison?.Clear();  // a new map: the old fit does not hold
         }
 
         public void Dispose() => Tracker.Dispose();

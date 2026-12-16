@@ -139,8 +139,8 @@ namespace ArMap.Sdk.ARFoundation
             LastStepMs = (Time.realtimeSinceStartupAsDouble - t0) * 1000.0;
         }
 
-        private static void NativeArraySlice(Unity.Collections.NativeArray<byte> src, int start, byte[] dst, int dstStart, int count)
-            => Unity.Collections.NativeArray<byte>.Copy(src, start, dst, dstStart, count);
+        private static void NativeArraySlice(global::Unity.Collections.NativeArray<byte> src, int start, byte[] dst, int dstStart, int count)
+            => global::Unity.Collections.NativeArray<byte>.Copy(src, start, dst, dstStart, count);
 
         /// <summary>Forget the tracker's map and the comparison (e.g. after moving the marker).</summary>
         public void ResetTracking()

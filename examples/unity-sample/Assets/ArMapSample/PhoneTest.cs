@@ -49,6 +49,7 @@ namespace ArMapSample
         private GameObject _arSession, _arOrigin;
         private ArMapArCoreReference _arRef;
         private ArMapArCoreRoom _arRoom;
+        private readonly TrackingAdvisor _advisor = new TrackingAdvisor();
         private string _arMessage;
 
         private IEnumerator Start()
@@ -299,6 +300,12 @@ namespace ArMapSample
             if (src == null) { _status = _cam.Texture == null ? "Нет камеры" : "Ждём кадр камеры…"; return; }
             var r = _cam.Last;
             var s = new StringBuilder();
+            switch (_advisor.Step(r, Time.realtimeSinceStartupAsDouble))
+            {
+                case TrackingAdvice.FindMarker: s.Append(">> Наведите камеру на метку\n"); break;
+                case TrackingAdvice.MoveSideways: s.Append(">> Медленно сдвиньте телефон на 20–30 см в сторону, не теряя метку из кадра\n"); break;
+                case TrackingAdvice.ReturnToMarker: s.Append(">> Потеряно: вернитесь к метке\n"); break;
+            }
             s.Append(State(r.State)).Append(", ").Append(Source(r.Source));
             if (r.HasPose) s.AppendFormat(" — {0:F2} {1:F2} {2:F2} м", r.MapFromCamera.T.X, r.MapFromCamera.T.Y, r.MapFromCamera.T.Z);
             s.AppendFormat("\nточек в кадре {0}, {1:F0} кадр/с, трекер {2:F0} мс на кадр", r.Inliers, _fps, _cam.LastWorkMs);
@@ -386,7 +393,7 @@ namespace ArMapSample
                 _gyro = !_gyro;
                 StartTracking(_gyro);  // the gyroscope is set up when the tracker is made
             }
-            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) _cam.ResetTracking();
+            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); _advisor.Reset(); }
             if (HasArLoader() && !_arStarting && GUI.Button(new Rect(u, y - bh - u, Screen.width - 2 * u, bh), "Сравнить с ARCore", _button))
                 StartCoroutine(StartArCore());
             if (!rec && _hasRecordings && !_share.Busy && GUI.Button(new Rect(u, y - 2 * (bh + u), Screen.width - 2 * u, bh), "Поделиться записью (Telegram, Диск…)", _button))

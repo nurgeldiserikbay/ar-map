@@ -1,0 +1,17 @@
+name: Local HTTPS fifteen-minute soak
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['.github/workflows/local-https-extended-soak.yml']
+permissions:
+  contents: read
+jobs:
+  extended-soak:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Bounded fifteen-minute synthetic HTTPS soak
+        run: AR_MAP_LOCAL_SYNTHETIC_ONLY=YES AR_MAP_LOCAL_SOAK=EXTENDED bash infra/local/smoke.sh https-test

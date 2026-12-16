@@ -44,6 +44,7 @@ namespace ArMapSample
         private bool _arMode, _arStarting;
         private GameObject _arSession, _arOrigin;
         private ArMapArCoreReference _arRef;
+        private ArMapArCoreRoom _arRoom;
         private string _arMessage;
 
         private IEnumerator Start()
@@ -182,6 +183,16 @@ namespace ArMapSample
             _arRef.cameraManager = camManager;
             _arRef.markerId = markerId;
             _arRef.markerSizeM = markerSizeM;
+            // The room from ARCore's own feature points, in our tracker's map frame (once the two worlds are fitted).
+            var clouds = _arOrigin.AddComponent<ARPointCloudManager>();
+            var roomGo = new GameObject("Room from ARCore points");
+            var room = roomGo.AddComponent<ArMapNativeRoom>();
+            room.roomParent = _world;
+            _arRoom = roomGo.AddComponent<ArMapArCoreRoom>();
+            _arRoom.pointClouds = clouds;
+            _arRoom.sessionSpace = _arOrigin.transform;
+            var arRef = _arRef;
+            _arRoom.MapFromSession = () => arRef.Comparison.HasFit ? arRef.Comparison.MapFromWorld : (RigidPose?)null;
             _arOrigin.SetActive(true);
             _view.gameObject.SetActive(false);
             _world.gameObject.SetActive(false);  // shown once the two worlds are fitted
@@ -211,6 +222,13 @@ namespace ArMapSample
                 _world.gameObject.SetActive(true);
             }
             else s.AppendFormat("\nпройдитесь немного: сравнение начнётся после ~5 см движения ({0} кадров)", c.Pairs);
+            var arRoom = _arRoom != null ? _arRoom.Room.Summary : null;
+            if (arRoom != null)
+            {
+                s.AppendFormat("\nкомната по точкам ARCore: стен {0}, предметов {1}, точек {2}", arRoom.Walls.Count, arRoom.Obstacles.Count, arRoom.PointsUsed);
+                if (arRoom.SpansM.Count > 0) s.Append(", между стенами ").Append(string.Join(" × ", arRoom.SpansM.ConvertAll(x => x.ToString("F2")))).Append(" м");
+            }
+            else if (_arRoom != null) s.AppendFormat("\nточек ARCore для комнаты: {0}", _arRoom.Points.Count);
             if (_arRef.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_arRef.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_arRef.RecordingPath);
             _status = s.ToString();
@@ -314,6 +332,7 @@ namespace ArMapSample
                 if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _arRef != null)
                 {
                     _arRef.ResetTracking();
+                    if (_arRoom != null) _arRoom.Clear();
                     _world.gameObject.SetActive(false);
                 }
                 return;

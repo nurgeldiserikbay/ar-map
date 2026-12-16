@@ -11,6 +11,8 @@ namespace ArMap.Sdk.Unity
     /// floor, walls, furniture boxes, free floor) and, when asked, keeps box colliders and an occluder mesh up to date
     /// under <see cref="roomParent"/> (put it under the <see cref="ArMapContentRoot"/> so it moves with the content).
     /// Sparse map points exist only where the picture has texture: plain walls and floors stay unknown until seen.
+    /// Another source of map points (e.g. ARCore's point cloud, ArMapArCoreRoom) can take the native tracker's place:
+    /// <see cref="PointSource"/>.
     /// </summary>
     [DisallowMultipleComponent]
     public sealed class ArMapNativeRoom : MonoBehaviour
@@ -41,6 +43,12 @@ namespace ArMap.Sdk.Unity
         /// <summary>Raised on the main thread after each rebuild.</summary>
         public event Action<RoomGeometry> RoomChanged;
 
+        /// <summary>
+        /// Map points from elsewhere instead of <see cref="nativeCamera"/>: fills the list (map frame) and returns false
+        /// when there is nothing to build from now (e.g. not tracking). Called on the main thread.
+        /// </summary>
+        public Func<List<RoomBuilder.MapPoint>, bool> PointSource;
+
         private readonly List<RoomBuilder.MapPoint> _points = new List<RoomBuilder.MapPoint>();
         private readonly List<GameObject> _colliders = new List<GameObject>();
         private Task<RoomGeometry> _build;
@@ -63,10 +71,19 @@ namespace ArMap.Sdk.Unity
                 if (t.Status == TaskStatus.RanToCompletion) Apply(t.Result);
                 else Debug.LogWarning("ArMapNativeRoom: room build failed: " + t.Exception?.GetBaseException().Message);
             }
-            if (Time.unscaledTime < _next || nativeCamera == null || !nativeCamera.Available) return;
-            _next = Time.unscaledTime + rebuildEverySeconds;
-            if (!nativeCamera.Source.Last.HasPose || !NativeTracker.SupportsMapPoints) return;
-            nativeCamera.Source.MapPoints(_points);  // main thread, between frames
+            if (Time.unscaledTime < _next) return;
+            if (PointSource != null)
+            {
+                _next = Time.unscaledTime + rebuildEverySeconds;
+                if (!PointSource(_points) || _points.Count == 0) return;
+            }
+            else
+            {
+                if (nativeCamera == null || !nativeCamera.Available) return;
+                _next = Time.unscaledTime + rebuildEverySeconds;
+                if (!nativeCamera.Source.Last.HasPose || !NativeTracker.SupportsMapPoints) return;
+                nativeCamera.Source.MapPoints(_points);  // main thread, between frames
+            }
             var pts = _points.ToArray();
             var o = new RoomBuilder.Options { FloorY = markerOnFloor ? 0 : (double?)null, MinSeen = minSeen };
             _build = Task.Run(() => RoomBuilder.Build(pts, o));

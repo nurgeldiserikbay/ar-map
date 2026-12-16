@@ -84,12 +84,15 @@ if (pose && (session.state === 'tracking' || session.state === 'limited')) {
 | Компонент | Зачем |
 |---|---|
 | `ArMapNativeCamera` | Телефоны без ARCore: камера → метка → нативный трекер (в своём потоке), ставит камеру сцены. `Available` / `UnavailableReason` — есть ли трекер на этом устройстве |
-| `ArMapArFoundationSession` (сборка `ArMap.Sdk.ARFoundation`, нужен AR Foundation 6) | Телефоны с ARCore: поза от ARCore, метка задаёт систему карты |
+| `ArMapArCoreMarkerSession` (сборка `ArMap.Sdk.ARFoundation`, нужен AR Foundation 6) | Телефоны с ARCore: поза от ARCore, метку AR Map находит наш детектор в кадре ARCore. Система карты та же, что у `ArMapNativeCamera`, поэтому одна раскладка игры работает в обоих режимах. Библиотека эталонных картинок не нужна. Корень контента кладут под `XROrigin.TrackablesParent` |
+| `ArMapArFoundationSession` (то же) | Вариант для меток из библиотеки картинок AR Foundation (`ARTrackedImageManager`), в том числе для нескольких меток на стенах |
 | `ArMapContentRoot` | Корень игрового контента: держит его в системе метки, прячет при потере трекинга |
 | `ArMapNativeRoom`, `ArMapRoomObjects` | Комната: коллайдеры, окклюдер, `FloorSpotAt`, `FindPath` |
 | `ArMapLight`, `ArMapHandOccluder`, `ArMapScanGuide`, `ArMapGeo` | Свет, окклюзия рукой, подсказка обхода комнаты, GPS |
 
-Пример сцены с обоими режимами — `examples/unity-sample/Assets/ArMapSample/PhoneTest.cs`. Нативная библиотека есть только для Android arm64: в редакторе `ArMapNativeCamera.Available` = false, это нормально.
+**С чего начать в Unity-игре** (PetFriend; AR Dragons, если она на Unity; следующие игры): скопировать [`MinimalArGame.cs`](../../examples/unity-sample/Assets/ArMapSample/MinimalArGame.cs). Это один компонент на пустом объекте. На телефоне с ARCore он запускает `ArMapArCoreMarkerSession`, без ARCore — `ArMapNativeCamera`. Игра кладёт свои объекты под `Content` в координатах карты, например кубик на метке: `localPosition = (0, 0.05, 0)`. При потере трекинга объекты скрыты. Настройки сборки (ARCore «Optional», IL2CPP ARM64, Input System) — как в `Editor/PhoneTestBuild.cs`.
+
+Тестовое приложение с обоими режимами и всеми замерами — `examples/unity-sample/Assets/ArMapSample/PhoneTest.cs`. В режиме «Сравнить с ARCore» зелёный кубик ставит `ArMapArCoreMarkerSession`, тот же путь, что у игры. Нативная библиотека есть только для Android arm64: в редакторе `ArMapNativeCamera.Available` = false, это нормально.
 
 ## 5. Сервер: общие якоря и доступ
 

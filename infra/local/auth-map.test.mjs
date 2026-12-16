@@ -57,7 +57,7 @@ try{
   console.log('LOCAL_PUBLISHED_MAP_RESTART_OK');
   // Verify the existing optimistic-concurrency contract through real HTTPS.
   // The contributor creates the anchor; the space owner can also edit it.
-  const o=owner.body.token,r=reader.body.token,x=outsider.body.token;
+  let o=owner.body.token,r=reader.body.token,x=outsider.body.token;
   const map=JSON.parse(proof.body);
   const baseline=await checked(proof.path+'/changes',o,'GET',undefined,200);
   assert.equal(baseline.status,'reset');
@@ -114,7 +114,7 @@ try{
   assert.deepEqual(retry,deleted);
   const reconnected=exchange(assertion('synthetic-reader'));
   assert.equal(reconnected.status,201);
-  const fresh=reconnected.body.token;
+  let fresh=reconnected.body.token;
   let cursor=offlineCursor;
   const recovered=[];
   for(let page=0;page<3;page++){
@@ -167,13 +167,14 @@ try{
   // Stay below its documented 10 requests/s and 12 connection limits.
   // Separate signed sessions, alternating full and conditional reads, with
   // outsider and revoked-session probes in every batch.
-  const tokens=[owner.body.token,reader.body.token];
+  const tokens=[o,r];
   const etag='"'+proof.digest+'"',samples=[];
   const soak=process.env.AR_MAP_LOCAL_SOAK??'NO';
-  assert.ok(['YES','NO'].includes(soak));
-  const batches=soak==='YES'?300:12;
+  assert.ok(['YES','NO','EXTENDED'].includes(soak));
+  const soaking=soak!=='NO';
+  const batches=soak==='EXTENDED'?900:soaking?300:12;
   const resources=[];
-  if(soak==='YES'){
+  if(soaking){
    resources.push(readResources(project));
    console.log('LOCAL_HTTPS_RESOURCE_SAMPLE '+JSON.stringify({window:0,services:publicResources(resources[0])}));
   }
@@ -181,9 +182,21 @@ try{
   await sleep(1200);
   for(let batch=0;batch<batches;batch++){
    const start=performance.now();
+   if(soak==='EXTENDED'&&batch===450){
+    // Signed sessions expire after 900 seconds. Renew through the normal
+    // identity exchange without changing the production session lifetime.
+    const renewedOwner=exchange(assertion('synthetic-owner'));
+    const renewedReader=exchange(assertion('synthetic-reader'));
+    const renewedOutsider=exchange(assertion('synthetic-outsider'));
+    const renewedFresh=exchange(assertion('synthetic-reader'));
+    for(const renewed of [renewedOwner,renewedReader,renewedOutsider,renewedFresh])assert.equal(renewed.status,201);
+    o=renewedOwner.body.token;r=renewedReader.body.token;x=renewedOutsider.body.token;fresh=renewedFresh.body.token;
+    tokens[0]=o;tokens[1]=r;
+    console.log('LOCAL_HTTPS_SOAK_SESSION_RENEWAL_OK');
+   }
    const jobs=[
     ...Array.from({length:4},(_,i)=>({token:tokens[i%2],conditional:(i+batch)%2===0,status:(i+batch)%2===0?304:200})),
-    {token:outsider.body.token,conditional:true,status:403},
+    {token:x,conditional:true,status:403},
     {token:proof.revokedToken,conditional:true,status:403}
    ];
    await Promise.all(jobs.map(async j=>{
@@ -203,7 +216,7 @@ try{
     samples.push({status:result.status,ms:performance.now()-t,bytes:result.raw.length});
    }));
    // Fixed paced batches, not an unbounded stress generator.
-   if(soak==='YES'&&(batch+1)%60===0){
+   if(soaking&&(batch+1)%60===0){
     const recent=samples.slice(-360).map(x=>x.ms).sort((a,b)=>a-b);
     console.log('LOCAL_HTTPS_SOAK_WINDOW '+JSON.stringify({window:(batch+1)/60,requests:recent.length,p95Ms:Math.round(recent[Math.ceil(recent.length*.95)-1]*100)/100}));
     const sample=readResources(project);
@@ -219,11 +232,12 @@ try{
   assert.deepEqual(statuses,{'200':batches*2,'304':batches*2,'403':batches*2});
   console.log('LOCAL_HTTPS_CONCURRENT_READS '+JSON.stringify({requests:samples.length,elapsedMs:Math.round(performance.now()-started),simultaneousRequests:6,authorizedActors:2,p50Ms:percentile(.5),p95Ms:percentile(.95),p99Ms:percentile(.99),statuses}));
   console.log('LOCAL_HTTPS_CONCURRENT_READS_OK');
-  if(soak==='YES'){
-   assert.equal(resources.length,6);
+  if(soaking){
+   assert.equal(resources.length,1+batches/60);
    console.log('LOCAL_HTTPS_RESOURCE_SUMMARY '+JSON.stringify(summarizeResources(resources)));
    console.log('LOCAL_HTTPS_RESOURCE_OK');
    console.log('LOCAL_HTTPS_SOAK_OK');
+   if(soak==='EXTENDED')console.log('LOCAL_HTTPS_EXTENDED_SOAK_OK');
   }
   // Change the published map only after the unchanged-map read workload.
   // An old cursor must reset rather than replay events in a stale context.
@@ -267,6 +281,55 @@ try{
   assert.equal(newTail.cursor,reset.cursor);
   await checked(stalePoll,x,'GET',undefined,403);
   console.log('LOCAL_HTTPS_MAP_GENERATION_RESET_OK');
+  // Roll back the map, not the monotonic generation or anchor history.
+  await sleep(1200);
+  const branchAnchor=await checked(proof.path+'/anchors',r,'POST',{...anchorBody,mapRevision:next.revisionId,generation:2,t:[5,0,1]},201,{'idempotency-key':'local-rollback-branch-anchor'});
+  const branchPath=proof.path+'/anchors/'+branchAnchor.anchorId;
+  const branchRecord=await checked(branchPath,fresh,'GET',undefined,200);
+  assert.equal(branchRecord.generation,'2');
+  const rollbackBody={targetRevision:proof.revision,expectedRevision:next.revisionId,expectedGeneration:2};
+  await checked(proof.path+'/rollback',r,'POST',rollbackBody,403);
+  const rolled=await checked(proof.path+'/rollback',o,'POST',rollbackBody,200);
+  assert.equal(rolled.revisionId,proof.revision);
+  assert.equal(rolled.generation,'3');
+  const staleRollback=await call(proof.path+'/rollback',o,'POST',rollbackBody);
+  assert.equal(staleRollback.status,409);
+  const resetAfterRollback=await checked(proof.path+'/changes?generation=2&cursor='+newTail.cursor,fresh,'GET',undefined,200);
+  assert.equal(resetAfterRollback.status,'reset');
+  assert.equal(resetAfterRollback.generation,'3');
+  assert.equal(resetAfterRollback.mapRevision,proof.revision);
+  assert.equal(resetAfterRollback.frameId,map.frameId);
+  assert.deepEqual(resetAfterRollback.events,[]);
+  assert.equal(resetAfterRollback.hasMore,false);
+  const rolledHead=await call(proof.path+'/head',fresh);
+  assert.equal(rolledHead.status,200);
+  assert.equal(rolledHead.headers['x-map-generation'],'3');
+  assert.equal(rolledHead.headers['x-map-revision'],proof.revision);
+  assert.equal(rolledHead.headers['x-map-sha256'],proof.digest);
+  assert.equal(rolledHead.raw.toString(),proof.body);
+  assert.equal(createHash('sha256').update(rolledHead.raw).digest('hex'),proof.digest);
+  // Same revision ID as generation 1 must not authorize generation-1 writes.
+  const oldGeneration=await call(extraPath,o,'PATCH',{...updateBase,anchorVersion:'1',t:[8,0,0]});
+  assert.equal(oldGeneration.status,409);
+  assert.equal(JSON.parse(oldGeneration.raw).reason,'STALE_VERSION');
+  await sleep(1200);
+  const rolledSnapshot=await checked(proof.path+'/anchors',fresh,'GET',undefined,200);
+  assert.equal(rolledSnapshot.cursor,null);
+  assert.equal(rolledSnapshot.anchors.length,1);
+  const survivor=rolledSnapshot.anchors[0];
+  assert.equal(survivor.anchorId,extra.anchorId);
+  assert.equal(survivor.generation,'3');
+  assert.equal(survivor.mapRevision,proof.revision);
+  assert.deepEqual(survivor.t,[4,0,1]);
+  await checked(anchorPath,fresh,'GET',undefined,404);
+  await checked(branchPath,fresh,'GET',undefined,404);
+  const rolledTail=await checked(proof.path+'/changes?generation=3&cursor='+resetAfterRollback.cursor,fresh,'GET',undefined,200);
+  assert.equal(rolledTail.status,'ok');
+  assert.equal(rolledTail.cursor,resetAfterRollback.cursor);
+  assert.deepEqual(rolledTail.events,[]);
+  assert.equal(rolledTail.hasMore,false);
+  await checked(proof.path+'/head',x,'GET',undefined,403);
+  console.log('LOCAL_HTTPS_MAP_ROLLBACK_OK');
  }else{
  const signed=assertion('synthetic-owner'),owner=exchange(signed);
  assert.equal(owner.status,201);assert.equal(exchange(signed).status,401);

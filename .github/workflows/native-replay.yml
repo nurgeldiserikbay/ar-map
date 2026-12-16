@@ -12,7 +12,13 @@ permissions:
   contents: read
 jobs:
   replay:
-    runs-on: ubuntu-latest
+    # x86-64 and ARM64 (the phones' architecture; GitHub's ARM machines are much faster than an A51, so the frame
+    # times are a relative measure, not a phone's).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
@@ -27,6 +33,13 @@ jobs:
         run: |
           cmake -S core -B build/core -DCMAKE_BUILD_TYPE=Release
           cmake --build build/core --target tracker_replay -j
+      - name: Build the base branch's replay tool (pull requests, frame time before and after)
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch -q --depth 1 origin ${{ github.event.pull_request.base.sha }}
+          git worktree add -q base FETCH_HEAD
+          cmake -S base/core -B build/base -DCMAKE_BUILD_TYPE=Release > /dev/null
+          cmake --build build/base --target tracker_replay -j
       - name: Export and replay
         run: |
           set -euo pipefail
@@ -38,6 +51,10 @@ jobs:
             build/core/tracker_replay "replay/$s.arfr" --no-imu
             build/core/tracker_replay "replay/$s.arfr" --json | tee "replay/$s.gyro.json"
             build/core/tracker_replay "replay/$s.arfr"
+            if [ -x build/base/tracker_replay ]; then
+              mkdir -p replay/base
+              build/base/tracker_replay "replay/$s.arfr" --json > "replay/base/$s.gyro.json"
+            fi
             if [ "$s" = room-loop ] || [ "$s" = walk-3m ]; then
               # The same frames with the ground truth moved into another world, 10 % short metres and a camera turned
               # 90°, every 7th frame without it: as a phone recording with ARCore as the reference ("gtFrame":"world").
@@ -87,8 +104,20 @@ jobs:
               if gyro: s += ' (gyro)'
               if n['coverage'] < cov_min: bad.append(f"{s}: native coverage {n['coverage']*100:.0f}% < {cov_min*100:.0f}%")
               if not (n['posP95Cm'] <= p95_max): bad.append(f"{s}: native p95 {n['posP95Cm']:.1f} cm > {p95_max} cm")
-              print(f"{s}: native {n['coverage']*100:.0f}% p95 {n['posP95Cm']:.2f} cm, {r['frameMs']['p50']:.1f} ms/frame | ts {r['ts']['coverage']*100:.0f}% p95 {r['ts']['posP95Cm']:.2f} cm")
+              print(f"{s}: native {n['coverage']*100:.0f}% p95 {n['posP95Cm']:.2f} cm, {r['frameMs']['mean']:.2f} ms/frame mean, p95 {r['frameMs']['p95']:.1f} | ts {r['ts']['coverage']*100:.0f}% p95 {r['ts']['posP95Cm']:.2f} cm")
           if bad: print('\n'.join(bad)); sys.exit(1)
+          PY
+      - name: Frame time, base → this change (same machine, same frames)
+        if: github.event_name == 'pull_request'
+        run: |
+          python3 - <<'PY'
+          import json, glob, os
+          for f in sorted(glob.glob('replay/base/*.gyro.json')):
+              s = os.path.basename(f)[:-len('.gyro.json')]
+              b = json.load(open(f))['frameMs']
+              n = json.load(open(f'replay/{s}.gyro.json'))['frameMs']
+              bm = b.get('mean', b['p50'])
+              print(f"{s}: mean {bm:.2f} → {n['mean']:.2f} ms ({100 * (n['mean'] / bm - 1):+.0f} %), p95 {b['p95']:.2f} → {n['p95']:.2f} ms")
           PY
       - name: Check (reference in another world)
         run: |
@@ -115,7 +144,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: native-replay-${{ github.sha }}
+          name: native-replay-${{ matrix.os }}-${{ github.sha }}
           path: |
             replay/*.json
             replay/world/*.json

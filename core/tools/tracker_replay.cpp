@@ -308,6 +308,12 @@ Fit WorldPairs::evaluate(Stats& out, double& cam_deg, std::vector<double>* per_f
   return f;
 }
 
+double mean(const std::vector<double>& v) {
+  double s = 0;
+  for (double x : v) s += x;
+  return v.empty() ? NAN : s / v.size();
+}
+
 void print_stats(const char* name, const Stats& s, int frames, bool json, bool last) {
   const double cov = frames ? static_cast<double>(s.posed) / frames : 0;
   if (json) {
@@ -502,7 +508,8 @@ int main(int argc, char** argv) {
     if (gt_world) print_stats("device", ts, frames, true, false);
     else if (has_gt) print_stats("ts", ts, frames, true, false);
     else std::printf("  \"device\": {\"posed\": %d, \"coverage\": %.4f},\n", ts.posed, frames ? static_cast<double>(ts.posed) / frames : 0);
-    std::printf("  \"frameMs\": {\"p50\": %.3f, \"p95\": %.3f, \"max\": %.3f}\n}\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
+    std::printf("  \"frameMs\": {\"mean\": %.3f, \"p50\": %.3f, \"p95\": %.3f, \"max\": %.3f}\n}\n", mean(ms), Stats::pct(ms, 0.5), Stats::pct(ms, 0.95),
+                Stats::pct(ms, 1));
   } else {
     std::printf("%s: %d frames; native states init %d tracking %d limited %d lost %d\n", scenario.c_str(), frames, states[0], states[1], states[2], states[3]);
     if (!has_gt) std::printf("device recording, no ground truth: native errors are vs the answer recorded on the device\n");
@@ -513,7 +520,8 @@ int main(int argc, char** argv) {
     if (gt_world) print_stats("device", ts, frames, false, true);
     else if (has_gt) print_stats("ts", ts, frames, false, true);
     else std::printf("device  posed %4d/%d\n", ts.posed, frames);
-    std::printf("native push_frame  p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
+    std::printf("native push_frame  mean %.2f ms  p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", mean(ms), Stats::pct(ms, 0.5), Stats::pct(ms, 0.95),
+                Stats::pct(ms, 1));
   }
   return 0;
 }

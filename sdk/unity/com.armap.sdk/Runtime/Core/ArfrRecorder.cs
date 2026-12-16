@@ -13,6 +13,12 @@ namespace ArMap.Sdk
     /// and kept as a test case. Header: "groundTruth":false and the device answers in the reference slot (replay
     /// prints the distance to them). Attach with <see cref="NativeTrackingSource.Recorder"/>.
     ///
+    /// With an outside reference on the same frames (<see cref="GroundTruthSource"/>, e.g. ARCore on a phone that has
+    /// it) the ground-truth slot holds the reference camera in the reference's own world and the header says
+    /// "groundTruth":true,"gtFrame":"world": tracker_replay then fits that world onto the map before measuring
+    /// (absolute trajectory error) and prints the tracker's scale against it. Frames without a reference carry a zero
+    /// rotation there.
+    ///
     /// Files are large (width × height bytes per frame: 640×480 at 30 fps ≈ 9 MB/s); <paramref name="maxBytes"/>
     /// stops recording (<see cref="Full"/>) instead of filling the phone. Recordings contain camera images of the
     /// user's room: they stay on the device unless the user sends them. Needs a seekable stream (the frame count
@@ -38,6 +44,20 @@ namespace ArMap.Sdk
         /// <summary>True once a frame did not fit under the size limit: later frames are dropped.</summary>
         public bool Full { get; private set; }
         public bool Started => _framesAt >= 0;
+        /// <summary>
+        /// Name of the outside reference whose camera poses go with the frames (e.g. "arcore"); null: none (the
+        /// ground-truth slot stays zero). Set before the first frame.
+        /// </summary>
+        public string GroundTruthSource
+        {
+            get => _gtSource;
+            set
+            {
+                if (Started) throw new InvalidOperationException("ArfrRecorder: set GroundTruthSource before the first frame");
+                _gtSource = value == null ? null : Sanitize(value);
+            }
+        }
+        private string _gtSource;
 
         /// <param name="output">Seekable, writable; disposed with the recorder.</param>
         /// <param name="label">Free text stored as "scenario" (no personal data: it is printed by the replay).</param>
@@ -61,7 +81,10 @@ namespace ArMap.Sdk
             _height = height;
             var c = CultureInfo.InvariantCulture;
             var j = new StringBuilder();
-            j.Append("{\"scenario\":\"").Append(_label).Append("\",\"device\":true,\"groundTruth\":false,\"reference\":\"device-native\"");
+            j.Append("{\"scenario\":\"").Append(_label).Append("\",\"device\":true");
+            if (_gtSource != null) j.Append(",\"groundTruth\":true,\"gtFrame\":\"world\",\"groundTruthSource\":\"").Append(_gtSource).Append('"');
+            else j.Append(",\"groundTruth\":false");
+            j.Append(",\"reference\":\"device-native\"");
             j.Append(",\"width\":").Append(width).Append(",\"height\":").Append(height);
             j.Append(",\"K\":{\"fx\":").Append(k.Fx.ToString("R", c)).Append(",\"fy\":").Append(k.Fy.ToString("R", c))
                 .Append(",\"cx\":").Append(k.Cx.ToString("R", c)).Append(",\"cy\":").Append(k.Cy.ToString("R", c)).Append('}');
@@ -90,8 +113,12 @@ namespace ArMap.Sdk
             for (int i = 0; i < samples.Count; i++) _imu.Add(samples[i]);
         }
 
-        /// <summary>One frame as the tracker got it and its answer.</summary>
-        internal void Frame(long timestampUs, byte[] grey, int width, int height, IReadOnlyList<ArucoMarker> markersOrNull, NativeTrackerResult r)
+        /// <summary>
+        /// One frame as the tracker got it and its answer, and the reference camera on it (world_from_camera in the
+        /// reference's world, right-handed Y-up, camera looking along −Z as the tracker's) when there is one.
+        /// </summary>
+        internal void Frame(long timestampUs, byte[] grey, int width, int height, IReadOnlyList<ArucoMarker> markersOrNull, NativeTrackerResult r,
+            RigidPose? referenceWorldFromCamera = null)
         {
             if (_disposed) throw new ObjectDisposedException(nameof(ArfrRecorder));
             if (!Started) throw new InvalidOperationException("ArfrRecorder: Begin first");
@@ -101,7 +128,10 @@ namespace ArMap.Sdk
             long size = 8 + 96 + 1 + 4 + nm * 68L + 4 + _imu.Count * 56L + (long)width * height + 2 + 96;
             if (_out.Position + size > _maxBytes) { Full = true; _imu.Clear(); return; }
             _w.Write(timestampUs / 1000.0);
-            for (int i = 0; i < 12; i++) _w.Write(0.0);  // no ground truth on a device
+            if (_gtSource != null && referenceWorldFromCamera.HasValue && referenceWorldFromCamera.Value.IsRigid)
+                foreach (var v in CamFromMapCv(referenceWorldFromCamera.Value)) _w.Write(v);
+            else
+                for (int i = 0; i < 12; i++) _w.Write(0.0);  // no ground truth on this frame
             _w.Write((byte)(markersOrNull != null ? 1 : 0));
             _w.Write((uint)nm);
             for (int i = 0; i < nm; i++)

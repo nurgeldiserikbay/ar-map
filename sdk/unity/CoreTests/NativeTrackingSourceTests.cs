@@ -147,10 +147,25 @@ namespace ArMap.Sdk.CoreTests
         [Test]
         public void GyroscopeAidedTurn() => Turn(null);
 
-        private static void Turn(ArfrRecorder recorder)
+        private static Q4 QMul(Q4 a, Q4 b) => new Q4(
+            a.W * b.X + a.X * b.W + a.Y * b.Z - a.Z * b.Y,
+            a.W * b.Y - a.X * b.Z + a.Y * b.W + a.Z * b.X,
+            a.W * b.Z + a.X * b.Y - a.Y * b.X + a.Z * b.W,
+            a.W * b.W - a.X * b.X - a.Y * b.Y - a.Z * b.Z);
+
+        /// <summary>An outside reference (as ARCore) in its own world: the map turned 50° about y and moved, then scaled.</summary>
+        private static RigidPose ReferenceCamera(V3 cam, double yaw, double pitch, double scale)
+        {
+            var qw = new Q4(0, Math.Sin(0.5 * 50 * Math.PI / 180), 0, Math.Cos(0.5 * 50 * Math.PI / 180));
+            var qc = MarkerPoseSolver.QuatFromMatrix(Rot(yaw, pitch));
+            var p = qw.Rotate(cam) + new V3(2.0, -1.3, 0.7);
+            return new RigidPose(new V3(p.X * scale, p.Y * scale, p.Z * scale), QMul(qw, qc));
+        }
+
+        private static void Turn(ArfrRecorder recorder, ReferenceComparison comparison = null, double referenceScale = 1)
         {
             Assert.That(NativeTracker.SupportsGyro, Is.True);
-            using var src = new NativeTrackingSource(MarkerId, Size, W, H) { Recorder = recorder };
+            using var src = new NativeTrackingSource(MarkerId, Size, W, H) { Recorder = recorder, Comparison = comparison };
             src.EnableImu(NativeTracker.CameraFromDevice(0));
             const double pitch = -1.0;
             Func<double, double> yawAt = t => 0.1 + (t < 2 ? 0 : 0.35 * Math.Sin((t - 2) * 2.5));
@@ -170,7 +185,8 @@ namespace ArMap.Sdk.CoreTests
                 src.PushImu(batch);
                 double tw = Math.Max(0, i - 20) / 70.0;
                 var cam = new V3(0.6 * tw, 0.9, 0.55 + 0.05 * Math.Sin(i * 0.2));
-                src.Step(ts * 1000, Render(cam, yawAt(ts), pitch, i < 30), W, H, K);
+                RigidPose? reference = i % 10 == 9 ? (RigidPose?)null : ReferenceCamera(cam, yawAt(ts), pitch, referenceScale);
+                src.Step(ts * 1000, Render(cam, yawAt(ts), pitch, i < 30), W, H, K, reference);
                 var r = src.Last;
                 Assert.That(r.HasPose, Is.True, $"frame {i}: {r.State}");
                 worst = Math.Max(worst, (r.MapFromCamera.T - cam).Length);
@@ -252,6 +268,86 @@ namespace ArMap.Sdk.CoreTests
             Assert.That(pos, Is.EqualTo(b.Length), "nothing after the last frame");
             Assert.That(imuTotal, Is.GreaterThan(800), "the IMU stream is in the file");
             if (Environment.GetEnvironmentVariable("AR_MAP_KEEP_RECORDING") == null) System.IO.File.Delete(path);
+        }
+
+        /// <summary>
+        /// With an outside reference (ARCore's camera in ARCore's own world) the recording says so in its header and
+        /// carries the reference camera in the ground-truth slot (zero rotation where there is none), and the live
+        /// comparison finds the tracker within its error of the reference and its scale right; a reference whose
+        /// metres are 10 % short shows as scale 1/0.9.
+        /// </summary>
+        [Test]
+        public void ComparesWithAnOutsideReferenceAndRecordsIt()
+        {
+            string path = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "armap-test-turn-arcore.arfr");
+            var cmp = new ReferenceComparison();
+            using (var rec = new ArfrRecorder(System.IO.File.Create(path), "unit turn") { GroundTruthSource = "synthetic arcore" })
+            {
+                Turn(rec, cmp);
+                Assert.Throws<InvalidOperationException>(() => rec.GroundTruthSource = "late");
+            }
+            Assert.That(cmp.HasFit, Is.True);
+            TestContext.WriteLine($"vs reference: rms {cmp.RmsM * 100:F2} cm, last {cmp.LastErrorM * 100:F2} cm, scale {cmp.Scale:F4}, pairs {cmp.Pairs}");
+            Assert.That(cmp.Pairs, Is.EqualTo(81));
+            Assert.That(cmp.RmsM, Is.LessThan(0.02));
+            Assert.That(cmp.Scale, Is.EqualTo(1).Within(0.03));
+            // The fitted world → map turn is the inverse of the one the reference was put in.
+            var back = cmp.MapFromWorld.Q.Rotate(new V3(Math.Sin(50 * Math.PI / 180), 0, Math.Cos(50 * Math.PI / 180)));
+            Assert.That(back.Z, Is.EqualTo(1).Within(0.01));
+
+            var b = System.IO.File.ReadAllBytes(path);
+            int jl = BitConverter.ToInt32(b, 6);
+            using var doc = System.Text.Json.JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(b, 10, jl));
+            var h = doc.RootElement;
+            Assert.That(h.GetProperty("groundTruth").GetBoolean(), Is.True);
+            Assert.That(h.GetProperty("gtFrame").GetString(), Is.EqualTo("world"));
+            Assert.That(h.GetProperty("groundTruthSource").GetString(), Is.EqualTo("syntheticarcore"));
+            // Frame 0: the reference camera (CV cam_from_world) in the ground-truth slot.
+            var gt = new double[12];
+            for (int i = 0; i < 12; i++) gt[i] = BitConverter.ToDouble(b, 10 + jl + 8 + 8 * i);
+            var expected = ArfrRecorder.CamFromMapCv(ReferenceCamera(new V3(0, 0.9, 0.55), 0.1, -1.0, 1));
+            for (int i = 0; i < 12; i++) Assert.That(gt[i], Is.EqualTo(expected[i]).Within(1e-12));
+            if (Environment.GetEnvironmentVariable("AR_MAP_KEEP_RECORDING") == null) System.IO.File.Delete(path);
+
+            var shortMetres = new ReferenceComparison();
+            Turn(null, shortMetres, 0.9);
+            Assert.That(shortMetres.Scale, Is.EqualTo(1 / 0.9).Within(0.03));
+        }
+
+        [Test]
+        public void ReferenceFitRecoversAKnownTransform()
+        {
+            var rnd = new Random(7);
+            var q = new Q4(0.2, -0.5, 0.3, 0.75);
+            double qn = q.Norm;
+            q = new Q4(q.X / qn, q.Y / qn, q.Z / qn, q.W / qn);
+            var T = new RigidPose(new V3(0.4, -2, 1.1), q);
+            var cmp = new ReferenceComparison();
+            Assert.That(cmp.Refit(), Is.False, "nothing yet");
+            for (int i = 0; i < 3; i++) cmp.Add(new V3(0, 0, 0), new V3(0.001 * i, 0, 0));
+            Assert.That(cmp.Refit(), Is.False, "the reference has not moved");
+            cmp.Clear();
+            cmp.MaxPairs = 100;
+            for (int i = 0; i < 250; i++)
+            {
+                var w = new V3(rnd.NextDouble() * 4 - 2, rnd.NextDouble(), rnd.NextDouble() * 4 - 2);
+                var m = T.Apply(w);
+                cmp.Add(new V3(m.X * 1.05, m.Y * 1.05, m.Z * 1.05), w);  // tracker 5 % large about the map origin
+            }
+            Assert.That(cmp.Pairs, Is.LessThanOrEqualTo(100));
+            Assert.That(cmp.Refit(), Is.True);
+            Assert.That(cmp.Scale, Is.EqualTo(1.05).Within(1e-9));
+            var exact = new ReferenceComparison();
+            for (int i = 0; i < 20; i++)
+            {
+                var w = new V3(Math.Sin(i), 0.1 * i, Math.Cos(2 * i));
+                exact.Add(T.Apply(w), w);
+            }
+            Assert.That(exact.Refit(), Is.True);
+            Assert.That(exact.RmsM, Is.LessThan(1e-9));
+            Assert.That(exact.Scale, Is.EqualTo(1).Within(1e-9));
+            Assert.That((exact.MapFromWorld.T - T.T).Length, Is.LessThan(1e-9));
+            Assert.That(Math.Abs(exact.MapFromWorld.Q.X * q.X + exact.MapFromWorld.Q.Y * q.Y + exact.MapFromWorld.Q.Z * q.Z + exact.MapFromWorld.Q.W * q.W), Is.EqualTo(1).Within(1e-9));
         }
 
         [Test]

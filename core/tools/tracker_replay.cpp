@@ -11,10 +11,19 @@
 // native errors printed are the distance to that answer (same library and input: should be ~0 unless the builds
 // differ), plus coverage, states and frame time on this machine.
 //
+// Recordings with an outside reference (sdk/unity ArMapArCoreReference: ARCore's camera pose on the same frames)
+// say "gtFrame":"world": the ground-truth slot holds the reference camera in the reference's own world (zero
+// rotation = no reference on that frame), which is not the tracker's marker-defined map. The errors are then taken
+// after the best rigid fit of the reference world onto the map (Horn, over the camera centres of all frames where
+// both have a pose: the usual absolute trajectory error), the rotation errors after also removing one constant
+// camera-side rotation (the two cameras' axes may differ, e.g. sensor vs display orientation), and the fitted
+// similarity scale is printed: map metres per reference metre, i.e. the tracker's scale error (1 = right).
+//
 // Prints coverage (frames with a pose), position / rotation error against ground truth for the native and the TS
 // tracker, and the native states. Errors use the camera centre (metres) and the rotation angle (degrees) of
 // cam_from_map, the same measures as prototypes/visual-tracking/bench/metrics.ts.
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -97,6 +106,147 @@ Rt from_result(const ar_pose& p) {
   return T;
 }
 
+// ---- reference in another world frame: rigid fit (Horn 1987, unit quaternions) --------------------------------
+
+void mat_from_quat(const double q[4], double R[9]) {  // q = (w, x, y, z)
+  const double w = q[0], x = q[1], y = q[2], z = q[3];
+  const double M[9] = {1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w),
+                       2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w),
+                       2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)};
+  std::memcpy(R, M, sizeof M);
+}
+
+void quat_from_mat(const double R[9], double q[4]) {  // (w, x, y, z), w ≥ 0
+  const double tr = R[0] + R[4] + R[8];
+  if (tr > 0) {
+    const double s = 2 * std::sqrt(tr + 1);
+    q[0] = s / 4, q[1] = (R[7] - R[5]) / s, q[2] = (R[2] - R[6]) / s, q[3] = (R[3] - R[1]) / s;
+  } else if (R[0] > R[4] && R[0] > R[8]) {
+    const double s = 2 * std::sqrt(1 + R[0] - R[4] - R[8]);
+    q[0] = (R[7] - R[5]) / s, q[1] = s / 4, q[2] = (R[1] + R[3]) / s, q[3] = (R[2] + R[6]) / s;
+  } else if (R[4] > R[8]) {
+    const double s = 2 * std::sqrt(1 + R[4] - R[0] - R[8]);
+    q[0] = (R[2] - R[6]) / s, q[1] = (R[1] + R[3]) / s, q[2] = s / 4, q[3] = (R[5] + R[7]) / s;
+  } else {
+    const double s = 2 * std::sqrt(1 + R[8] - R[0] - R[4]);
+    q[0] = (R[3] - R[1]) / s, q[1] = (R[2] + R[6]) / s, q[2] = (R[5] + R[7]) / s, q[3] = s / 4;
+  }
+  if (q[0] < 0) for (int i = 0; i < 4; i++) q[i] = -q[i];
+}
+
+void mul3(const double A[9], const double B[9], double C[9]) {
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) C[r * 3 + c] = A[r * 3] * B[c] + A[r * 3 + 1] * B[3 + c] + A[r * 3 + 2] * B[6 + c];
+}
+
+void transpose3(const double A[9], double B[9]) {
+  for (int r = 0; r < 3; r++)
+    for (int c = 0; c < 3; c++) B[c * 3 + r] = A[r * 3 + c];
+}
+
+double angle_deg(const double R[9]) {
+  return std::acos(std::max(-1.0, std::min(1.0, (R[0] + R[4] + R[8] - 1) / 2))) * 180 / 3.141592653589793;
+}
+
+// Eigenvector of the largest eigenvalue of a symmetric 4×4 matrix (cyclic Jacobi).
+void top_eigvec4(double A[16], double v[4]) {
+  double V[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  for (int sweep = 0; sweep < 50; sweep++) {
+    double off = 0;
+    for (int p = 0; p < 4; p++)
+      for (int q = p + 1; q < 4; q++) off += A[p * 4 + q] * A[p * 4 + q];
+    if (off < 1e-30) break;
+    for (int p = 0; p < 4; p++)
+      for (int q = p + 1; q < 4; q++) {
+        const double apq = A[p * 4 + q];
+        if (std::fabs(apq) < 1e-300) continue;
+        const double th = (A[q * 4 + q] - A[p * 4 + p]) / (2 * apq);
+        const double t = (th >= 0 ? 1 : -1) / (std::fabs(th) + std::sqrt(th * th + 1));
+        const double c = 1 / std::sqrt(t * t + 1), s = t * c;
+        for (int k = 0; k < 4; k++) {  // A ← A·J
+          const double akp = A[k * 4 + p], akq = A[k * 4 + q];
+          A[k * 4 + p] = c * akp - s * akq;
+          A[k * 4 + q] = s * akp + c * akq;
+        }
+        for (int k = 0; k < 4; k++) {  // A ← Jᵀ·A
+          const double apk = A[p * 4 + k], aqk = A[q * 4 + k];
+          A[p * 4 + k] = c * apk - s * aqk;
+          A[q * 4 + k] = s * apk + c * aqk;
+        }
+        for (int k = 0; k < 4; k++) {
+          const double vkp = V[k * 4 + p], vkq = V[k * 4 + q];
+          V[k * 4 + p] = c * vkp - s * vkq;
+          V[k * 4 + q] = s * vkp + c * vkq;
+        }
+      }
+  }
+  int best = 0;
+  for (int i = 1; i < 4; i++)
+    if (A[i * 4 + i] > A[best * 4 + best]) best = i;
+  for (int k = 0; k < 4; k++) v[k] = V[k * 4 + best];
+}
+
+struct Fit {
+  double R[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  // map_from_world
+  double t[3] = {0, 0, 0};
+  double scale = NAN;  // similarity scale of the same fit (map metres per world metre)
+  bool ok = false;
+};
+
+// Best rigid map_from_world taking reference centres a[i] onto tracker centres b[i].
+Fit fit_rigid(const std::vector<std::array<double, 3>>& a, const std::vector<std::array<double, 3>>& b) {
+  Fit f;
+  const size_t n = a.size();
+  if (n < 3) return f;
+  double ma[3] = {0, 0, 0}, mb[3] = {0, 0, 0};
+  for (size_t i = 0; i < n; i++)
+    for (int k = 0; k < 3; k++) ma[k] += a[i][k] / n, mb[k] += b[i][k] / n;
+  double S[9] = {0}, va = 0;
+  for (size_t i = 0; i < n; i++) {
+    double da[3], db[3];
+    for (int k = 0; k < 3; k++) da[k] = a[i][k] - ma[k], db[k] = b[i][k] - mb[k];
+    for (int r = 0; r < 3; r++)
+      for (int c = 0; c < 3; c++) S[r * 3 + c] += da[r] * db[c];
+    va += da[0] * da[0] + da[1] * da[1] + da[2] * da[2];
+  }
+  if (va < 1e-12) return f;  // the reference did not move: no rotation to fit
+  const double Sxx = S[0], Sxy = S[1], Sxz = S[2], Syx = S[3], Syy = S[4], Syz = S[5], Szx = S[6], Szy = S[7], Szz = S[8];
+  double N[16] = {Sxx + Syy + Szz, Syz - Szy, Szx - Sxz, Sxy - Syx,
+                  Syz - Szy, Sxx - Syy - Szz, Sxy + Syx, Szx + Sxz,
+                  Szx - Sxz, Sxy + Syx, -Sxx + Syy - Szz, Syz + Szy,
+                  Sxy - Syx, Szx + Sxz, Syz + Szy, -Sxx - Syy + Szz};
+  double q[4];
+  top_eigvec4(N, q);
+  const double qn = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+  for (double& v : q) v /= qn;
+  mat_from_quat(q, f.R);
+  double num = 0;
+  for (size_t i = 0; i < n; i++) {
+    double da[3], db[3];
+    for (int k = 0; k < 3; k++) da[k] = a[i][k] - ma[k], db[k] = b[i][k] - mb[k];
+    for (int r = 0; r < 3; r++) num += db[r] * (f.R[r * 3] * da[0] + f.R[r * 3 + 1] * da[1] + f.R[r * 3 + 2] * da[2]);
+  }
+  f.scale = num / va;
+  for (int r = 0; r < 3; r++) f.t[r] = mb[r] - (f.R[r * 3] * ma[0] + f.R[r * 3 + 1] * ma[1] + f.R[r * 3 + 2] * ma[2]);
+  f.ok = true;
+  return f;
+}
+
+struct Stats;
+
+// Poses of one tracker and the reference on the frames where both have one (reference in its own world frame).
+struct WorldPairs {
+  std::vector<double> tMs;
+  std::vector<Rt> trk, ref;  // cam_from_map, cam_from_world (CV)
+
+  void add(double t, const Rt& a, const Rt& r) { tMs.push_back(t), trk.push_back(a), ref.push_back(r); }
+
+  // Errors after the fit; returns the fit (scale, and the constant camera-side rotation's angle in cam_deg).
+  Fit evaluate(Stats& out, double& cam_deg, std::vector<double>* per_frame_cm) const;
+};
+
+bool has_rotation(const Rt& T) { return std::fabs(T.R[0]) + std::fabs(T.R[4]) + std::fabs(T.R[8]) + std::fabs(T.R[1]) > 0; }
+
 struct Stats {
   std::vector<double> pos, rot;
   int posed = 0;
@@ -111,6 +261,52 @@ struct Stats {
     return v[std::min(v.size() - 1, static_cast<size_t>(q * (v.size() - 1) + 0.5))];
   }
 };
+
+Fit WorldPairs::evaluate(Stats& out, double& cam_deg, std::vector<double>* per_frame_cm) const {
+  std::vector<std::array<double, 3>> a, b;
+  for (size_t i = 0; i < trk.size(); i++) {
+    double ca[3], cb[3];
+    center(ref[i], ca);
+    center(trk[i], cb);
+    a.push_back({ca[0], ca[1], ca[2]});
+    b.push_back({cb[0], cb[1], cb[2]});
+  }
+  const Fit f = fit_rigid(a, b);
+  cam_deg = NAN;
+  if (!f.ok) return f;
+  // Constant camera-side rotation C with R_cm(trk) ≈ C · R_cw(ref) · R_wm: mean of the per-frame offsets.
+  double Rwm[9];
+  transpose3(f.R, Rwm);
+  std::vector<std::array<double, 4>> qs;
+  double qm[4] = {0, 0, 0, 0};
+  for (size_t i = 0; i < trk.size(); i++) {
+    double P[9], PT[9], D[9], q[4];
+    mul3(ref[i].R, Rwm, P);  // cam_from_map predicted by the reference
+    transpose3(P, PT);
+    mul3(trk[i].R, PT, D);
+    quat_from_mat(D, q);
+    if (q[0] * qm[0] + q[1] * qm[1] + q[2] * qm[2] + q[3] * qm[3] < 0) for (double& v : q) v = -v;
+    for (int k = 0; k < 4; k++) qm[k] += q[k];
+  }
+  const double n = std::sqrt(qm[0] * qm[0] + qm[1] * qm[1] + qm[2] * qm[2] + qm[3] * qm[3]);
+  for (double& v : qm) v /= n;
+  double C[9];
+  mat_from_quat(qm, C);
+  cam_deg = angle_deg(C);
+  for (size_t i = 0; i < trk.size(); i++) {
+    double P[9], Q[9];
+    mul3(ref[i].R, Rwm, P);
+    mul3(C, P, Q);
+    Rt pred;
+    std::memcpy(pred.R, Q, sizeof Q);
+    double p[3];  // predicted camera centre in the map = R_mw · c_ref + t
+    for (int r = 0; r < 3; r++) p[r] = f.R[r * 3] * a[i][0] + f.R[r * 3 + 1] * a[i][1] + f.R[r * 3 + 2] * a[i][2] + f.t[r];
+    for (int r = 0; r < 3; r++) pred.t[r] = -(Q[r * 3] * p[0] + Q[r * 3 + 1] * p[1] + Q[r * 3 + 2] * p[2]);
+    out.add(trk[i], pred);
+    if (per_frame_cm) per_frame_cm->push_back(100 * out.pos.back());
+  }
+  return f;
+}
 
 void print_stats(const char* name, const Stats& s, int frames, bool json, bool last) {
   const double cov = frames ? static_cast<double>(s.posed) / frames : 0;
@@ -169,6 +365,7 @@ int main(int argc, char** argv) {
     return 1;
   }
   const bool has_gt = head.find("\"groundTruth\":false") == std::string::npos;
+  const bool gt_world = has_gt && head.find("\"gtFrame\":\"world\"") != std::string::npos;
   const bool use_imu = v2 && !no_imu && head.find("\"cameraFromDevice\":[") != std::string::npos;
   if (use_imu) {
     ar_tracker_imu_config_v1 ic{};
@@ -189,6 +386,8 @@ int main(int argc, char** argv) {
   }
   std::vector<ar_tracker_imu_sample_v1> imu;
   Stats nat, ts;
+  WorldPairs wnat, wts;  // gt_world: pairs for the fit
+  int nat_posed = 0, ts_posed = 0;
   int states[4] = {0, 0, 0, 0};
   std::vector<ar_tracker_marker_v1> markers;
   std::vector<double> ms;  // push_frame wall time per frame
@@ -227,8 +426,12 @@ int main(int argc, char** argv) {
     rd.get<uint8_t>();
     const Rt tsT = rd.rt();
     if (!rd.ok) break;
+    const bool gt_here = has_gt && (!gt_world || has_rotation(gt));
     if (tsPose) {
-      if (has_gt) ts.add(tsT, gt);
+      ts_posed++;
+      if (gt_world) {
+        if (gt_here) wts.add(tMs, tsT, gt);
+      } else if (has_gt) ts.add(tsT, gt);
       else ts.posed++;
     }
 
@@ -257,15 +460,18 @@ int main(int argc, char** argv) {
     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count());
     if (s != AR_OK) continue;  // e.g. a repeated timestamp (scenario 'repeated-frames'): refused, as specified
     if (r.state < 4) states[r.state]++;
-    if (r.pose_valid) {
+    if (r.pose_valid) nat_posed++;
+    if (r.pose_valid && gt_world) {
+      if (gt_here) wnat.add(tMs, from_result(r.map_from_camera), gt);
+    } else if (r.pose_valid) {
       if (has_gt) nat.add(from_result(r.map_from_camera), gt);
       else if (tsPose) nat.add(from_result(r.map_from_camera), tsT);
       else nat.posed++;
     }
     if (trace) {
       const Rt& ref = has_gt ? gt : tsT;
-      const double en = r.pose_valid && (has_gt || tsPose) ? 100 * pos_err(from_result(r.map_from_camera), ref) : NAN;
-      const double et = tsPose && has_gt ? 100 * pos_err(tsT, gt) : NAN;
+      const double en = r.pose_valid && !gt_world && (has_gt || tsPose) ? 100 * pos_err(from_result(r.map_from_camera), ref) : NAN;
+      const double et = tsPose && has_gt && !gt_world ? 100 * pos_err(tsT, gt) : NAN;
       std::fprintf(stderr, "%8.0f ms  state %u src %u mk %u inl %3u  native %6.2f cm  ts %6.2f cm\n", tMs, r.state, r.source,
                    r.marker_used, r.inliers, en, et);
     }
@@ -275,18 +481,37 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "truncated file\n");
     return 1;
   }
+  Fit fn, ft;
+  double cam_n = NAN, cam_t = NAN;
+  if (gt_world) {
+    std::vector<double> per;
+    fn = wnat.evaluate(nat, cam_n, trace ? &per : nullptr);
+    ft = wts.evaluate(ts, cam_t, nullptr);
+    nat.posed = nat_posed;
+    ts.posed = ts_posed;
+    if (trace)
+      for (size_t i = 0; i < per.size(); i++) std::fprintf(stderr, "%8.0f ms  native vs reference (aligned) %6.2f cm\n", wnat.tMs[i], per[i]);
+  }
   if (json) {
     std::printf("{\n  \"scenario\": \"%s\", \"frames\": %d, \"groundTruth\": %s,\n  \"states\": {\"initializing\": %d, \"tracking\": %d, \"limited\": %d, \"lost\": %d},\n",
                 scenario.c_str(), frames, has_gt ? "true" : "false", states[0], states[1], states[2], states[3]);
+    if (gt_world)
+      std::printf("  \"reference\": {\"world\": true, \"pairs\": %zu, \"nativeScale\": %.4f, \"nativeCamRotDeg\": %.2f, \"devicePairs\": %zu, \"deviceScale\": %.4f},\n",
+                  wnat.trk.size(), fn.scale, cam_n, wts.trk.size(), ft.scale);
     print_stats("native", nat, frames, true, false);
-    if (has_gt) print_stats("ts", ts, frames, true, false);
+    if (gt_world) print_stats("device", ts, frames, true, false);
+    else if (has_gt) print_stats("ts", ts, frames, true, false);
     else std::printf("  \"device\": {\"posed\": %d, \"coverage\": %.4f},\n", ts.posed, frames ? static_cast<double>(ts.posed) / frames : 0);
     std::printf("  \"frameMs\": {\"p50\": %.3f, \"p95\": %.3f, \"max\": %.3f}\n}\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
   } else {
     std::printf("%s: %d frames; native states init %d tracking %d limited %d lost %d\n", scenario.c_str(), frames, states[0], states[1], states[2], states[3]);
     if (!has_gt) std::printf("device recording, no ground truth: native errors are vs the answer recorded on the device\n");
+    if (gt_world)
+      std::printf("reference in its own world (e.g. ARCore): errors after the best rigid fit over %zu frames; native scale %.4f "
+                  "(1 = right), camera axes differ by %.1f°\n", wnat.trk.size(), fn.scale, cam_n);
     print_stats("native", nat, frames, false, false);
-    if (has_gt) print_stats("ts", ts, frames, false, true);
+    if (gt_world) print_stats("device", ts, frames, false, true);
+    else if (has_gt) print_stats("ts", ts, frames, false, true);
     else std::printf("device  posed %4d/%d\n", ts.posed, frames);
     std::printf("native push_frame  p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", Stats::pct(ms, 0.5), Stats::pct(ms, 0.95), Stats::pct(ms, 1));
   }

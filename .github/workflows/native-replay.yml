@@ -38,6 +38,16 @@ jobs:
             build/core/tracker_replay "replay/$s.arfr" --no-imu
             build/core/tracker_replay "replay/$s.arfr" --json | tee "replay/$s.gyro.json"
             build/core/tracker_replay "replay/$s.arfr"
+            if [ "$s" = room-loop ] || [ "$s" = walk-3m ]; then
+              # The same frames with the ground truth moved into another world, 10 % short metres and a camera turned
+              # 90°, every 7th frame without it: as a phone recording with ARCore as the reference ("gtFrame":"world").
+              mkdir -p replay/world
+              python3 core/tools/arfr_reworld.py "replay/$s.arfr" "replay/$s.world.arfr" --scale 0.9 --camera-turn 90 --drop-every 7
+              python3 core/tools/arfr_reworld.py "replay/$s.arfr" "replay/$s.world1.arfr"
+              build/core/tracker_replay "replay/$s.world.arfr" --json | tee "replay/world/$s.short.json"
+              build/core/tracker_replay "replay/$s.world1.arfr" --json | tee "replay/world/$s.same.json"
+              rm "replay/$s.world.arfr" "replay/$s.world1.arfr"
+            fi
             rm "replay/$s.arfr"
           done
       - name: Check (phase 2 regression gates)
@@ -80,9 +90,33 @@ jobs:
               print(f"{s}: native {n['coverage']*100:.0f}% p95 {n['posP95Cm']:.2f} cm, {r['frameMs']['p50']:.1f} ms/frame | ts {r['ts']['coverage']*100:.0f}% p95 {r['ts']['posP95Cm']:.2f} cm")
           if bad: print('\n'.join(bad)); sys.exit(1)
           PY
+      - name: Check (reference in another world)
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          bad = []
+          for s in ['room-loop', 'walk-3m']:
+              base = json.load(open(f'replay/{s}.gyro.json'))['native']
+              same = json.load(open(f'replay/world/{s}.same.json'))
+              short = json.load(open(f'replay/world/{s}.short.json'))
+              ref = same['reference']
+              print(f"{s}: map-frame p95 {base['posP95Cm']:.2f} cm; fitted world p95 {same['native']['posP95Cm']:.2f} cm, "
+                    f"scale {ref['nativeScale']:.4f}; 10 % short reference: scale {short['reference']['nativeScale']:.4f}, "
+                    f"camera turn {short['reference']['nativeCamRotDeg']:.1f}°")
+              # The best fit lowers the RMS error (p95 about the same); the scale is the tracker's own (about 1) and 1/0.9 against
+              # metres 10 % short; the constant camera turn is found.
+              if not same['native']['posP95Cm'] <= base['posP95Cm'] * 1.25 + 0.5: bad.append(f'{s}: fitted error well above the map-frame error')
+              if not abs(ref['nativeScale'] - 1) < 0.05: bad.append(f'{s}: scale {ref["nativeScale"]}')
+              if not abs(short['reference']['nativeScale'] - 1 / 0.9) < 0.06: bad.append(f'{s}: short scale')
+              if not abs(short['reference']['nativeCamRotDeg'] - 90) < 3: bad.append(f'{s}: camera turn')
+              if short['reference']['pairs'] >= same['reference']['pairs']: bad.append(f'{s}: frames without a reference were used')
+          if bad: print('\n'.join(bad)); sys.exit(1)
+          PY
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: native-replay-${{ github.sha }}
-          path: replay/*.json
+          path: |
+            replay/*.json
+            replay/world/*.json
           retention-days: 30

@@ -8,3 +8,5 @@
 *.csproj
 *.sln
 Packages/packages-lock.json
+/Assets/XR/
+/Assets/XR.meta

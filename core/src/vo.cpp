@@ -30,6 +30,8 @@ constexpr double kMaxRelStd = 0.02;
 constexpr double kLimitedMapFactor = 3.5;
 constexpr double kReprojPx = 2;
 constexpr double kMinParallaxDeg = 3;
+constexpr uint32_t kStarvingTracks = 20;     // fewer mapped tracks than this: the map is running out
+constexpr double kStarvingParallaxDeg = 2.5;  // ... and new points may be made from this ray angle (gyro only)
 constexpr double kMaxTriDepthM = 20;
 constexpr double kMarkerWeight = 30;  // tracker.ts uses 10; at 320 px 30 is better over 3 noise seeds (docs/native-tracker.md)
 constexpr double kMinMarkerSidePx = 14;
@@ -788,6 +790,13 @@ void refine_landmark(Vo* v, const double* K, const Track& t, const double* T, bo
 uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visible) {
   const double* K = f.K;
   uint32_t created = 0;
+  // Map running out (a slow turn to an unmapped wall: little translation, so new tracks never reach 3° of ray
+  // angle and the pose is lost for good, as no relocalisation finds a wall that was never mapped): with the
+  // gyroscope holding the rotation (BA priors, motion model), new points are taken from a smaller angle.
+  // Without the gyroscope such points made rooms worse (10 scenes × 3 seeds, no IMU: 7.9 → 9.2 cm).
+  uint32_t mapped = 0;
+  for (uint32_t i = 0; i < v->n_tracks; i++) mapped += v->tracks[i].lm >= 0;
+  const double min_par = f.has_gyro && mapped < kStarvingTracks ? kStarvingParallaxDeg : kMinParallaxDeg;
   for (uint32_t i = 0; i < v->n_tracks; i++) {
     Track& t = v->tracks[i];
     if (t.lm >= 0) {
@@ -813,7 +822,7 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     ray_in_map(K, t.bT, t.bx, t.by, da);
     ray_in_map(K, T, t.x, t.y, db);
     const double par = std::acos(std::max(-1.0, std::min(1.0, dot3(da, db)))) / kDeg;
-    if (par < kMinParallaxDeg) continue;
+    if (par < min_par) continue;
     // Two-ray least squares (the accumulator of add_ray with unit weights).
     double A[9] = {0}, b[3] = {0}, ca[3], cb[3], X[3];
     center(t.bT, ca);
@@ -836,7 +845,7 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
       const double cosp = dot3(ra, rb) / (len3(ra) * len3(rb));
       const double tri_par = std::acos(std::max(-1.0, std::min(1.0, cosp))) / kDeg;
       const double reproj = std::max(std::hypot(ua - t.bx, va - t.by), std::hypot(ub - t.x, vb - t.y));
-      good = reproj <= 2 * kReprojPx && zb <= kMaxTriDepthM && tri_par >= kMinParallaxDeg * 0.8;
+      good = reproj <= 2 * kReprojPx && zb <= kMaxTriDepthM && tri_par >= min_par * 0.8;
     }
     if (!good) {
       // Not triangulable well (moving object, bad track): the track is re-born here.

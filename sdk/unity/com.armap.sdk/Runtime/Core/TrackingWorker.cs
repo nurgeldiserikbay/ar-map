@@ -61,6 +61,7 @@ namespace ArMap.Sdk
         private int _pw, _ph;
         private double _pms;
         private CameraIntrinsics _pk;
+        private RigidPose? _pref;
         private bool _stop;
         private int _dropped, _processed, _refused;
         private byte[] _grey;
@@ -84,6 +85,13 @@ namespace ArMap.Sdk
         /// replaced and recycled. Capture times must not go backwards.
         /// </summary>
         public void Submit(TFrame frame, int width, int height, double captureMonotonicMs, CameraIntrinsics k)
+            => Submit(frame, width, height, captureMonotonicMs, k, null);
+
+        /// <summary>
+        /// As <see cref="Submit(TFrame, int, int, double, CameraIntrinsics)"/>, with an outside reference's camera on this
+        /// frame for <see cref="NativeTrackingSource.Comparison"/> and the recording (see NativeTrackingSource.Step).
+        /// </summary>
+        public void Submit(TFrame frame, int width, int height, double captureMonotonicMs, CameraIntrinsics k, RigidPose? reference)
         {
             if (frame == null) throw new ArgumentNullException(nameof(frame));
             lock (_q)
@@ -95,6 +103,7 @@ namespace ArMap.Sdk
                 _ph = height;
                 _pms = captureMonotonicMs;
                 _pk = k;
+                _pref = reference;
                 Monitor.Pulse(_q);
             }
         }
@@ -147,13 +156,14 @@ namespace ArMap.Sdk
                 int w, h;
                 double ms;
                 CameraIntrinsics k;
+                RigidPose? reference;
                 lock (_q)
                 {
                     while (_pending == null && !_stop) Monitor.Wait(_q);
                     if (_stop) return;
                     frame = _pending;
                     _pending = null;
-                    w = _pw; h = _ph; ms = _pms; k = _pk;
+                    w = _pw; h = _ph; ms = _pms; k = _pk; reference = _pref;
                     (_imu, _imuWork) = (_imuWork, _imu);  // readings up to this frame
                     _busy = true;
                 }
@@ -176,7 +186,7 @@ namespace ArMap.Sdk
                             }
                             catch (ArgumentException) { }  // a bad reading: the batch is skipped, the frame still goes
                         }
-                        var sample = Source.Step(ms, _grey, w, h, k);
+                        var sample = Source.Step(ms, _grey, w, h, k, reference);
                         answer = new TrackedFrame(ms, sample, Source.Last, sw.Elapsed.TotalMilliseconds);
                         ok = true;
                     }

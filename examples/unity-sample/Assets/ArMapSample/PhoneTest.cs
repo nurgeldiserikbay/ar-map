@@ -192,7 +192,7 @@ namespace ArMapSample
             _arRoom.pointClouds = clouds;
             _arRoom.sessionSpace = _arOrigin.transform;
             var arRef = _arRef;
-            _arRoom.MapFromSession = () => arRef.Comparison.HasFit ? arRef.Comparison.MapFromWorld : (RigidPose?)null;
+            _arRoom.MapFromSession = () => arRef.FitKnown ? arRef.MapFromWorld : (RigidPose?)null;
             _arOrigin.SetActive(true);
             _view.gameObject.SetActive(false);
             _world.gameObject.SetActive(false);  // shown once the two worlds are fitted
@@ -208,20 +208,21 @@ namespace ArMapSample
             if (_arRef.UnavailableReason != null) { _status = s.Append("\nнаш трекер недоступен: ").Append(_arRef.UnavailableReason).ToString(); return; }
             var src = _arRef.Source;
             if (src == null) { _status = s.Append("\nждём кадр ARCore…").ToString(); return; }
-            var r = _cam.Last;
+            var r = _arRef.Last;
             s.Append("\nнаш трекер: ").Append(State(r.State)).Append(", ").Append(Source(r.Source));
             s.AppendFormat("\nкадр {0}×{1}, {2:F1} мс, {3:F0} кадр/с", _arRef.ImageWidth, _arRef.ImageHeight, _arRef.LastStepMs, _fps);
-            var c = _arRef.Comparison;
-            if (c.HasFit)
+            var c = _arRef;
+            if (c.FitKnown)
             {
-                s.AppendFormat("\nрасхождение с ARCore: сейчас {0:F1} см, в среднем {1:F1} см", c.LastErrorM * 100, c.RmsM * 100);
-                s.AppendFormat("\nмасштаб нашего трекера: {0:F3} (1 = точно), кадров для сравнения {1}", c.Scale, c.Pairs);
+                s.AppendFormat("\nрасхождение с ARCore: сейчас {0:F1} см, в среднем {1:F1} см", c.FitLastErrorM * 100, c.FitRmsM * 100);
+                s.AppendFormat("\nмасштаб нашего трекера: {0:F3} (1 = точно), кадров для сравнения {1}", c.FitScale, c.FitPairs);
                 // Draw the map frame (marker, cube, grid) where our tracker puts it in ARCore's world.
                 var worldFromMap = EngineFrames.ToUnity(Inverse(c.MapFromWorld));
                 _world.SetPositionAndRotation(UnityConvert.ToVector3(worldFromMap.T), UnityConvert.ToQuaternion(worldFromMap.Q));
                 _world.gameObject.SetActive(true);
             }
-            else s.AppendFormat("\nпройдитесь немного: сравнение начнётся после ~5 см движения ({0} кадров)", c.Pairs);
+            else s.AppendFormat("\nпройдитесь немного: сравнение начнётся после ~5 см движения ({0} кадров)", c.FitPairs);
+            if (c.DroppedFrames > 0) s.AppendFormat("\nпропущено кадров (трекер не успевал): {0}", c.DroppedFrames);
             var arRoom = _arRoom != null ? _arRoom.Room.Summary : null;
             if (arRoom != null)
             {
@@ -263,7 +264,7 @@ namespace ArMapSample
             if (!_cam.Available && _cam.UnavailableReason != null) { _status = "Трекер недоступен: " + _cam.UnavailableReason; return; }
             var src = _cam.Source;
             if (src == null) { _status = _cam.Texture == null ? "Нет камеры" : "Ждём кадр камеры…"; return; }
-            var r = src.Last;
+            var r = _cam.Last;
             var s = new StringBuilder();
             s.Append(State(r.State)).Append(", ").Append(Source(r.Source));
             if (r.HasPose) s.AppendFormat(" — {0:F2} {1:F2} {2:F2} м", r.MapFromCamera.T.X, r.MapFromCamera.T.Y, r.MapFromCamera.T.Z);

@@ -186,19 +186,22 @@ namespace ArMap.Sdk.CoreTests
 
         /// <summary>
         /// The tracker on its own thread gives the same answers as stepping it in place, frame by frame, while recording
-        /// (with IMU readings for the file); a frame waiting while the worker is busy is replaced by a newer one.
+        /// (with IMU readings for the file) and comparing with an outside reference; a frame waiting while the worker is busy is replaced by a newer one.
         /// </summary>
         [Test]
         public void WorkerThreadGivesTheSameAnswers()
         {
             var frames = new byte[40][];
+            var refs = new RigidPose[frames.Length];
             for (int i = 0; i < frames.Length; i++)
             {
                 double t = Math.Max(0, i - 10) / 30.0;
-                frames[i] = Render(new V3(0.4 * t, 0.9, 0.55 + 0.05 * Math.Sin(i * 0.2)), 0.1, -1.0, i < 20);
+                var cam = new V3(0.4 * t, 0.9, 0.55 + 0.05 * Math.Sin(i * 0.2));
+                frames[i] = Render(cam, 0.1, -1.0, i < 20);
+                refs[i] = ReferenceCamera(cam, 0.1, -1.0, 1);
             }
-            using var direct = new NativeTrackingSource(MarkerId, Size, W, H);
-            using var src = new NativeTrackingSource(MarkerId, Size, W, H);
+            using var direct = new NativeTrackingSource(MarkerId, Size, W, H) { Comparison = new ReferenceComparison() };
+            using var src = new NativeTrackingSource(MarkerId, Size, W, H) { Comparison = new ReferenceComparison() };
             int converted = 0;
             using (var worker = new TrackingWorker<byte[]>(src, (f, w, h, reuse) =>
             {
@@ -217,11 +220,11 @@ namespace ArMap.Sdk.CoreTests
                 for (int i = 0; i < frames.Length; i++)
                 {
                     double ms = 1000 + i * 50;
-                    var want = direct.Step(ms, frames[i], W, H, K);
+                    var want = direct.Step(ms, frames[i], W, H, K, refs[i]);
                     worker.AddImu(new ImuReading((long)(ms * 1000) - 10000, new V3(0, 0.01, 0), new V3(0, 9.81, 0)));
                     var buf = worker.Rent() ?? new byte[W * H];
                     Buffer.BlockCopy(frames[i], 0, buf, 0, W * H);
-                    worker.Submit(buf, W, H, ms, K);
+                    worker.Submit(buf, W, H, ms, K, refs[i]);
                     Assert.That(worker.WaitIdle(30000), Is.True);
                     Assert.That(worker.TryTake(out var got), Is.True, $"frame {i}");
                     Assert.That(worker.TryTake(out _), Is.False);
@@ -236,6 +239,11 @@ namespace ArMap.Sdk.CoreTests
                 Assert.That(worker.Dropped, Is.EqualTo(0));
                 Assert.That(converted, Is.EqualTo(frames.Length));
                 Assert.That(worker.LastError, Is.Null);
+                lock (worker.Gate)
+                {
+                    Assert.That(src.Comparison.Pairs, Is.EqualTo(direct.Comparison.Pairs).And.GreaterThan(30), "the reference reached the comparison");
+                    Assert.That(src.Comparison.RmsM, Is.EqualTo(direct.Comparison.RmsM));
+                }
                 lock (worker.Gate)
                 {
                     Assert.That(src.Recorder.Frames, Is.EqualTo(frames.Length));

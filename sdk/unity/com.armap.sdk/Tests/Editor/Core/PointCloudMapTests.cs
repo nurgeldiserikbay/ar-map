@@ -46,9 +46,9 @@ namespace ArMap.Sdk.Tests
             var list = new List<RoomBuilder.MapPoint>();
             m.Snapshot(list);
             var xs = list.ConvertAll(p => (int)p.X.X);
-            Assert.That(xs, Does.Contain(0), "seen recently");
-            Assert.That(xs, Does.Not.Contain(1).And.Not.Contain(4), "oldest sightings go first");
-            Assert.That(xs, Does.Contain(19));
+            Assert.That(xs.Contains(0), Is.True, "seen recently");
+            Assert.That(xs.Contains(1) || xs.Contains(4), Is.False, "oldest sightings go first");
+            Assert.That(xs.Contains(19), Is.True);
         }
 
         /// <summary>A box room of points with ARCore-like ids builds walls and the floor like the native tracker's map.</summary>

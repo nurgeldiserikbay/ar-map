@@ -7,24 +7,58 @@ export COMPOSE_DISABLE_ENV_FILE=1
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
 umask 077
-tmp="$(mktemp -d)"
-project="armap-local-$(openssl rand -hex 6)"
+# Persistent mode is explicit and uses a private, dedicated state directory.
+mode="${1:-smoke}"
+[[ $# -le 1 && "$mode" =~ ^(smoke|start|stop|status|restart-test)$ ]] || exit 1
+persistent=0
+if [[ "$mode" == start || "$mode" == stop || "$mode" == status ]]; then
+  persistent=1
+  tmp="${AR_MAP_LOCAL_STATE_DIR:?Set an absolute private local state directory}"
+  [[ "$tmp" == /* && ! -L "$tmp" ]] || exit 1
+  if [[ ! -d "$tmp" ]]; then [[ "$mode" == start ]] || exit 1; mkdir -m 700 -- "$tmp"; fi
+  [[ "$(realpath -e -- "$tmp")" == "$tmp" && "$(stat -c '%a:%u' "$tmp")" == "700:$(id -u)" ]] || exit 1
+else
+  tmp="$(mktemp -d)"
+fi
+exec 9>"$tmp/local.lock"
+flock -n 9 || { echo LOCAL_OPERATION_IN_PROGRESS; exit 1; }
+if [[ -f "$tmp/project" ]]; then
+  read -r project < "$tmp/project"
+else
+  [[ "$mode" == start || "$persistent" == 0 ]] || exit 1
+  project="armap-local-$(openssl rand -hex 6)"
+  printf '%s\n' "$project" > "$tmp/project"
+fi
+[[ "$project" =~ ^armap-local-[a-f0-9]{12}$ ]] || exit 1
 compose(){ docker --context default compose --project-name "$project" -f "$tmp/compose.yaml" "$@"; }
-cleanup(){ compose down --volumes --remove-orphans >/dev/null 2>&1 || true; rm -rf "$tmp"; }
+cleanup(){
+  if [[ "$persistent" == 0 ]]; then
+    compose down --volumes --remove-orphans >/dev/null 2>&1 || true
+    rm -rf "$tmp"
+  fi
+}
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 # No external DB, credentials, public ports or production fixtures.
-export LOCAL_ADMIN_PASSWORD="$(openssl rand -hex 24)"
-export LOCAL_API_PASSWORD="$(openssl rand -hex 24)"
-export LOCAL_EXCHANGE_PASSWORD="$(openssl rand -hex 24)"
-mkdir "$tmp/tls"
-openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=ARMap-Local-CA -keyout "$tmp/ca.key" -out "$tmp/tls/ca.crt" 2>/dev/null
-openssl req -newkey rsa:2048 -nodes -subj /CN=db.armap.test -keyout "$tmp/tls/server.key" -out "$tmp/server.csr" 2>/dev/null
-printf 'subjectAltName=DNS:db.armap.test\nextendedKeyUsage=serverAuth\n' > "$tmp/ext"
-openssl x509 -req -in "$tmp/server.csr" -CA "$tmp/tls/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -days 2 -extfile "$tmp/ext" -out "$tmp/tls/server.crt" 2>/dev/null
-chmod 644 "$tmp/tls/ca.crt" "$tmp/tls/server.crt"
-export LOCAL_ISSUER="$(docker --context default run --rm --network none node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 node -e 'const {publicKey}=require("node:crypto").generateKeyPairSync("ed25519");console.log(JSON.stringify([{projectId:"local-demo",issuer:"local",kid:"demo",publicKeyPem:publicKey.export({type:"spki",format:"pem"})}]))')"
+if [[ -f "$tmp/credentials" ]]; then
+  mapfile -t values < "$tmp/credentials"
+  [[ "${#values[@]}" == 3 ]] || exit 1
+  for value in "${values[@]}"; do [[ "$value" =~ ^[a-f0-9]{48}$ ]] || exit 1; done
+  export LOCAL_ADMIN_PASSWORD="${values[0]}" LOCAL_API_PASSWORD="${values[1]}" LOCAL_EXCHANGE_PASSWORD="${values[2]}"
+else
+  [[ "$mode" == start || "$persistent" == 0 ]] || exit 1
+  export LOCAL_ADMIN_PASSWORD="$(openssl rand -hex 24)"
+  export LOCAL_API_PASSWORD="$(openssl rand -hex 24)"
+  export LOCAL_EXCHANGE_PASSWORD="$(openssl rand -hex 24)"
+  printf '%s\n' "$LOCAL_ADMIN_PASSWORD" "$LOCAL_API_PASSWORD" "$LOCAL_EXCHANGE_PASSWORD" > "$tmp/credentials"
+fi
+if [[ ! -f "$tmp/issuer.json" ]]; then
+  [[ "$mode" == start || "$persistent" == 0 ]] || exit 1
+  docker --context default run --rm --network none node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 node -e 'const {publicKey}=require("node:crypto").generateKeyPairSync("ed25519");console.log(JSON.stringify([{projectId:"local-demo",issuer:"local",kid:"demo",publicKeyPem:publicKey.export({type:"spki",format:"pem"})}]))' > "$tmp/issuer.json.new"
+  mv "$tmp/issuer.json.new" "$tmp/issuer.json"
+fi
+export LOCAL_ISSUER="$(cat "$tmp/issuer.json")"
 export LOCAL_ROOT="$root" LOCAL_TLS="$tmp/tls" LOCAL_IMAGE="$project:demo"
 cat > "$tmp/compose.yaml" <<'YAML'
 services:
@@ -95,14 +129,31 @@ networks:
 volumes:
   dbdata: {}
 YAML
+if [[ "$mode" == stop ]]; then compose down --remove-orphans; echo LOCAL_DATA_RETAINED; exit 0; fi
+if [[ "$mode" == status ]]; then compose ps; exit 0; fi
+# Rotate the short-lived synthetic CA before every start. Stop old containers first
+# so they cannot retain outdated certificate mounts. Never remove the DB volume.
+compose down --remove-orphans
+mkdir -p "$tmp/tls"
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=ARMap-Local-CA -keyout "$tmp/ca.key" -out "$tmp/tls/ca.crt" 2>/dev/null
+openssl req -newkey rsa:2048 -nodes -subj /CN=db.armap.test -keyout "$tmp/tls/server.key" -out "$tmp/server.csr" 2>/dev/null
+printf 'subjectAltName=DNS:db.armap.test\nextendedKeyUsage=serverAuth\n' > "$tmp/ext"
+openssl x509 -req -in "$tmp/server.csr" -CA "$tmp/tls/ca.crt" -CAkey "$tmp/ca.key" -CAcreateserial -days 2 -extfile "$tmp/ext" -out "$tmp/tls/server.crt" 2>/dev/null
+chmod 644 "$tmp/tls/ca.crt" "$tmp/tls/server.crt"
 compose up -d --wait --wait-timeout 90 db
 compose exec -T -e PGUSER=armap -e PGDATABASE=armap_development db bash /repo/server/deploy/migrate.sh
 compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -v api="$LOCAL_API_PASSWORD" -v exchange="$LOCAL_EXCHANGE_PASSWORD" <<'SQL'
+SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='local_api') AS create_api \gset
+\if :create_api
 CREATE ROLE local_api LOGIN PASSWORD :'api';
+\endif
+SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='local_exchange') AS create_exchange \gset
+\if :create_exchange
 CREATE ROLE local_exchange LOGIN PASSWORD :'exchange';
+\endif
 GRANT ar_map_api TO local_api;
 GRANT ar_map_exchange TO local_exchange;
-INSERT INTO ar_map.projects(id) VALUES('local-demo');
+INSERT INTO ar_map.projects(id) VALUES('local-demo') ON CONFLICT DO NOTHING;
 SQL
 compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -f /repo/server/deploy/install-signed-session-policy.sql
 compose build api
@@ -120,3 +171,22 @@ for service in api identity; do
 done
 [[ "$(compose exec -T db psql -X -U armap -d armap_development -Atc "select count(distinct a.usename) from pg_stat_activity a join pg_stat_ssl s using(pid) where a.usename in ('local_api','local_exchange') and s.ssl")" == 2 ]]
 echo LOCAL_SYNTHETIC_TLS_SMOKE_OK
+if [[ "$mode" == restart-test ]]; then
+  # Test persistence with a synthetic project row, not a real private map.
+  compose exec -T db psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -c "INSERT INTO ar_map.projects(id) VALUES('local-restart-proof')"
+  compose down --remove-orphans
+  compose up -d --wait --wait-timeout 90 db
+  [[ "$(compose exec -T db psql -X -U armap -d armap_development -Atc "SELECT count(*) FROM ar_map.projects WHERE id='local-restart-proof'")" == 1 ]]
+  compose up -d --no-build api identity
+  for service in api identity; do
+    port=8080; [[ "$service" != identity ]] || port=8081
+    ready=0
+    for i in $(seq 1 30); do
+      if compose exec -T "$service" node -e 'fetch("http://127.0.0.1:"+process.argv[1]+"/readyz",{signal:AbortSignal.timeout(2000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))' "$port"; then ready=1; break; fi
+      sleep 2
+    done
+    [[ "$ready" == 1 ]]
+  done
+  echo LOCAL_VOLUME_RESTART_OK
+fi
+if [[ "$mode" == start ]]; then echo LOCAL_SYNTHETIC_RUNNING_NO_HOST_PORTS; fi

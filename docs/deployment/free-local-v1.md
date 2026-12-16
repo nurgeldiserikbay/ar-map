@@ -4,3 +4,14 @@ Run on Linux or Windows WSL2 with local Docker Engine / Docker Desktop integrati
 AR_MAP_LOCAL_SYNTHETIC_ONLY=YES bash infra/local/smoke.sh
 ```
 This is a disposable smoke, not an interactive phone demo. It creates an isolated randomly named Compose project, builds the server image, provisions a fresh PostgreSQL 16 with generated credentials and a temporary certificate, applies tracked migrations and signed-session policy, starts both restricted services, verifies readiness and both DB TLS sessions, and removes containers/volumes on exit. No host ports or external DB. Never use private maps or actual user data. The image remains in the local cache. No cloud charges are intended; local electricity, disk and downloads are not free resources. No Oracle/Neon compatibility or actual game connectivity is established. Next step is a separately reviewed persistent local development profile with authenticated game issuer and LAN HTTPS.
+
+## Persistent synthetic local mode
+On Linux/WSL2 (GNU stat, realpath, flock required), choose a dedicated absolute directory on the Linux filesystem, outside the repository, with owner-only mode 0700. Use the same directory for each invocation:
+```bash
+export AR_MAP_LOCAL_SYNTHETIC_ONLY=YES
+export AR_MAP_LOCAL_STATE_DIR="$HOME/.armap-local-dev"
+bash infra/local/smoke.sh start
+bash infra/local/smoke.sh status
+bash infra/local/smoke.sh stop
+```
+Start preserves the named DB volume and credentials, rotates the two-day synthetic DB certificate, reapplies tracked migrations and starts both services. Stop removes containers/networks but retains the volume. Do not delete the state directory or Docker volume if you need the synthetic data. No automatic startup on boot; run start again. No external ports, no game issuer private key, no real maps, no phone access yet. No backup guarantee. Docker administrators can read container environment. CI restart-test verifies a synthetic project row survives container removal and recreation; this is not end-to-end map persistence or real-device evidence. Never use this profile for production.

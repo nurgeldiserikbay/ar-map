@@ -1,0 +1,7 @@
+# Neon synthetic migration (manual, free tier)
+Dedicated project ar-map-synthetic, database armap_staging, PostgreSQL 16, Frankfurt. No real maps or production identities. The workflow is manual and main-only; default is read-only preflight. It accepts only the exact direct endpoint, database and admin role. TLS hostname verification is required. Do not use the pooled endpoint for migrations.
+1. Copy the direct connection string for armap_admin from the dedicated Neon project into GitHub Actions secret AR_MAP_NEON_DATABASE_URL. Never paste it into an issue, chat or source file.
+2. Run Neon synthetic migration on main with apply=false. Confirm NEON_TARGET_PREFLIGHT_OK.
+3. Explicitly run with apply=true to use the original migration ledger and install the signed-session policy. Confirm NEON_SCHEMA_AND_POLICY_OK. If a migration fails, stop: do not change existing migration checksums or weaken roles. The managed administrator may lack privileges needed for role ownership changes; partial migration is possible because each migration commits separately.
+4. The workflow deliberately does not create runtime login roles or deploy an API. Verify effective role membership and direct runtime TLS separately before deployment. Remove the administrative secret after the test if no further migration is needed.
+No cloud test has been run by this commit. Local test results do not establish Neon compatibility.

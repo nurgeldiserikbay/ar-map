@@ -1,0 +1,31 @@
+name: Neon synthetic migration
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Apply migrations to the isolated AR Map synthetic database (otherwise preflight only)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: armap-neon-synthetic
+  cancel-in-progress: false
+jobs:
+  migrate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install PostgreSQL client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y postgresql-client
+      - name: Validate target and optionally migrate
+        env:
+          AR_MAP_NEON_DATABASE_URL: ${{ secrets.AR_MAP_NEON_DATABASE_URL }}
+          AR_MAP_NEON_APPLY: ${{ inputs.apply }}
+        run: bash infra/neon/migrate-synthetic.sh

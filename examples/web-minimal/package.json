@@ -1,0 +1,9 @@
+{
+  "name": "ar-map-example-web-minimal",
+  "private": true,
+  "type": "module",
+  "description": "Smallest AR Map web integration: install the SDK tarball, serve this folder over HTTPS (or localhost), open on a phone.",
+  "scripts": {
+    "e2e": "node e2e.mjs"
+  }
+}

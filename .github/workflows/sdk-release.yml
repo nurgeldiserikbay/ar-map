@@ -1,0 +1,109 @@
+name: SDK packages for games (web tarball)
+# Builds the web SDK as a game installs it (C++ core in WebAssembly inside), checks the bundle and the
+# minimal example (examples/web-minimal) on that very tarball in headless Chromium with a fake camera, and
+# on main publishes it to the pre-release "sdk-latest" with fixed links:
+#   https://github.com/nurgeldiserikbay/ar-map/releases/download/sdk-latest/ar-map-sdk-web.tgz (+ .sha256, ar-map-sdk-web.BUILD.json)
+# The Unity package (com.armap.sdk.tgz, with the Android library) goes to the same release from core-android.yml.
+# A headless browser with a synthetic video proves the packaging and the API, not device quality.
+on:
+  push:
+    branches: [main]
+    paths: ['sdk/web/**', 'core/**', 'bindings/web/**', 'prototypes/visual-tracking/src/**', 'prototypes/marker-core/**', 'examples/web-minimal/**', '.github/workflows/sdk-release.yml']
+  pull_request:
+    paths: ['sdk/web/**', 'core/**', 'bindings/web/**', 'prototypes/visual-tracking/src/**', 'prototypes/marker-core/**', 'examples/web-minimal/**', '.github/workflows/sdk-release.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      EMSDK_VERSION: 7.0.5   # as p0-02-p0-04.yml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+      - name: Emscripten ${{ env.EMSDK_VERSION }} (cached)
+        uses: actions/cache@v6
+        with:
+          path: ${{ runner.temp }}/emsdk
+          key: emsdk-${{ runner.os }}-${{ env.EMSDK_VERSION }}
+      - name: Emscripten — install and activate
+        run: |
+          d="$RUNNER_TEMP/emsdk"
+          if [ ! -x "$d/emsdk" ]; then
+            git clone --depth 1 --branch "$EMSDK_VERSION" https://github.com/emscripten-core/emsdk.git "$d"
+            "$d/emsdk" install "$EMSDK_VERSION"
+          fi
+          "$d/emsdk" activate "$EMSDK_VERSION"
+          source "$d/emsdk_env.sh"
+          echo "PATH=$PATH" >> "$GITHUB_ENV"
+          echo "EMSDK=$EMSDK" >> "$GITHUB_ENV"
+      - name: C++ core → WebAssembly
+        working-directory: bindings/web
+        run: |
+          npm ci
+          npm run build:wasm
+      - name: Sources the bundle takes in
+        run: |
+          (cd prototypes/marker-core && npm ci)
+          (cd prototypes/visual-tracking && npm ci)
+      - name: Web SDK — typecheck, test, bundle, bundle in Chromium
+        working-directory: sdk/web
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build:bundle
+          npm install --no-save playwright@1.63.0
+          npx playwright install --with-deps chromium
+          npm run e2e
+      - name: Pack the tarball (refuses a bundle without the C++ core or from uncommitted sources)
+        working-directory: sdk/web
+        run: node scripts/pack-release.mjs
+      - name: Minimal example on the packed tarball
+        working-directory: examples/web-minimal
+        env:
+          NODE_PATH: ${{ github.workspace }}/sdk/web/node_modules   # Playwright from the step above
+          MARKER_ID: '7'        # the synthetic walk's marker (prototypes/visual-tracking/sim/scenarios.ts)
+          MARKER_SIZE: '0.18'
+          HFOV: '65'
+        run: |
+          npm install --no-save ../../sdk/web/release/ar-map-sdk-web.tgz
+          node e2e.mjs
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ar-map-sdk-web-${{ github.sha }}
+          path: sdk/web/release/
+          retention-days: 30
+
+  publish:
+    needs: web
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: sdk-latest-release   # shared with core-android.yml's publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: ar-map-sdk-web-${{ github.sha }}
+          path: release
+      - name: Publish to the sdk-latest pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release
+          R=(-R "$GITHUB_REPOSITORY")
+          gh release view sdk-latest "${R[@]}" >/dev/null 2>&1 || \
+            gh release create sdk-latest "${R[@]}" --prerelease --target "$GITHUB_SHA" --title "SDK для игр (последняя сборка main)" \
+              --notes "Веб: ar-map-sdk-web.tgz. Unity: com.armap.sdk.tgz. Как подключить: docs/integration/connect-a-game.md."
+          cp BUILD.json ar-map-sdk-web.BUILD.json
+          # Fixed names only (one copy per file in the release); the commit is in the .BUILD.json and in package.json.
+          gh release upload sdk-latest ar-map-sdk-web.tgz ar-map-sdk-web.tgz.sha256 ar-map-sdk-web.BUILD.json --clobber "${R[@]}"

@@ -3,6 +3,8 @@ name: Core for Android (arm64-v8a)
 # Builds core/ unchanged with the NDK toolchain and BUILD_SHARED_LIBS=ON, checks exported C symbols,
 # 16 KiB page alignment (Android 15+ devices) and no libc++_shared dependency, uploads the .so and a UPM tarball of
 # com.armap.sdk with the .so in Plugins/Android/arm64-v8a (sdk/unity/android-plugin).
+# On main the UPM tarball is also published to the pre-release "sdk-latest" with a fixed link:
+#   https://github.com/nurgeldiserikbay/ar-map/releases/download/sdk-latest/com.armap.sdk.tgz (+ .sha256)
 # Compiling here proves nothing about A51 / Note 13 Pro: device runs are separate.
 on:
   push:
@@ -97,3 +99,34 @@ jobs:
             ${{ env.TGZ }}
             ${{ env.TGZ }}.sha256
           retention-days: 30
+
+  publish:
+    needs: arm64
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    concurrency:
+      group: sdk-latest-release   # shared with sdk-release.yml's publish
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: com.armap.sdk-upm-${{ github.sha }}
+          path: upm
+      - name: Publish the Unity package to the sdk-latest pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd upm
+          R=(-R "$GITHUB_REPOSITORY")
+          f=$(ls com.armap.sdk-*.tgz)
+          cp "$f" com.armap.sdk.tgz
+          sha256sum com.armap.sdk.tgz > com.armap.sdk.tgz.sha256
+          echo "{\"package\": \"$f\", \"commit\": \"$GITHUB_SHA\"}" > com.armap.sdk.BUILD.json
+          gh release view sdk-latest "${R[@]}" >/dev/null 2>&1 || \
+            gh release create sdk-latest "${R[@]}" --prerelease --target "$GITHUB_SHA" --title "SDK для игр (последняя сборка main)" \
+              --notes "Веб: ar-map-sdk-web.tgz. Unity: com.armap.sdk.tgz. Как подключить: docs/integration/connect-a-game.md."
+          gh release upload sdk-latest com.armap.sdk.tgz com.armap.sdk.tgz.sha256 com.armap.sdk.BUILD.json --clobber "${R[@]}"

@@ -67,6 +67,21 @@ namespace ArMap.Sdk.ARFoundation
         public int ImageHeight { get; private set; }
         /// <summary>Time the last image took on the tracking side (grey, detector, tracker, recording), milliseconds.</summary>
         public double LastStepMs { get; private set; }
+        /// <summary>Images in a row with exactly the same camera pose while ARCore tracks before that pose stops counting
+        /// as a reference (a real tracked camera always moves a little).</summary>
+        public const int FrozenAfterFrames = 30;
+
+        /// <summary>ARCore tracks but the XR Origin camera has not moved for <see cref="FrozenAfterFrames"/> images: nothing
+        /// drives the camera from the device pose, so no reference is given to the tracker or written to recordings.</summary>
+        public bool ReferenceFrozen { get; private set; }
+
+        /// <summary>Whether the last image went to the tracker with ARCore's pose as a reference.</summary>
+        public bool ReferenceKnown { get; private set; }
+
+        private int _samePose;
+        private Vector3 _lastPose;
+        private Quaternion _lastRot;
+
         /// <summary>Whether ARCore tracked on the last image (only then is its pose a reference).</summary>
         public bool ReferenceTracking { get; private set; }
         public string RecordingPath { get; private set; }
@@ -184,8 +199,15 @@ namespace ArMap.Sdk.ARFoundation
                 var ct = origin.Camera.transform;
                 var p = ot.InverseTransformPoint(ct.position);
                 var q = Quaternion.Inverse(ot.rotation) * ct.rotation;
-                reference = EngineFrames.FromUnity(new RigidPose(UnityConvert.ToV3(p), UnityConvert.ToQ4(q)));
+                // A pose that stays bit-identical while ARCore says it tracks means nothing moves the camera (no pose
+                // driver on it): never record or compare against that.
+                _samePose = p.Equals(_lastPose) && q.Equals(_lastRot) ? _samePose + 1 : 0;
+                _lastPose = p;
+                _lastRot = q;
+                ReferenceFrozen = _samePose >= FrozenAfterFrames;
+                if (!ReferenceFrozen) reference = EngineFrames.FromUnity(new RigidPose(UnityConvert.ToV3(p), UnityConvert.ToQ4(q)));
             }
+            ReferenceKnown = reference != null;
             ImageWidth = w;
             ImageHeight = h;
             if (_worker != null)

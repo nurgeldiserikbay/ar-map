@@ -9,6 +9,7 @@
 #include "vision_internal.h"
 
 #include <algorithm>
+#include <initializer_list>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -117,6 +118,31 @@ inline double sample(const Img& g, double x, double y) {
          ay * ((1 - ax) * static_cast<double>(d[i + w]) + ax * static_cast<double>(d[i + w + 1]));
 }
 
+// sample() split per axis: the clamp, the integer cell and the weights depend only on x (or only on y), so on a
+// patch sampled at a grid of coordinates they are worked out once per column and once per row. The arithmetic of
+// each sample is that of sample() term for term, so results are bit-identical.
+struct Ax {
+  int i;
+  double a, b;  // fraction and 1 − fraction
+};
+
+inline Ax axis(double x, int n) {
+  const double xc = x < 0 ? 0 : x > n - 1.001 ? n - 1.001 : x;
+  const int i = static_cast<int>(xc);
+  const double a = xc - i;
+  return {i, a, 1 - a};
+}
+
+inline double sample2(const Img& g, const Ax& X, const Ax& Y) {
+  const int i = Y.i * g.w + X.i;
+  const float* d = g.d;
+  const int w = g.w;
+  return Y.b * (X.b * static_cast<double>(d[i]) + X.a * static_cast<double>(d[i + 1])) +
+         Y.a * (X.b * static_cast<double>(d[i + w]) + X.a * static_cast<double>(d[i + w + 1]));
+}
+
+constexpr int kMaxAxisR = 31;  // patches up to 63×63 take the per-axis path
+
 bool readPyramid(const float* data, const int32_t* dims, uint32_t levels, Img* out) {
   if (!data || !dims || levels < 1 || levels > 16) return false;
   size_t off = 0;
@@ -165,13 +191,30 @@ KltRes trackPoint(const Img* prev, const Img* next, int levels, double px, doubl
     }
     double hxx = 0, hxy = 0, hyy = 0, hx1 = 0, hy1 = 0;
     int k = 0;
+    const bool fast = r <= kMaxAxisR;
+    Ax X0[2 * kMaxAxisR + 1], Xp[2 * kMaxAxisR + 1], Xm[2 * kMaxAxisR + 1];
+    Ax Y0[2 * kMaxAxisR + 1], Yp[2 * kMaxAxisR + 1], Ym[2 * kMaxAxisR + 1];
+    if (fast)
+      for (int q = -r; q <= r; q++) {
+        const double x = cx + q, y = cy + q;
+        X0[q + r] = axis(x, P.w), Xp[q + r] = axis(x + 1, P.w), Xm[q + r] = axis(x - 1, P.w);
+        Y0[q + r] = axis(y, P.h), Yp[q + r] = axis(y + 1, P.h), Ym[q + r] = axis(y - 1, P.h);
+      }
     for (int j = -r; j <= r; j++) {
       for (int i = -r; i <= r; i++) {
-        const double x = cx + i;
-        const double y = cy + j;
-        const double t = sample(P, x, y);
-        const double tx = 0.5 * (sample(P, x + 1, y) - sample(P, x - 1, y));
-        const double ty = 0.5 * (sample(P, x, y + 1) - sample(P, x, y - 1));
+        double t, tx, ty;
+        if (fast) {
+          const Ax &x0 = X0[i + r], &y0 = Y0[j + r];
+          t = sample2(P, x0, y0);
+          tx = 0.5 * (sample2(P, Xp[i + r], y0) - sample2(P, Xm[i + r], y0));
+          ty = 0.5 * (sample2(P, x0, Yp[j + r]) - sample2(P, x0, Ym[j + r]));
+        } else {
+          const double x = cx + i;
+          const double y = cy + j;
+          t = sample(P, x, y);
+          tx = 0.5 * (sample(P, x + 1, y) - sample(P, x - 1, y));
+          ty = 0.5 * (sample(P, x, y + 1) - sample(P, x, y - 1));
+        }
         buf[k] = t;
         buf[n + k] = tx;
         buf[2 * n + k] = ty;
@@ -206,9 +249,12 @@ KltRes trackPoint(const Img* prev, const Img* next, int levels, double px, doubl
       const double ox = cx + dx;
       const double oy = cy + dy;
       if (ox - r < 0 || oy - r < 0 || ox + r > N.w - 1.001 || oy + r > N.h - 1.001) return fail;
+      Ax XN[2 * kMaxAxisR + 1], YN[2 * kMaxAxisR + 1];
+      if (fast)
+        for (int q = -r; q <= r; q++) XN[q + r] = axis(ox + q, N.w), YN[q + r] = axis(oy + q, N.h);
       for (int j = -r; j <= r; j++) {
         for (int i = -r; i <= r; i++) {
-          const double res = sample(N, ox + i, oy + j) - buf[k] - bias;
+          const double res = (fast ? sample2(N, XN[i + r], YN[j + r]) : sample(N, ox + i, oy + j)) - buf[k] - bias;
           sx += buf[n + k] * res;
           sy += buf[2 * n + k] * res;
           s1 += res;
@@ -329,9 +375,25 @@ bool tplAlign(const Img& g, double x, double y, int r, double* rec, double maxRe
     int k = 0;
     const double ext = r * (std::fabs(a) + std::fabs(b) + std::fabs(c) + std::fabs(d));
     if (cx - ext < 0 || cy - ext < 0 || cx + ext > g.w - 1.001 || cy + ext > g.h - 1.001) return false;
+    // Well inside the image the clamp in sample() never fires (rounding moves a coordinate by far less than the
+    // margin), so it is skipped there: same values.
+    const bool inside = cx - ext > 1e-6 && cy - ext > 1e-6 && cx + ext < g.w - 1.001 - 1e-6 && cy + ext < g.h - 1.001 - 1e-6;
+    const double bias = rec[kBias];
     for (int j = -r; j <= r; j++) {
       for (int i = -r; i <= r; i++) {
-        const double e = sample(g, cx + a * i + b * j, cy + c * i + d * j) - T[k] - rec[kBias];
+        double sv;
+        const double sx = cx + a * i + b * j, sy = cy + c * i + d * j;
+        if (inside) {
+          const int x0 = static_cast<int>(sx), y0 = static_cast<int>(sy);
+          const double ax = sx - x0, ay = sy - y0;
+          const int q = y0 * g.w + x0;
+          const float* dd = g.d;
+          sv = (1 - ay) * ((1 - ax) * static_cast<double>(dd[q]) + ax * static_cast<double>(dd[q + 1])) +
+               ay * ((1 - ax) * static_cast<double>(dd[q + g.w]) + ax * static_cast<double>(dd[q + g.w + 1]));
+        } else {
+          sv = sample(g, sx, sy);
+        }
+        const double e = sv - T[k] - bias;
         sa += std::fabs(e);
         for (int q = 0; q < 7; q++) v[q] = v[q] + SD[7 * k + q] * e;
         k++;
@@ -652,12 +714,17 @@ ar_status corners_detect(const float* gd, int32_t w, int32_t h, const double* op
   const int W = w + 1;
   const size_t nI = static_cast<size_t>(W) * (h + 1);
   char* mem = static_cast<char*>(scratch);
-  std::memset(mem, 0, corners_scratch_bytes(w, h, cell));
   double* Ixx = reinterpret_cast<double*>(mem);
   double* Iyy = Ixx + nI;
   double* Ixy = Iyy + nI;
   double* cand = Ixy + nI;
   float* S = reinterpret_cast<float*>(cand + 3 * cols * rows);
+  // Only the integral images' first row and column are read without being written first (the scores are read only
+  // where they were computed, the candidates only once written): zero just those.
+  for (double* I : {Ixx, Iyy, Ixy}) {
+    std::memset(I, 0, sizeof(double) * W);
+    for (int y = 1; y <= h; y++) I[static_cast<size_t>(y) * W] = 0;
+  }
   for (int y = 0; y < h; y++) {
     double sxx = 0, syy = 0, sxy = 0;
     for (int x = 0; x < w; x++) {
@@ -680,14 +747,26 @@ ar_status corners_detect(const float* gd, int32_t w, int32_t h, const double* op
   auto box = [W](const double* I, int x0, int y0, int x1, int y1) {
     return I[y1 * W + x1] - I[y0 * W + x1] - I[y1 * W + x0] + I[y0 * W + x0];
   };
-  for (int y = radius + 1; y < h - radius - 1; y++) {
-    for (int x = radius + 1; x < w - radius - 1; x++) {
-      const int x0 = x - radius, y0 = y - radius, x1 = x + radius + 1, y1 = y + radius + 1;
-      const double a = box(Ixx, x0, y0, x1, y1) / nw;
-      const double c = box(Iyy, x0, y0, x1, y1) / nw;
-      const double b = box(Ixy, x0, y0, x1, y1) / nw;
-      S[y * w + x] = static_cast<float>(0.5 * (a + c) - std::sqrt(0.25 * (a - c) * (a - c) + b * b));
+  auto score = [&](int xa, int xb, int ya, int yb) {  // S over [xa, xb) × [ya, yb), clipped to where it is defined
+    xa = std::max(xa, radius + 1), ya = std::max(ya, radius + 1);
+    xb = std::min(xb, w - radius - 1), yb = std::min(yb, h - radius - 1);
+    for (int y = ya; y < yb; y++) {
+      for (int x = xa; x < xb; x++) {
+        const int x0 = x - radius, y0 = y - radius, x1 = x + radius + 1, y1 = y + radius + 1;
+        const double a = box(Ixx, x0, y0, x1, y1) / nw;
+        const double c = box(Iyy, x0, y0, x1, y1) / nw;
+        const double b = box(Ixy, x0, y0, x1, y1) / nw;
+        S[y * w + x] = static_cast<float>(0.5 * (a + c) - std::sqrt(0.25 * (a - c) * (a - c) + b * b));
+      }
     }
+  };
+  if (!occupied) {
+    score(0, w, 0, h);
+  } else {
+    // Only free cells are searched: their pixels and a one-pixel ring (the local-maximum test) need a score.
+    for (int cy = 0; cy < rows; cy++)
+      for (int cx = 0; cx < cols; cx++)
+        if (!occupied[cy * cols + cx]) score(cx * cell - 1, (cx + 1) * cell + 1, cy * cell - 1, (cy + 1) * cell + 1);
   }
   // detectCorners(): best local maximum per free cell.
   uint32_t m = 0;

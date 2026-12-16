@@ -269,12 +269,17 @@ void blur121x2(const float* src, int w, int h, float* out, float* tmp) {
       for (int x = 1; x < w - 1; x++) b[r + x] = static_cast<float>((static_cast<double>(a[r + x - 1]) + 2.0 * a[r + x] + a[r + x + 1]) / 4);
       b[r + w - 1] = static_cast<float>((static_cast<double>(a[r + w - 2]) + 3.0 * a[r + w - 1]) / 4);
     }
-    for (int x = 0; x < w; x++) {
-      a[x] = static_cast<float>((3.0 * b[x] + b[w + x]) / 4);
-      for (int y = 1; y < h - 1; y++)
-        a[y * w + x] = static_cast<float>((static_cast<double>(b[(y - 1) * w + x]) + 2.0 * b[y * w + x] + b[(y + 1) * w + x]) / 4);
-      a[(h - 1) * w + x] = static_cast<float>((static_cast<double>(b[(h - 2) * w + x]) + 3.0 * b[(h - 1) * w + x]) / 4);
+    // Vertical pass row by row (each output depends only on its column: same values as column by column, cache-friendly).
+    for (int x = 0; x < w; x++) a[x] = static_cast<float>((3.0 * b[x] + b[w + x]) / 4);
+    for (int y = 1; y < h - 1; y++) {
+      const float* up = b + (y - 1) * w;
+      const float* mid = b + y * w;
+      const float* dn = b + (y + 1) * w;
+      float* o = a + y * w;
+      for (int x = 0; x < w; x++) o[x] = static_cast<float>((static_cast<double>(up[x]) + 2.0 * mid[x] + dn[x]) / 4);
     }
+    for (int x = 0; x < w; x++)
+      a[(h - 1) * w + x] = static_cast<float>((static_cast<double>(b[(h - 2) * w + x]) + 3.0 * b[(h - 1) * w + x]) / 4);
   }
 }
 

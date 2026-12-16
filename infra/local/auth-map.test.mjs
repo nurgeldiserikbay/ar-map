@@ -170,10 +170,11 @@ try{
   const tokens=[owner.body.token,reader.body.token];
   const etag='"'+proof.digest+'"',samples=[];
   const soak=process.env.AR_MAP_LOCAL_SOAK??'NO';
-  assert.ok(['YES','NO'].includes(soak));
-  const batches=soak==='YES'?300:12;
+  assert.ok(['YES','NO','EXTENDED'].includes(soak));
+  const soaking=soak!=='NO';
+  const batches=soak==='EXTENDED'?900:soaking?300:12;
   const resources=[];
-  if(soak==='YES'){
+  if(soaking){
    resources.push(readResources(project));
    console.log('LOCAL_HTTPS_RESOURCE_SAMPLE '+JSON.stringify({window:0,services:publicResources(resources[0])}));
   }
@@ -203,7 +204,7 @@ try{
     samples.push({status:result.status,ms:performance.now()-t,bytes:result.raw.length});
    }));
    // Fixed paced batches, not an unbounded stress generator.
-   if(soak==='YES'&&(batch+1)%60===0){
+   if(soaking&&(batch+1)%60===0){
     const recent=samples.slice(-360).map(x=>x.ms).sort((a,b)=>a-b);
     console.log('LOCAL_HTTPS_SOAK_WINDOW '+JSON.stringify({window:(batch+1)/60,requests:recent.length,p95Ms:Math.round(recent[Math.ceil(recent.length*.95)-1]*100)/100}));
     const sample=readResources(project);
@@ -219,11 +220,12 @@ try{
   assert.deepEqual(statuses,{'200':batches*2,'304':batches*2,'403':batches*2});
   console.log('LOCAL_HTTPS_CONCURRENT_READS '+JSON.stringify({requests:samples.length,elapsedMs:Math.round(performance.now()-started),simultaneousRequests:6,authorizedActors:2,p50Ms:percentile(.5),p95Ms:percentile(.95),p99Ms:percentile(.99),statuses}));
   console.log('LOCAL_HTTPS_CONCURRENT_READS_OK');
-  if(soak==='YES'){
-   assert.equal(resources.length,6);
+  if(soaking){
+   assert.equal(resources.length,1+batches/60);
    console.log('LOCAL_HTTPS_RESOURCE_SUMMARY '+JSON.stringify(summarizeResources(resources)));
    console.log('LOCAL_HTTPS_RESOURCE_OK');
    console.log('LOCAL_HTTPS_SOAK_OK');
+   if(soak==='EXTENDED')console.log('LOCAL_HTTPS_EXTENDED_SOAK_OK');
   }
   // Change the published map only after the unchanged-map read workload.
   // An old cursor must reset rather than replay events in a stale context.

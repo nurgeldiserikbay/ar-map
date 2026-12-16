@@ -5,6 +5,7 @@ using ArMap.Sdk.ARFoundation;
 using ArMap.Sdk.Unity;
 using Unity.XR.CoreUtils;
 using UnityEngine;
+using UnityEngine.InputSystem;
 using UnityEngine.XR.ARFoundation;
 using UnityEngine.XR.Management;
 
@@ -178,6 +179,9 @@ namespace ArMapSample
             cam.tag = "MainCamera";
             var camManager = camGo.AddComponent<ARCameraManager>();
             camGo.AddComponent<ARCameraBackground>();
+            // ARCore's camera pose. The Input System's TrackedPoseDriver is what AR Foundation's own XR Origin uses;
+            // XrPoseDriver (the older XR input API) alone left the camera standing still on a Galaxy A51.
+            AddTrackedPoseDriver(camGo);
             camGo.AddComponent<XrPoseDriver>();
             origin.Camera = cam;
             origin.CameraFloorOffsetObject = offset.gameObject;
@@ -204,6 +208,24 @@ namespace ArMapSample
             _arMessage = null;
         }
 
+        private static void AddTrackedPoseDriver(GameObject camGo)
+        {
+            var pos = new UnityEngine.InputSystem.InputAction("ARCore camera position", UnityEngine.InputSystem.InputActionType.Value, expectedControlType: "Vector3");
+            pos.AddBinding("<XRHMD>/centerEyePosition");
+            pos.AddBinding("<HandheldARInputDevice>/devicePosition");
+            var rot = new UnityEngine.InputSystem.InputAction("ARCore camera rotation", UnityEngine.InputSystem.InputActionType.Value, expectedControlType: "Quaternion");
+            rot.AddBinding("<XRHMD>/centerEyeRotation");
+            rot.AddBinding("<HandheldARInputDevice>/deviceRotation");
+            var tpd = camGo.AddComponent<UnityEngine.InputSystem.XR.TrackedPoseDriver>();
+            tpd.trackingType = UnityEngine.InputSystem.XR.TrackedPoseDriver.TrackingType.RotationAndPosition;
+            tpd.updateType = UnityEngine.InputSystem.XR.TrackedPoseDriver.UpdateType.UpdateAndBeforeRender;
+            tpd.ignoreTrackingState = true;
+            tpd.positionInput = new UnityEngine.InputSystem.InputActionProperty(pos);
+            tpd.rotationInput = new UnityEngine.InputSystem.InputActionProperty(rot);
+            pos.Enable();
+            rot.Enable();
+        }
+
         private void UpdateArCore()
         {
             var s = new StringBuilder();
@@ -211,6 +233,12 @@ namespace ArMapSample
             if (_arRef.UnavailableReason != null) { _status = s.Append("\nнаш трекер недоступен: ").Append(_arRef.UnavailableReason).ToString(); return; }
             var src = _arRef.Source;
             if (src == null) { _status = s.Append("\nждём кадр ARCore…").ToString(); return; }
+            if (_arRef.ReferenceKnown)
+            {
+                var cp = _arRef.origin.Camera.transform.localPosition;
+                s.AppendFormat("\nARCore камера: {0:F2} {1:F2} {2:F2} м", cp.x, cp.y, cp.z);
+            }
+            if (_arRef.ReferenceFrozen) s.Append("\nВНИМАНИЕ: положение от ARCore не меняется, сравнения не будет");
             var r = _arRef.Last;
             s.Append("\nнаш трекер: ").Append(State(r.State)).Append(", ").Append(Source(r.Source));
             s.AppendFormat("\nкадр {0}×{1}, {2:F1} мс, {3:F0} кадр/с", _arRef.ImageWidth, _arRef.ImageHeight, _arRef.LastStepMs, _fps);

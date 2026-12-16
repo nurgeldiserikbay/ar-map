@@ -399,6 +399,8 @@ int main(int argc, char** argv) {
   int states[4] = {0, 0, 0, 0};
   std::vector<ar_tracker_marker_v1> markers;
   std::vector<double> ms;  // push_frame wall time per frame
+  Rt gt_first{};
+  bool gt_seen = false, gt_moved = false;  // a reference that never moves is no reference (no pose driver on the device)
   for (int i = 0; i < frames && rd.ok; i++) {
     const double tMs = rd.get<double>();
     const Rt gt = rd.rt();
@@ -438,6 +440,10 @@ int main(int argc, char** argv) {
     const Rt tsT = rd.rt();
     if (!rd.ok) break;
     const bool gt_here = has_gt && (!gt_world || has_rotation(gt));
+    if (gt_world && has_rotation(gt)) {
+      if (!gt_seen) gt_first = gt, gt_seen = true;
+      else if (std::memcmp(&gt, &gt_first, sizeof gt) != 0) gt_moved = true;
+    }
     if (tsPose) {
       ts_posed++;
       if (gt_world) {
@@ -515,6 +521,7 @@ int main(int argc, char** argv) {
   if (json) {
     std::printf("{\n  \"scenario\": \"%s\", \"frames\": %d, \"groundTruth\": %s,\n  \"states\": {\"initializing\": %d, \"tracking\": %d, \"limited\": %d, \"lost\": %d},\n",
                 scenario.c_str(), frames, has_gt ? "true" : "false", states[0], states[1], states[2], states[3]);
+    if (gt_seen && !gt_moved) std::printf("  \"referenceFrozen\": true,\n");
     if (gt_world)
       std::printf("  \"reference\": {\"world\": true, \"pairs\": %zu, \"nativeScale\": %.4f, \"nativeCamRotDeg\": %.2f, \"devicePairs\": %zu, \"deviceScale\": %.4f},\n",
                   wnat.trk.size(), fn.scale, cam_n, wts.trk.size(), ft.scale);
@@ -527,6 +534,7 @@ int main(int argc, char** argv) {
   } else {
     std::printf("%s: %d frames; native states init %d tracking %d limited %d lost %d\n", scenario.c_str(), frames, states[0], states[1], states[2], states[3]);
     if (!has_gt) std::printf("device recording, no ground truth: native errors are vs the answer recorded on the device\n");
+    if (gt_seen && !gt_moved) std::printf("WARNING: the reference pose never changes (nothing drove the device camera): comparison is meaningless\n");
     if (gt_world)
       std::printf("reference in its own world (e.g. ARCore): errors after the best rigid fit over %zu frames; native scale %.4f "
                   "(1 = right), camera axes differ by %.1f°\n", wnat.trk.size(), fn.scale, cam_n);

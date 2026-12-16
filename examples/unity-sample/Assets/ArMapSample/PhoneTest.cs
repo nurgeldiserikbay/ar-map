@@ -49,6 +49,8 @@ namespace ArMapSample
         private GameObject _arSession, _arOrigin;
         private ArMapArCoreReference _arRef;
         private ArMapArCoreRoom _arRoom;
+        private ArMapArCoreMarkerSession _arMarker;
+        private ArMapContentRoot _arMarkerRoot;
         private string _arMessage;
 
         private IEnumerator Start()
@@ -200,6 +202,22 @@ namespace ArMapSample
             _arRoom.sessionSpace = _arOrigin.transform;
             var arRef = _arRef;
             _arRoom.MapFromSession = () => arRef.FitKnown ? arRef.MapFromWorld : (RigidPose?)null;
+            // What a game uses on ARCore phones: ARCore's tracking + the AR Map marker, no tracker of ours. A green cube
+            // on the marker from it (the white one is from our tracker's fit to ARCore).
+            _arMarkerRoot = new GameObject("map frame (ARCore + marker)").AddComponent<ArMapContentRoot>();
+            _arMarkerRoot.transform.SetParent(origin.TrackablesParent != null ? origin.TrackablesParent : _arOrigin.transform, false);
+            var green = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Destroy(green.GetComponent<Collider>());
+            green.transform.SetParent(_arMarkerRoot.transform, false);
+            green.transform.localScale = new Vector3(0.06f, 0.06f, 0.06f);
+            green.transform.localPosition = new Vector3(0, 0.03f, 0);
+            green.GetComponent<Renderer>().material.color = new Color(0.2f, 0.85f, 0.3f);
+            _arMarker = _arOrigin.AddComponent<ArMapArCoreMarkerSession>();
+            _arMarker.origin = origin;
+            _arMarker.cameraManager = camManager;
+            _arMarker.markerId = markerId;
+            _arMarker.markerSizeM = markerSizeM;
+            _arMarker.contentRoot = _arMarkerRoot;
             _arOrigin.SetActive(true);
             _view.gameObject.SetActive(false);
             _world.gameObject.SetActive(false);  // shown once the two worlds are fitted
@@ -208,7 +226,8 @@ namespace ArMapSample
             _arMessage = null;
         }
 
-        private static void AddTrackedPoseDriver(GameObject camGo)
+        /// <summary>Moves the AR camera to ARCore's pose (Input System TrackedPoseDriver, as AR Foundation's XR Origin).</summary>
+        public static void AddTrackedPoseDriver(GameObject camGo)
         {
             var pos = new UnityEngine.InputSystem.InputAction("ARCore camera position", UnityEngine.InputSystem.InputActionType.Value, expectedControlType: "Vector3");
             pos.AddBinding("<XRHMD>/centerEyePosition");
@@ -238,6 +257,9 @@ namespace ArMapSample
                 var cp = _arRef.origin.Camera.transform.localPosition;
                 s.AppendFormat("\nARCore камера: {0:F2} {1:F2} {2:F2} м", cp.x, cp.y, cp.z);
             }
+            if (_arMarker != null)
+                s.AppendFormat("\nметка через ARCore: {0}, поворот кадра {1}°{2}, поиск {3:F1} мс", _arMarkerRoot.ContentVisible ? "карта есть (зелёный кубик)" : _arMarker.MarkerSeen ? "видна" : "не видна",
+                    _arMarker.Roll.RollDeg, _arMarker.Roll.Locked ? (_arMarker.Roll.Corrected ? " (исправлен по метке)" : " (проверен по метке)") : "", _arMarker.LastDetectMs);
             if (_arRef.ReferenceFrozen) s.Append("\nВНИМАНИЕ: положение от ARCore не меняется, сравнения не будет");
             var r = _arRef.Last;
             s.Append("\nнаш трекер: ").Append(State(r.State)).Append(", ").Append(Source(r.Source));

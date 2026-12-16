@@ -1,7 +1,7 @@
 // Replays a synthetic frame file (ARFR1, prototypes/visual-tracking `npm run export-frames`) through the native
 // tracker and compares it with ground truth and with the TypeScript tracker's answers recorded in the same file.
 //
-//   tracker_replay FILE [--json] [--trace] [--no-imu]
+//   tracker_replay FILE [--json] [--trace] [--no-imu] [--dump FILE]
 //
 // ARFR2 files (export-frames --imu) also carry the IMU stream: it is given to the tracker (ar_tracker_set_imu /
 // push_imu) unless --no-imu, so the same file measures the tracker with and without the gyroscope.
@@ -330,11 +330,13 @@ void print_stats(const char* name, const Stats& s, int frames, bool json, bool l
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: tracker_replay FILE [--json] [--trace] [--no-imu]\n");
+    std::fprintf(stderr, "usage: tracker_replay FILE [--json] [--trace] [--no-imu] [--dump FILE]\n");
     return 2;
   }
   bool json = false, trace = false, no_imu = false;
+  FILE* dump = nullptr;  // --dump FILE: per frame the native and reference cam_from_map, and the IMU samples (analysis)
   for (int a = 2; a < argc; a++) {
+    if (std::string(argv[a]) == "--dump" && a + 1 < argc) dump = std::fopen(argv[++a], "w");
     if (std::string(argv[a]) == "--no-imu") no_imu = true;
     if (std::string(argv[a]) == "--json") json = true;
     if (std::string(argv[a]) == "--trace") trace = true;  // one line per frame on stderr
@@ -414,6 +416,9 @@ int main(int argc, char** argv) {
         x.timestamp_us = static_cast<int64_t>(std::llround(rd.get<double>() * 1000));
         for (double& v : x.gyro_rad_s) v = rd.get<double>();
         for (double& v : x.accel_m_s2) v = rd.get<double>();
+        if (dump)
+          std::fprintf(dump, "I %.3f %.9g %.9g %.9g %.9g %.9g %.9g\n", x.timestamp_us / 1000.0, x.gyro_rad_s[0], x.gyro_rad_s[1],
+                       x.gyro_rad_s[2], x.accel_m_s2[0], x.accel_m_s2[1], x.accel_m_s2[2]);
       }
       if (use_imu && ni) {
         ar_tracker_imu_batch_v1 b{};
@@ -466,6 +471,15 @@ int main(int argc, char** argv) {
     ms.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count());
     if (s != AR_OK) continue;  // e.g. a repeated timestamp (scenario 'repeated-frames'): refused, as specified
     if (r.state < 4) states[r.state]++;
+    if (dump) {
+      const Rt n = r.pose_valid ? from_result(r.map_from_camera) : Rt{};
+      std::fprintf(dump, "F %.3f %d %d", tMs, r.pose_valid ? 1 : 0, static_cast<int>(r.state));
+      for (const Rt* q : {&n, &gt}) {
+        for (double v : q->R) std::fprintf(dump, " %.9g", v);
+        for (double v : q->t) std::fprintf(dump, " %.9g", v);
+      }
+      std::fputc('\n', dump);
+    }
     if (r.pose_valid) nat_posed++;
     if (r.pose_valid && gt_world) {
       if (gt_here) wnat.add(tMs, from_result(r.map_from_camera), gt);
@@ -523,5 +537,6 @@ int main(int argc, char** argv) {
     std::printf("native push_frame  mean %.2f ms  p50 %.2f ms  p95 %.2f ms  max %.2f ms\n", mean(ms), Stats::pct(ms, 0.5), Stats::pct(ms, 0.95),
                 Stats::pct(ms, 1));
   }
+  if (dump) std::fclose(dump);
   return 0;
 }

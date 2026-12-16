@@ -35,6 +35,8 @@ namespace ArMap.Sdk.ARFoundation
         [Min(0.01f)] public float markerSizeM = 0.15f;
         [Tooltip("While the map carries the pose, run the marker detector only on every n-th frame.")]
         [Min(1)] public int detectEvery = 3;
+        [Tooltip("Write the phone's gyroscope and accelerometer into recordings (not given to the tracker): with ARCore's poses in the same file, their axes, clock offset and noise can be measured on a computer.")]
+        public bool recordImu = true;
 
         public NativeTrackingSource Source { get; private set; }
         public ReferenceComparison Comparison { get; } = new ReferenceComparison();
@@ -54,6 +56,9 @@ namespace ArMap.Sdk.ARFoundation
         private byte[] _grey;
         private int _maxW, _maxH;
         private double _lastImageS = double.NegativeInfinity;
+        private double _cameraMinusRealtimeS = double.NaN;  // image clock − Time.realtimeSinceStartup, from the first image
+        private long _lastImuUs = long.MinValue;
+        private readonly ImuReading[] _imu = new ImuReading[1];
 
         private void Start()
         {
@@ -65,6 +70,20 @@ namespace ArMap.Sdk.ARFoundation
             if (cameraManager == null && origin != null && origin.Camera != null) cameraManager = origin.Camera.GetComponent<ARCameraManager>();
         }
 
+        private void Update()
+        {
+            // One reading per rendered frame, stamped in the camera image's clock (offset taken at the first image, so
+            // it includes the image latency: measured offline against ARCore's rotation).
+            if (!recordImu || Source?.Recorder == null || !Input.gyro.enabled || double.IsNaN(_cameraMinusRealtimeS)) return;
+            long us = (long)Math.Round((Time.realtimeSinceStartupAsDouble + _cameraMinusRealtimeS) * 1e6);
+            if (us <= _lastImuUs) return;
+            _lastImuUs = us;
+            var w = Input.gyro.rotationRateUnbiased;
+            var a = Input.acceleration * 9.80665f;  // Unity's Input axes and sign, as delivered
+            _imu[0] = new ImuReading(us, new V3(w.x, w.y, w.z), new V3(a.x, a.y, a.z));
+            Source.RecordImu(_imu);
+        }
+
         private void LateUpdate()
         {
             if (UnavailableReason != null || cameraManager == null || origin == null || origin.Camera == null) return;
@@ -73,6 +92,7 @@ namespace ArMap.Sdk.ARFoundation
             {
                 if (image.timestamp <= _lastImageS) return;  // the same image as last time
                 _lastImageS = image.timestamp;
+                if (double.IsNaN(_cameraMinusRealtimeS)) _cameraMinusRealtimeS = image.timestamp - Time.realtimeSinceStartupAsDouble;
                 Push(image);
             }
         }
@@ -151,7 +171,9 @@ namespace ArMap.Sdk.ARFoundation
 
         /// <summary>
         /// Start writing the images, markers, tracker answers and ARCore's poses to a frame file under
-        /// Application.persistentDataPath (about 0.3 MB per 640×480 frame; stops at <paramref name="maxMegabytes"/>).
+        /// Application.persistentDataPath (about 0.3 MB per 640×480 frame; stops at <paramref name="maxMegabytes"/>), and with
+        /// <see cref="recordImu"/> the gyroscope and accelerometer (recorded only; replay such files with --no-imu until
+        /// the axes are calibrated).
         /// The file shows the user's room: it stays on the phone unless the user sends it. Null when not tracking yet.
         /// </summary>
         public string StartRecording(int maxMegabytes = 512)
@@ -159,6 +181,12 @@ namespace ArMap.Sdk.ARFoundation
             if (Source == null) return null;
             StopRecording();
             string path = System.IO.Path.Combine(Application.persistentDataPath, "armap-arcore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".arfr");
+            if (recordImu && SystemInfo.supportsGyroscope)
+            {
+                Input.gyro.enabled = true;
+                // Header only: the true camera ← device rotation is measured from the file (see docs/native-tracker.md).
+                Source.RecordImuOnly(NativeTracker.CameraFromDevice(0), 0);
+            }
             Source.Recorder = new ArfrRecorder(System.IO.File.Create(path), "device-arcore", (long)maxMegabytes << 20) { GroundTruthSource = "arcore" };
             RecordingPath = path;
             return path;

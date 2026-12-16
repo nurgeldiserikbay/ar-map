@@ -389,6 +389,52 @@ namespace ArMap.Sdk.CoreTests
             Assert.That(r90, Is.EqualTo(new double[] { 0, -1, 0, -1, 0, 0, 0, 0, -1 }));
         }
 
+        /// <summary>
+        /// IMU readings for the recording only (e.g. a phone with ARCore whose sensor axes are still unknown): the file
+        /// carries them and the header's IMU block, the tracker never gets them.
+        /// </summary>
+        [Test]
+        public void RecordsImuWithoutGivingItToTheTracker()
+        {
+            using var ms = new System.IO.MemoryStream();
+            int[] imuPerFrame = new int[2];
+            using (var rec = new ArfrRecorder(ms, "imu only"))
+            {
+                using var src = new NativeTrackingSource(MarkerId, Size, W, H) { Recorder = rec };
+                Assert.Throws<ArgumentException>(() => src.RecordImuOnly(new double[4]));
+                src.RecordImuOnly(NativeTracker.CameraFromDevice(0), 1500);
+                src.RecordImu(new[] { new ImuReading(10_000, new V3(0.1, 0, 0), new V3(0, 9.81, 0)), new ImuReading(30_000, new V3(0.2, 0, 0), new V3(0, 9.8, 0.1)) });
+                src.Step(40, Render(new V3(0, 0.9, 0.55), 0.1, -1.0, true), W, H, K);
+                src.Step(90, Render(new V3(0, 0.9, 0.55), 0.1, -1.0, true), W, H, K);
+                Assert.That(src.Tracker.ImuEnabled, Is.False, "recorded only");
+                Assert.That(rec.Frames, Is.EqualTo(2));
+            }
+            var b = ms.ToArray();
+            int jl = BitConverter.ToInt32(b, 6);
+            using var doc = System.Text.Json.JsonDocument.Parse(System.Text.Encoding.UTF8.GetString(b, 10, jl));
+            var imu = doc.RootElement.GetProperty("imu");
+            Assert.That(imu.GetProperty("offsetMs").GetDouble(), Is.EqualTo(1.5));
+            Assert.That(imu.GetProperty("cameraFromDevice").GetArrayLength(), Is.EqualTo(9));
+            int pos = 10 + jl;
+            for (int f = 0; f < 2; f++)
+            {
+                pos += 8 + 96 + 1;
+                int nm = BitConverter.ToInt32(b, pos);
+                pos += 4 + nm * 68;
+                imuPerFrame[f] = BitConverter.ToInt32(b, pos);
+                pos += 4;
+                if (f == 0)
+                {
+                    Assert.That(BitConverter.ToDouble(b, pos), Is.EqualTo(10.0), "IMU time, ms");
+                    Assert.That(BitConverter.ToDouble(b, pos + 8), Is.EqualTo(0.1), "gyro x");
+                    Assert.That(BitConverter.ToDouble(b, pos + 8 * 5), Is.EqualTo(9.81), "accel y");
+                }
+                pos += imuPerFrame[f] * 56 + W * H + 2 + 96;
+            }
+            Assert.That(imuPerFrame, Is.EqualTo(new[] { 2, 0 }));
+            Assert.That(pos, Is.EqualTo(b.Length));
+        }
+
         [Test]
         public void DetectorRunsEveryNthFrameOnlyWhileTheMapCarries()
         {

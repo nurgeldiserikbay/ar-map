@@ -1,5 +1,7 @@
 # Интеграция AR Map в Virtual World: состояние и план
 
+> **Как подключать сейчас (2026-12-16):** [connect-virtual-world.md](connect-virtual-world.md) и общая инструкция [connect-a-game.md](connect-a-game.md). Ниже — история этапов.
+
 Статус: 2026-12-12, этап 1. Документ ведёт Claude. Репозитории: ar-map (платформа) и virtual-world (игра, private). Все цифры ниже синтетические или из headless Chromium с поддельной камерой. **На телефонах ничего не запускалось.**
 
 ## 1. Что сейчас есть в Virtual World

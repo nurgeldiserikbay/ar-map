@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <link rel="icon" href="data:," />
+    <title>AR Map — минимальный пример</title>
+    <!-- No bundler: the import map points at the installed package (npm install <ar-map-sdk-web.tgz>). -->
+    <script type="importmap">
+      { "imports": { "@ar-map/sdk-web": "./node_modules/@ar-map/sdk-web/ar-map-web.js" } }
+    </script>
+    <style>
+      html, body { margin: 0; height: 100%; background: #000; color: #fff; font: 14px system-ui, sans-serif; }
+      #view { position: fixed; inset: 0; }
+      #view video, #view canvas { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+      #ui { position: fixed; left: 0; right: 0; top: 0; padding: 8px 12px; background: #0008; white-space: pre-line; }
+      #bar { position: fixed; left: 0; right: 0; bottom: 0; display: flex; gap: 8px; padding: 12px; }
+      button { flex: 1; padding: 12px; font-size: 16px; border-radius: 8px; border: 0; }
+    </style>
+  </head>
+  <body>
+    <div id="view"><video id="video" playsinline muted></video><canvas id="overlay"></canvas></div>
+    <div id="ui">Нажмите «Старт» и наведите камеру на напечатанный маркер (номер 0, 15 см) на полу.</div>
+    <div id="bar"><button id="start">Старт</button><button id="print">Маркер для печати</button></div>
+    <script type="module" src="./main.js"></script>
+  </body>
+</html>

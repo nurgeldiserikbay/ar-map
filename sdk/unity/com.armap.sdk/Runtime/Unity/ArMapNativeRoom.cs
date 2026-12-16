@@ -81,8 +81,8 @@ namespace ArMap.Sdk.Unity
             {
                 if (nativeCamera == null || !nativeCamera.Available) return;
                 _next = Time.unscaledTime + rebuildEverySeconds;
-                if (!nativeCamera.Source.Last.HasPose || !NativeTracker.SupportsMapPoints) return;
-                nativeCamera.Source.MapPoints(_points);  // main thread, between frames
+                if (!nativeCamera.Last.HasPose || !NativeTracker.SupportsMapPoints) return;
+                lock (nativeCamera.SourceGate) nativeCamera.Source.MapPoints(_points);  // between frames of the tracking thread
             }
             var pts = _points.ToArray();
             var o = new RoomBuilder.Options { FloorY = markerOnFloor ? 0 : (double?)null, MinSeen = minSeen };

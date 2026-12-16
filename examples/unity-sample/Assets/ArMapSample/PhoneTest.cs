@@ -208,7 +208,7 @@ namespace ArMapSample
             if (_arRef.UnavailableReason != null) { _status = s.Append("\nнаш трекер недоступен: ").Append(_arRef.UnavailableReason).ToString(); return; }
             var src = _arRef.Source;
             if (src == null) { _status = s.Append("\nждём кадр ARCore…").ToString(); return; }
-            var r = src.Last;
+            var r = _cam.Last;
             s.Append("\nнаш трекер: ").Append(State(r.State)).Append(", ").Append(Source(r.Source));
             s.AppendFormat("\nкадр {0}×{1}, {2:F1} мс, {3:F0} кадр/с", _arRef.ImageWidth, _arRef.ImageHeight, _arRef.LastStepMs, _fps);
             var c = _arRef.Comparison;
@@ -267,7 +267,8 @@ namespace ArMapSample
             var s = new StringBuilder();
             s.Append(State(r.State)).Append(", ").Append(Source(r.Source));
             if (r.HasPose) s.AppendFormat(" — {0:F2} {1:F2} {2:F2} м", r.MapFromCamera.T.X, r.MapFromCamera.T.Y, r.MapFromCamera.T.Z);
-            s.AppendFormat("\nточек в кадре {0}, {1:F0} кадр/с", r.Inliers, _fps);
+            s.AppendFormat("\nточек в кадре {0}, {1:F0} кадр/с, трекер {2:F0} мс на кадр", r.Inliers, _fps, _cam.LastWorkMs);
+            if (_cam.DroppedFrames > 0) s.AppendFormat(", пропущено кадров {0}", _cam.DroppedFrames);
             if (_cam.Texture != null) s.AppendFormat(", камера {0}×{1}", _cam.Texture.width, _cam.Texture.height);
             var room = _room != null ? _room.Summary : null;
             if (room != null)

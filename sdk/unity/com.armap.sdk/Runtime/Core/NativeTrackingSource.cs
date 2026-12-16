@@ -16,6 +16,19 @@ namespace ArMap.Sdk
     {
         /// <summary>Run the detector on every n-th frame while the map carries the pose; always while it does not.</summary>
         public int DetectEvery = 1;
+
+        /// <summary>
+        /// Frame the tracker follows: 1 = the camera frame as pushed, 2 = halved in each direction (2×2 mean), 0 = auto:
+        /// halve frames at least <see cref="AutoHalveFromWidth"/> wide. The marker is always found and refined on the
+        /// full frame (small markers need the pixels) and its corners are scaled down; the tracker was tuned on
+        /// 320×240 (as the web version, which detects on 640×480 and tracks at half), and on 640×480 frames it is
+        /// ~1.6× slower without being more accurate (docs/native-tracker.md).
+        /// </summary>
+        public int TrackDownscale = 0;
+        public int AutoHalveFromWidth = 560;
+        /// <summary>Size of the last frame the tracker got (after any downscale); <see cref="Last"/> is in its pixels.</summary>
+        public int TrackWidth { get; private set; }
+        public int TrackHeight { get; private set; }
         public NativeTracker Tracker { get; }
         public ArucoDetector Detector { get; }
         /// <summary>The tracker's answer to the last frame (default before the first one).</summary>
@@ -42,6 +55,7 @@ namespace ArMap.Sdk
         private int _frame;
         private readonly int _markerId;
         private readonly double _markerSizeM;
+        private byte[] _half = Array.Empty<byte>();
         private double[] _imuCfd;
         private long _imuOffUs;
 
@@ -95,12 +109,25 @@ namespace ArMap.Sdk
                 LastMarkers = refined;
             }
             DetectedLast = detect;
-            Last = Tracker.Push(us, grey, width, height, width, k, markers);
+            byte[] img = grey;
+            int tw = width, th = height;
+            var tk = k;
+            if (Halves(width, height))
+            {
+                tw = width >> 1;
+                th = height >> 1;
+                img = Downsample(grey, width, tw, th);
+                tk = HalfIntrinsics(k, tw, th);
+                markers = markers == null ? null : HalfMarkers(markers);
+            }
+            TrackWidth = tw;
+            TrackHeight = th;
+            Last = Tracker.Push(us, img, tw, th, tw, tk, markers);
             _lastUs = us;
             if (Recorder != null)
             {
-                if (!Recorder.Started) Recorder.Begin(width, height, k, _markerId, _markerSizeM, _imuCfd, _imuOffUs);
-                Recorder.Frame(us, grey, width, height, markers, Last, referenceWorldFromCamera);
+                if (!Recorder.Started) Recorder.Begin(tw, th, tk, _markerId, _markerSizeM, _imuCfd, _imuOffUs);
+                Recorder.Frame(us, img, tw, th, markers, Last, referenceWorldFromCamera);
             }
             if (Comparison != null && Last.HasPose && referenceWorldFromCamera.HasValue && referenceWorldFromCamera.Value.IsRigid)
             {
@@ -108,6 +135,49 @@ namespace ArMap.Sdk
                 if (Comparison.Pairs % Math.Max(1, ReferenceRefitEvery) == 0) Comparison.Refit();
             }
             return ToSample(captureMonotonicMs, Last);
+        }
+
+        private bool Halves(int width, int height)
+        {
+            int mode = TrackDownscale == 0 ? (width >= AutoHalveFromWidth ? 2 : 1) : TrackDownscale;
+            if (mode != 1 && mode != 2) throw new InvalidOperationException("TrackDownscale must be 0, 1 or 2");
+            return mode == 2 && width >= 2 && height >= 2;
+        }
+
+        /// <summary>2×2 mean, rounded (as image.ts downsample; an odd last row / column is dropped).</summary>
+        private byte[] Downsample(byte[] grey, int width, int w, int h)
+        {
+            if (_half.Length < w * h) _half = new byte[w * h];
+            var d = _half;
+            for (int y = 0; y < h; y++)
+            {
+                int r0 = 2 * y * width, r1 = r0 + width, o = y * w;
+                for (int x = 0; x < w; x++)
+                {
+                    int c = 2 * x;
+                    d[o + x] = (byte)((grey[r0 + c] + grey[r0 + c + 1] + grey[r1 + c] + grey[r1 + c + 1] + 2) >> 2);
+                }
+            }
+            return d;
+        }
+
+        /// <summary>Pixel centres: a full-frame coordinate p is (p + 0.5) / 2 − 0.5 in the half frame (as runner.ts scalePx).</summary>
+        private static double Half(double p) => (p + 0.5) * 0.5 - 0.5;
+
+        /// <summary>Intrinsics of the halved frame (as runner.ts scaleIntrinsics).</summary>
+        public static CameraIntrinsics HalfIntrinsics(CameraIntrinsics k, int w, int h)
+            => new CameraIntrinsics(k.Fx * 0.5, k.Fy * 0.5, Half(k.Cx), Half(k.Cy), w, h);
+
+        private static List<ArucoMarker> HalfMarkers(IReadOnlyList<ArucoMarker> markers)
+        {
+            var o = new List<ArucoMarker>(markers.Count);
+            foreach (var m in markers)
+            {
+                var c = new Px[m.Corners.Length];
+                for (int i = 0; i < c.Length; i++) c[i] = new Px(Half(m.Corners[i].X), Half(m.Corners[i].Y));
+                o.Add(new ArucoMarker(m.Id, c, m.HammingDistance));
+            }
+            return o;
         }
 
         /// <summary>Turn on the gyroscope input (see <see cref="NativeTracker.EnableImu"/>).</summary>

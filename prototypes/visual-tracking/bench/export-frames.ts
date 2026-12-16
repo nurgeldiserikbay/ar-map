@@ -69,6 +69,8 @@ const res = runScenario(sc, {
   seed,
   imu: useImu ? {} : null,
   maxSeconds: seconds,
+  // --track-full: frames at the render size (640×480), as the phone's native pipeline feeds the tracker.
+  trackFull: args.includes('--track-full'),
   // Capture what the tracker receives (grey at tracking resolution and the markers) just before process().
   tap: (gray, markers) => {
     const g = new Uint8Array(gray.w * gray.h);

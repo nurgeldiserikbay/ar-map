@@ -17,9 +17,11 @@ import { simulateImu, type SimImuOptions } from './imu.ts';
 
 export interface RunOptions {
   fps?: number;
-  /** Render / detection resolution; tracking runs at half of it. */
+  /** Render / detection resolution; tracking runs at half of it (or at it, with trackFull). */
   width?: number;
   height?: number;
+  /** Track at the render resolution, as the native phone pipeline (Unity NativeTrackingSource) does. */
+  trackFull?: boolean;
   hfovDeg?: number;
   /** Run the marker detector every N frames while tracking (every frame otherwise). */
   detectEvery?: number;
@@ -82,7 +84,8 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
   const H = o.height ?? 480;
   const f = W / 2 / Math.tan((((o.hfovDeg ?? 65) * Math.PI) / 180) / 2);
   const Kfull: Intrinsics = { fx: f, fy: f, cx: (W - 1) / 2, cy: (H - 1) / 2, width: W, height: H };
-  const K = scaleIntrinsics(Kfull, W / 2, H / 2);
+  const trackScale = o.trackFull ? 1 : 0.5;
+  const K = o.trackFull ? Kfull : scaleIntrinsics(Kfull, W / 2, H / 2);
   const tracker = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, seed: o.seed ?? 1, ...s.tracker, ...o.tracker });
   if (o.prior) tracker.loadPriorMap(o.prior);
   if (o.ba) tracker.setBaSolver(o.ba);
@@ -122,7 +125,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
     lastImg = img;
     renderMs += performance.now() - t0;
     for (let k = 0; k < img.length; k++) full.d[k] = img[k]!;
-    half = downsample(full, half);
+    half = o.trackFull ? full : downsample(full, half);
 
     // As the phone pipeline (src/protocol.ts): skip the detector only while the map carries a
     // well-supported pose (Tracker.detectorSkippable).
@@ -132,7 +135,7 @@ export function runScenario(s: Scenario, o: RunOptions = {}): RunResult {
     if (runDet) {
       markers = det.detect(W, H, grayToRgba(img)).map((d) => {
         const ref = refineMarkerCorners(full, d.corners);
-        return { id: d.id, corners: (ref ?? d.corners).map((p) => scalePx(p, 0.5)), refined: !!ref };
+        return { id: d.id, corners: (ref ?? d.corners).map((p) => scalePx(p, trackScale)), refined: !!ref };
       });
     }
     detectMs += performance.now() - t0;

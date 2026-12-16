@@ -50,7 +50,9 @@ namespace ArMap.Sdk.CoreTests
         /// Ray-cast the floor (y = 0), 2×2 samples per pixel (a camera image is not point-sampled): marker centred at
         /// the origin (TL corner at −x, −z), white quiet zone, noise elsewhere.
         /// </summary>
-        private static byte[] Render(V3 cam, double yaw, double pitch, bool marker)
+        private static byte[] Render(V3 cam, double yaw, double pitch, bool marker) => Render(cam, yaw, pitch, marker, W, H, K);
+
+        private static byte[] Render(V3 cam, double yaw, double pitch, bool marker, int W, int H, CameraIntrinsics K)
         {
             var R = Rot(yaw, pitch);
             var grid = ArucoDetector.Grid(MarkerId);
@@ -128,6 +130,58 @@ namespace ArMap.Sdk.CoreTests
             Assert.That(Math.Abs(room.FloorY.Value), Is.LessThan(0.01));
             Assert.That(room.Walls, Is.Empty);
             Assert.That(room.Grid.Cells, Has.Some.EqualTo(RoomGeometry.Free));
+        }
+
+        /// <summary>
+        /// A 640×480 camera: the marker is found on the full frame, the tracker follows the halved one (auto) with
+        /// halved intrinsics and corners, and gives the same camera as tracking the full frame does.
+        /// </summary>
+        [Test]
+        public void FullFrameIsHalvedForTracking()
+        {
+            const int FW = 640, FH = 480;
+            var fk = new CameraIntrinsics(520, 520, FW / 2.0 - 0.5, FH / 2.0 - 0.5, FW, FH);
+            var hk = NativeTrackingSource.HalfIntrinsics(fk, FW / 2, FH / 2);
+            Assert.That(hk.Fx, Is.EqualTo(260));
+            Assert.That(hk.Cx, Is.EqualTo(159.5));
+            Assert.That(hk.Cy, Is.EqualTo(119.5));
+            Assert.That(hk.Width, Is.EqualTo(320));
+
+            double worstHalf = 0, worstFull = 0;
+            using var half = new NativeTrackingSource(MarkerId, Size, FW, FH);
+            using var full = new NativeTrackingSource(MarkerId, Size, FW, FH) { TrackDownscale = 1 };
+            for (int i = 0; i < 50; i++)
+            {
+                double t = Math.Max(0, i - 15) / 35.0;
+                var cam = new V3(0.4 * t, 0.9, 0.55 + 0.05 * Math.Sin(i * 0.2));
+                var img = Render(cam, 0.1, -1.0, i < 25, FW, FH, fk);
+                half.Step(1000 + i * 50, img, FW, FH, fk);
+                full.Step(1000 + i * 50, img, FW, FH, fk);
+                Assert.That(half.TrackWidth, Is.EqualTo(320));
+                Assert.That(full.TrackWidth, Is.EqualTo(640));
+                if (i == 0)
+                {
+                    Assert.That(half.LastMarkers.Count, Is.EqualTo(1), "marker found on the full frame");
+                    // Detection ran on the full frame in both, and LastMarkers stay in full-frame pixels.
+                    for (int c = 0; c < 4; c++)
+                    {
+                        Assert.That(half.LastMarkers[0].Corners[c].X, Is.EqualTo(full.LastMarkers[0].Corners[c].X));
+                        Assert.That(half.LastMarkers[0].Corners[c].Y, Is.EqualTo(full.LastMarkers[0].Corners[c].Y));
+                    }
+                }
+                Assert.That(half.Last.HasPose, Is.True, $"half, frame {i}: {half.Last.State}");
+                Assert.That(full.Last.HasPose, Is.True, $"full, frame {i}: {full.Last.State}");
+                worstHalf = Math.Max(worstHalf, (half.Last.MapFromCamera.T - cam).Length);
+                worstFull = Math.Max(worstFull, (full.Last.MapFromCamera.T - cam).Length);
+            }
+            TestContext.WriteLine($"worst camera position error: half {worstHalf * 100:F2} cm, full {worstFull * 100:F2} cm");
+            Assert.That(worstHalf, Is.LessThan(0.03));
+            Assert.That(worstFull, Is.LessThan(0.03));
+            Assert.Throws<InvalidOperationException>(() =>
+            {
+                using var bad = new NativeTrackingSource(MarkerId, Size, FW, FH) { TrackDownscale = 3 };
+                bad.Step(0, new byte[FW * FH], FW, FH, fk);
+            });
         }
 
         /// <summary>Body rate of the graphics camera (= the device frame for CameraFromDevice(0)), rad/s.</summary>

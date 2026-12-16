@@ -31,22 +31,7 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
  });}
  const {port}=await command({kind:'ready'});
  await verifyDbRole(identity,'ar_map_identity');
- const second=fork(fileURLToPath(new URL('./process-load-api.mjs',import.meta.url)),[],{stdio:['ignore','ignore','ignore','ipc'],env:{AR_MAP_PROCESS_LOAD_TEST:'1',AR_MAP_PROCESS_LOAD_CACHE:cacheMode,AR_MAP_TEST_API_URL:process.env.AR_MAP_TEST_API_URL}});
- let secondExited=false;
- const secondExit=new Promise(resolve=>second.once('exit',()=>{secondExited=true;resolve();}));
- second.on('error',()=>{});
- t.after(async()=>{if(!secondExited){second.kill('SIGTERM');const timer=setTimeout(()=>second.kill('SIGKILL'),3000);try{await secondExit;}finally{clearTimeout(timer);}}});
- const secondPort=await new Promise((resolve,reject)=>{
-  const cleanup=()=>{clearTimeout(timer);second.off('message',receive);second.off('exit',failed);second.off('error',failed);};
-  const failed=()=>{cleanup();reject(Error('SECOND_API_CHILD_FAILED'));};
-  const receive=m=>{if(m?.kind!=='ready')return;cleanup();m.ok?resolve(m.port):reject(Error('SECOND_API_CHILD_FAILED'));};
-  const timer=setTimeout(failed,10000);
-  second.on('message',receive);second.once('exit',failed);second.once('error',failed);
-  if(secondExited||!second.connected){failed();return;}
-  second.send({kind:'ready'},e=>{if(e)failed();});
- });
- assert.notEqual(port,secondPort);
- const urls=['http://127.0.0.1:'+port,'http://127.0.0.1:'+secondPort];
+ const urls=['http://127.0.0.1:'+port];
  async function request(replica,path,token,method='GET',body,extra={}){
   const start=performance.now();
   const r=await fetch(urls[replica]+path,{method,headers:{authorization:'Bearer '+token,...(body===undefined?{}:{'content-type':'application/json'}),...extra},body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
@@ -80,6 +65,23 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
   assert.equal(result.scheduled,rate*10);assert.equal(result.failed,0);assert.equal(result.dropped,0);assert.equal(result.success,rate*10);
  }
  assert.equal(reports.reduce((n,r)=>n+r.result.success,0),1050);
+ // Preserve the original single-process load measurement; start replica only afterward.
+ const second=fork(fileURLToPath(new URL('./process-load-api.mjs',import.meta.url)),[],{stdio:['ignore','ignore','ignore','ipc'],env:{AR_MAP_PROCESS_LOAD_TEST:'1',AR_MAP_PROCESS_LOAD_CACHE:cacheMode,AR_MAP_TEST_API_URL:process.env.AR_MAP_TEST_API_URL}});
+ let secondExited=false;
+ const secondExit=new Promise(resolve=>second.once('exit',()=>{secondExited=true;resolve();}));
+ second.on('error',()=>{});
+ t.after(async()=>{if(!secondExited){second.kill('SIGTERM');const timer=setTimeout(()=>second.kill('SIGKILL'),3000);try{await secondExit;}finally{clearTimeout(timer);}}});
+ const secondPort=await new Promise((resolve,reject)=>{
+  const cleanup=()=>{clearTimeout(timer);second.off('message',receive);second.off('exit',failed);second.off('error',failed);};
+  const failed=()=>{cleanup();reject(Error('SECOND_API_CHILD_FAILED'));};
+  const receive=m=>{if(m?.kind!=='ready')return;cleanup();m.ok?resolve(m.port):reject(Error('SECOND_API_CHILD_FAILED'));};
+  const timer=setTimeout(failed,10000);
+  second.on('message',receive);second.once('exit',failed);second.once('error',failed);
+  if(secondExited||!second.connected){failed();return;}
+  second.send({kind:'ready'},e=>{if(e)failed();});
+ });
+ assert.notEqual(port,secondPort);
+ urls.push('http://127.0.0.1:'+secondPort);
  // Separate OS processes, separate pools, one shared PostgreSQL. Use two
  // player sessions not the owner's nearly exhausted write budget.
  const p=players[0].token, q=players[1].token;

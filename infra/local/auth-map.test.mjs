@@ -98,6 +98,70 @@ try{
   const after=await checked(feedPath,o,'GET',undefined,200);
   assert.deepEqual(after.events,feed.events);
   console.log('LOCAL_HTTPS_ANCHOR_CONCURRENCY_OK');
+  // Simulate a client that stops polling while the other client changes the
+  // world. Reconnect using a fresh signed session and its last saved cursor.
+  const offlineCursor=after.cursor;
+  const localView=new Map([[created.anchorId,current]]);
+  await sleep(1200);
+  const moved=await checked(anchorPath,o,'PATCH',{...updateBase,anchorVersion:'2',t:[3,0,1]},200);
+  assert.equal(moved.anchorVersion,'3');
+  const extra=await checked(proof.path+'/anchors',o,'POST',{...anchorBody,t:[4,0,1]},201,{'idempotency-key':'local-reconnect-anchor'});
+  const extraPath=proof.path+'/anchors/'+extra.anchorId;
+  const deleted=await checked(anchorPath,o,'DELETE',{mapRevision:proof.revision,generation:1,anchorVersion:'3'},200);
+  assert.equal(deleted.anchorVersion,'4');
+  assert.equal(deleted.deleted,true);
+  const retry=await checked(anchorPath,o,'DELETE',{mapRevision:proof.revision,generation:1,anchorVersion:'3'},200);
+  assert.deepEqual(retry,deleted);
+  const reconnected=exchange(assertion('synthetic-reader'));
+  assert.equal(reconnected.status,201);
+  const fresh=reconnected.body.token;
+  let cursor=offlineCursor;
+  const recovered=[];
+  for(let page=0;page<3;page++){
+   const pagePath=proof.path+'/changes?generation='+baseline.generation+'&cursor='+cursor+'&limit=1';
+   const delta=await checked(pagePath,fresh,'GET',undefined,200);
+   assert.equal(delta.status,'ok');
+   assert.equal(delta.generation,baseline.generation);
+   assert.equal(delta.mapRevision,proof.revision);
+   assert.equal(delta.events.length,1);
+   assert.equal(delta.hasMore,page<2);
+   const event=delta.events[0];
+   assert.equal(BigInt(event.cursor),BigInt(cursor)+1n);
+   // Resolve current state, not historical poses; a later deletion may
+   // already have happened by the time an earlier update is replayed.
+   if(event.kind==='delete')localView.delete(event.anchorId);
+   else{
+    const resolved=await call(proof.path+'/anchors/'+event.anchorId,fresh);
+    if(resolved.status===404)localView.delete(event.anchorId);
+    else{
+     assert.equal(resolved.status,200);
+     const value=JSON.parse(resolved.raw);
+     assert.equal(value.generation,baseline.generation);
+     assert.equal(value.mapRevision,proof.revision);
+     localView.set(event.anchorId,value);
+    }
+   }
+   const repeated=await checked(pagePath,fresh,'GET',undefined,200);
+   assert.deepEqual(repeated,delta);
+   recovered.push([event.anchorId,event.kind,event.anchorVersion]);
+   cursor=delta.cursor;
+   await sleep(1000);
+  }
+  assert.deepEqual(recovered,[[created.anchorId,'update','3'],[extra.anchorId,'create','1'],[created.anchorId,'delete','4']]);
+  const tail=await checked(proof.path+'/changes?generation='+baseline.generation+'&cursor='+cursor,fresh,'GET',undefined,200);
+  assert.equal(tail.cursor,cursor);
+  assert.deepEqual(tail.events,[]);
+  assert.equal(tail.hasMore,false);
+  const authoritative=await checked(proof.path+'/anchors',o,'GET',undefined,200);
+  assert.equal(authoritative.cursor,null);
+  assert.equal(authoritative.anchors.length,1);
+  assert.equal(authoritative.anchors[0].anchorId,extra.anchorId);
+  assert.deepEqual([...localView.values()],authoritative.anchors);
+  await checked(anchorPath,fresh,'GET',undefined,404);
+  await checked(extraPath,x,'GET',undefined,403);
+  await sleep(1200);
+  console.log('LOCAL_HTTPS_SPATIAL_RECONNECT_OK');
+
 
   // A bounded simultaneous-client scenario through the actual TLS gateway.
   // Stay below its documented 10 requests/s and 12 connection limits.

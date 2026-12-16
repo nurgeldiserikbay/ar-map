@@ -5,6 +5,8 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../db" && pwd)"
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
 chmod 600 "$tmp"
+managed="${AR_MAP_MANAGED_PG16:-NO}"
+[[ "$managed" =~ ^(YES|NO)$ ]] || exit 1
 cat >"$tmp" <<'SQL'
 \set ON_ERROR_STOP on
 SELECT pg_advisory_lock(17381954, 218);
@@ -70,7 +72,44 @@ SELECT EXISTS(SELECT 1 FROM ar_map_deploy.migrations WHERE version='$name') AS a
 \else
  BEGIN;
 SQL
- sed '1d;$d' "$f" >>"$tmp"
+ # PostgreSQL 16 non-superuser CREATEROLE receives ADMIN but not SET or
+ # INHERIT on newly created roles. Adapt only the historical owner transfer.
+ # Keep the tracked migration bytes/checksum unchanged; this explicit mode
+ # adds deployment-specific grants in the same transaction as migration 007.
+ if [[ "$managed" == YES && "$name" == 007_privileges.sql ]]; then
+  owner_line='CREATE ROLE ar_map_owner NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;'
+  [[ "$(grep -Fxc "$owner_line" "$f")" == 1 ]] || exit 1
+  cat >>"$tmp" <<'SQL'
+DO $$
+BEGIN
+ IF current_setting('server_version_num')::int NOT BETWEEN 160000 AND 169999
+ OR NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname=current_user AND rolcreaterole AND NOT rolsuper)
+ OR NOT EXISTS(SELECT 1 FROM pg_database d JOIN pg_roles r ON r.oid=d.datdba WHERE d.datname=current_database() AND r.rolname=current_user)
+ THEN RAISE EXCEPTION 'managed migration requires PostgreSQL 16 non-superuser database owner'; END IF;
+END $$;
+SQL
+  while IFS= read -r line; do
+   printf '%s\n' "$line" >>"$tmp"
+   if [[ "$line" == "$owner_line" ]]; then
+    cat >>"$tmp" <<'SQL'
+GRANT ar_map_owner TO CURRENT_USER WITH SET TRUE;
+GRANT ar_map_owner TO CURRENT_USER WITH INHERIT TRUE;
+SELECT format('GRANT CREATE ON DATABASE %I TO ar_map_owner',current_database()) \gexec
+SQL
+   fi
+  done < <(sed '1d;$d' "$f")
+  cat >>"$tmp" <<'SQL'
+SELECT format('REVOKE CREATE ON DATABASE %I FROM ar_map_owner',current_database()) \gexec
+DO $$
+BEGIN
+ IF has_database_privilege('ar_map_owner',current_database(),'CREATE') THEN
+  RAISE EXCEPTION 'unexpected owner database CREATE privilege';
+ END IF;
+END $$;
+SQL
+ else
+  sed '1d;$d' "$f" >>"$tmp"
+ fi
  cat >>"$tmp" <<SQL
  RESET ROLE;
  INSERT INTO ar_map_deploy.migrations(version,sha256) VALUES('$name','$hash');

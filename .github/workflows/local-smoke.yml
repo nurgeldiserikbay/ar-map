@@ -13,3 +13,28 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: AR_MAP_LOCAL_SYNTHETIC_ONLY=YES bash infra/local/smoke.sh restart-test
+      - name: Persistent start stop start using same state directory
+        run: |
+          set -euo pipefail
+          export AR_MAP_LOCAL_SYNTHETIC_ONLY=YES
+          export AR_MAP_LOCAL_STATE_DIR="$(mktemp -d)"
+          cleanup(){
+            if [[ -f "$AR_MAP_LOCAL_STATE_DIR/project" && -f "$AR_MAP_LOCAL_STATE_DIR/compose.yaml" ]]; then
+              project="$(cat "$AR_MAP_LOCAL_STATE_DIR/project")"
+              if [[ "$project" =~ ^armap-local-[a-f0-9]{12}$ ]]; then
+                bash infra/local/smoke.sh stop || true
+                docker volume rm "${project}_dbdata" || true
+              fi
+            fi
+            rm -rf "$AR_MAP_LOCAL_STATE_DIR"
+          }
+          trap cleanup EXIT
+          bash infra/local/smoke.sh start
+          project="$(cat "$AR_MAP_LOCAL_STATE_DIR/project")"
+          docker exec -i "${project}-db-1" psql -X -U armap -d armap_development -v ON_ERROR_STOP=1 -c "INSERT INTO ar_map.projects(id) VALUES('local-persistent-proof')"
+          bash infra/local/smoke.sh stop
+          bash infra/local/smoke.sh start
+          [[ "$(cat "$AR_MAP_LOCAL_STATE_DIR/project")" == "$project" ]]
+          [[ "$(docker exec -i "${project}-db-1" psql -X -U armap -d armap_development -Atc "SELECT count(*) FROM ar_map.projects WHERE id='local-persistent-proof'")" == 1 ]]
+          bash infra/local/smoke.sh status
+          echo LOCAL_PERSISTENT_START_STOP_OK

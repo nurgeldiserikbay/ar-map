@@ -55,6 +55,50 @@ try{
   await checked(proof.path+'/head',outsider.body.token,'GET',undefined,403);
   await checked(proof.path+'/head',proof.revokedToken,'GET',undefined,403);
   console.log('LOCAL_PUBLISHED_MAP_RESTART_OK');
+  // Verify the existing optimistic-concurrency contract through real HTTPS.
+  // The contributor creates the anchor; the space owner can also edit it.
+  const o=owner.body.token,r=reader.body.token,x=outsider.body.token;
+  const map=JSON.parse(proof.body);
+  const baseline=await checked(proof.path+'/changes',o,'GET',undefined,200);
+  assert.equal(baseline.status,'reset');
+  assert.equal(baseline.mapRevision,proof.revision);
+  const anchorBody={schema:2,convention:'RH_Y_UP',frameId:map.frameId,mapRevision:proof.revision,generation:1,t:[0,0,0],q:[0,0,0,1]};
+  const created=await checked(proof.path+'/anchors',r,'POST',anchorBody,201,{'idempotency-key':'local-concurrent-anchor'});
+  assert.equal(created.replayed,false);
+  const anchorPath=proof.path+'/anchors/'+created.anchorId;
+  const initial=await checked(anchorPath,o,'GET',undefined,200);
+  assert.equal(initial.anchorVersion,'1');
+  const edits=[
+   {token:o,t:[1,0,0]},
+   {token:r,t:[0,1,0]}
+  ];
+  const updateBase={mapRevision:proof.revision,generation:1,anchorVersion:'1',q:[0,0,0,1]};
+  await sleep(1200);
+  const attempts=await Promise.all(edits.map(e=>call(anchorPath,e.token,'PATCH',{...updateBase,t:e.t})));
+  assert.deepEqual(attempts.map(a=>a.status).sort((a,b)=>a-b),[200,409]);
+  const winner=attempts.findIndex(a=>a.status===200);
+  const receipt=JSON.parse(attempts[winner].raw);
+  assert.equal(receipt.anchorVersion,'2');
+  const current=await checked(anchorPath,r,'GET',undefined,200);
+  assert.equal(current.anchorVersion,'2');
+  assert.deepEqual(current.t,edits[winner].t);
+  const ownerView=await checked(anchorPath,o,'GET',undefined,200);
+  assert.deepEqual(ownerView,current);
+  const feedPath=proof.path+'/changes?generation='+baseline.generation+'&cursor='+baseline.cursor;
+  const feed=await checked(feedPath,r,'GET',undefined,200);
+  assert.equal(feed.status,'ok');
+  assert.equal(feed.hasMore,false);
+  assert.deepEqual(feed.events.map(e=>[e.anchorId,e.kind,e.anchorVersion]),[[created.anchorId,'create','1'],[created.anchorId,'update','2']]);
+  await checked(anchorPath,x,'GET',undefined,403);
+  await checked(anchorPath,x,'PATCH',{...updateBase,anchorVersion:'2',t:[2,2,2]},403);
+  await checked(feedPath,x,'GET',undefined,403);
+  await sleep(1200);
+  const unchanged=await checked(anchorPath,o,'GET',undefined,200);
+  assert.deepEqual(unchanged,current);
+  const after=await checked(feedPath,o,'GET',undefined,200);
+  assert.deepEqual(after.events,feed.events);
+  console.log('LOCAL_HTTPS_ANCHOR_CONCURRENCY_OK');
+
   // A bounded simultaneous-client scenario through the actual TLS gateway.
   // Stay below its documented 10 requests/s and 12 connection limits.
   // Separate signed sessions, alternating full and conditional reads, with

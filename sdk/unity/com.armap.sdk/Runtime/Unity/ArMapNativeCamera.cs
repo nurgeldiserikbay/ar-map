@@ -29,6 +29,8 @@ namespace ArMap.Sdk.Unity
         public int requestedWidth = 640, requestedHeight = 480;
         [Tooltip("While the map carries the pose, run the marker detector only on every n-th frame.")]
         [Min(1)] public int detectEvery = 3;
+        [Tooltip("Run the detector and the tracker on their own thread (the game's frame does not wait for them; the pose comes a frame later). Off: in Update.")]
+        public bool trackInBackground = true;
         [Tooltip("Feed the phone gyroscope to the tracker (better through fast turns). Experimental: the axes and the image angle below are not yet checked on a phone.")]
         public bool useGyro;
         [Tooltip("Angle of the tracked image from the phone's natural portrait, degrees (0, 90, 180, 270), as screen.orientation.angle in the web SDK.")]
@@ -48,11 +50,21 @@ namespace ArMap.Sdk.Unity
         /// <summary>Whether the native tracker loaded; when false, frames are ignored and the session never tracks.</summary>
         public bool Available => Source != null;
         public string UnavailableReason { get; private set; }
+        /// <summary>The tracker's last answer, read on the main thread (use this, not Source.Last, which the tracking thread writes).</summary>
+        public NativeTrackerResult Last { get; private set; }
+        /// <summary>Time the last frame took on the tracking side (grey, detector, tracker, recording), ms.</summary>
+        public double LastWorkMs { get; private set; }
+        /// <summary>Camera frames skipped because the tracker was still busy with an earlier one (background mode).</summary>
+        public int DroppedFrames => _worker?.Dropped ?? 0;
+        /// <summary>Hold this to use <see cref="Source"/> directly (recording, reset, map points) while tracking runs in the background.</summary>
+        public object SourceGate => _worker != null ? _worker.Gate : _gate;
 
         private Color32[] _pixels;
         private byte[] _grey;
         private double _lastMs;
         private int _maxW, _maxH;
+        private TrackingWorker<Color32[]> _worker;
+        private readonly object _gate = new object();
 
         private void Awake() => Build();
 
@@ -83,6 +95,8 @@ namespace ArMap.Sdk.Unity
                     // Both clocks are this script's (samples and frames are stamped in Update): offset 0.
                     Source.EnableImu(NativeTracker.CameraFromDevice(gyroImageAngleDeg));
                 }
+                if (trackInBackground)
+                    _worker = new TrackingWorker<Color32[]>(Source, (f, w, h, reuse) => UnityConvert.ToGrey(f, w, h, true, reuse));
             }
             catch (Exception e) when (e is InvalidOperationException || e is ArgumentException || e is DllNotFoundException)
             {
@@ -113,14 +127,31 @@ namespace ArMap.Sdk.Unity
             if (Session == null) return;
             double now = NowMs();
             PushGyro(now);
+            bool pushed = false;
             if (Texture != null && Texture.isPlaying && Texture.didUpdateThisFrame && Texture.width > 16)
             {
-                int n = Texture.width * Texture.height;
-                if (_pixels == null || _pixels.Length != n) _pixels = new Color32[n];
-                Texture.GetPixels32(_pixels);
-                PushFrame(_pixels, Texture.width, Texture.height, now, bottomUp: true);
+                int w = Texture.width, h = Texture.height, n = w * h;
+                if (trackInBackground)
+                {
+                    EnsureSource(w, h);
+                    if (_worker != null && w <= _maxW && h <= _maxH)
+                    {
+                        var buf = _worker.Rent();
+                        if (buf == null || buf.Length != n) buf = new Color32[n];
+                        Texture.GetPixels32(buf);
+                        _worker.Submit(buf, w, h, now, Intrinsics(w, h));
+                    }
+                }
+                else
+                {
+                    if (_pixels == null || _pixels.Length != n) _pixels = new Color32[n];
+                    Texture.GetPixels32(_pixels);
+                    pushed = PushFrame(_pixels, w, h, now, bottomUp: true);
+                }
             }
-            else Session.Tick(now);
+            if (_worker != null)
+                while (_worker.TryTake(out var done)) { Apply(done.Sample, done.Result, done.WorkMs); pushed = true; }
+            if (!pushed) Session.Tick(now);
             if (contentRoot == null || !contentRoot.pumpSession) Session.Pump();
         }
 
@@ -139,6 +170,12 @@ namespace ArMap.Sdk.Unity
             var w = Input.gyro.rotationRateUnbiased;
             var a = Input.acceleration * 9.80665f;
             _gyro[0] = new ImuReading((long)Math.Round(nowMs * 1000), new V3(w.x, w.y, w.z), new V3(a.x, a.y, a.z));
+            if (_worker != null)
+            {
+                // To the tracking thread: the tracker or the recording gets it before the next frame.
+                if (_gyro[0].Gyro.IsFinite && _gyro[0].Accel.IsFinite) _worker.AddImu(_gyro[0]);
+                return;
+            }
             if (!toTracker)
             {
                 if (_gyro[0].Gyro.IsFinite && _gyro[0].Accel.IsFinite) Source.RecordImu(_gyro);
@@ -157,19 +194,33 @@ namespace ArMap.Sdk.Unity
             Build();
             EnsureSource(width, height);
             if (Source == null || width > _maxW || height > _maxH) return false;
+            var t0 = System.Diagnostics.Stopwatch.StartNew();
             _grey = UnityConvert.ToGrey(pixels, width, height, bottomUp, _grey);
-            var k = CameraIntrinsics.FromHfov(width, height, horizontalFovDeg * Math.PI / 180);
             FrameSample sample;
-            try { sample = Source.Step(nowMs, _grey, width, height, k); }
-            catch (ArgumentException) { return false; }
+            NativeTrackerResult r;
+            lock (SourceGate)
+            {
+                try { sample = Source.Step(nowMs, _grey, width, height, Intrinsics(width, height)); }
+                catch (ArgumentException) { return false; }
+                r = Source.Last;
+            }
+            Apply(sample, r, t0.Elapsed.TotalMilliseconds);
+            return true;
+        }
+
+        private CameraIntrinsics Intrinsics(int width, int height) =>
+            CameraIntrinsics.FromHfov(width, height, horizontalFovDeg * Math.PI / 180);
+
+        private void Apply(FrameSample sample, NativeTrackerResult r, double workMs)
+        {
             Session.Push(sample);
-            var r = Source.Last;
+            Last = r;
+            LastWorkMs = workMs;
             if (r.HasPose && targetCamera != null)
             {
                 CameraPoseInUnity(r.MapFromCamera, out var pos, out var rot);
                 targetCamera.transform.SetPositionAndRotation(pos, rot);
             }
-            return true;
         }
 
         /// <summary>
@@ -184,7 +235,12 @@ namespace ArMap.Sdk.Unity
         }
 
         /// <summary>Forget the map (e.g. a new room); the next pose opens a new epoch.</summary>
-        public void ResetTracking() => Source?.Reset();
+        public void ResetTracking()
+        {
+            if (Source == null) return;
+            lock (SourceGate) Source.Reset();
+            Last = default;
+        }
 
         /// <summary>Path of the recording in progress or the last one finished (null: none).</summary>
         public string RecordingPath { get; private set; }
@@ -202,6 +258,11 @@ namespace ArMap.Sdk.Unity
         {
             if (Source == null) return null;
             StopRecording();
+            lock (SourceGate) return StartRecordingLocked(maxMegabytes);
+        }
+
+        private string StartRecordingLocked(int maxMegabytes)
+        {
             string path = System.IO.Path.Combine(Application.persistentDataPath, "armap-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".arfr");
             if (!Source.Tracker.ImuEnabled && recordImu && SystemInfo.supportsGyroscope)
             {
@@ -217,9 +278,14 @@ namespace ArMap.Sdk.Unity
         /// <summary>Finish the recording file (frame count written). Returns frames written.</summary>
         public int StopRecording()
         {
-            var r = Source?.Recorder;
-            if (r == null) return 0;
-            Source.Recorder = null;
+            if (Source == null) return 0;
+            ArfrRecorder r;
+            lock (SourceGate)
+            {
+                r = Source.Recorder;
+                if (r == null) return 0;
+                Source.Recorder = null;
+            }
             int n = r.Frames;
             r.Dispose();
             return n;
@@ -230,6 +296,8 @@ namespace ArMap.Sdk.Unity
             if (Texture != null) { Texture.Stop(); Destroy(Texture); }
             if (contentRoot != null) contentRoot.Unbind();
             _ = Session?.StopAsync();
+            _worker?.Dispose();
+            _worker = null;
             StopRecording();
             Source?.Dispose();
             Source = null;

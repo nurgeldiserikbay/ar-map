@@ -184,6 +184,91 @@ namespace ArMap.Sdk.CoreTests
             });
         }
 
+        /// <summary>
+        /// The tracker on its own thread gives the same answers as stepping it in place, frame by frame, while recording
+        /// (with IMU readings for the file); a frame waiting while the worker is busy is replaced by a newer one.
+        /// </summary>
+        [Test]
+        public void WorkerThreadGivesTheSameAnswers()
+        {
+            var frames = new byte[40][];
+            for (int i = 0; i < frames.Length; i++)
+            {
+                double t = Math.Max(0, i - 10) / 30.0;
+                frames[i] = Render(new V3(0.4 * t, 0.9, 0.55 + 0.05 * Math.Sin(i * 0.2)), 0.1, -1.0, i < 20);
+            }
+            using var direct = new NativeTrackingSource(MarkerId, Size, W, H);
+            using var src = new NativeTrackingSource(MarkerId, Size, W, H);
+            int converted = 0;
+            using (var worker = new TrackingWorker<byte[]>(src, (f, w, h, reuse) =>
+            {
+                converted++;
+                var g = reuse != null && reuse.Length == w * h ? reuse : new byte[w * h];
+                Buffer.BlockCopy(f, 0, g, 0, w * h);
+                return g;
+            }))
+            {
+                var stream = new System.IO.MemoryStream();
+                lock (worker.Gate)
+                {
+                    src.RecordImuOnly(NativeTracker.CameraFromDevice(0));
+                    src.Recorder = new ArfrRecorder(stream, "test");
+                }
+                for (int i = 0; i < frames.Length; i++)
+                {
+                    double ms = 1000 + i * 50;
+                    var want = direct.Step(ms, frames[i], W, H, K);
+                    worker.AddImu(new ImuReading((long)(ms * 1000) - 10000, new V3(0, 0.01, 0), new V3(0, 9.81, 0)));
+                    var buf = worker.Rent() ?? new byte[W * H];
+                    Buffer.BlockCopy(frames[i], 0, buf, 0, W * H);
+                    worker.Submit(buf, W, H, ms, K);
+                    Assert.That(worker.WaitIdle(30000), Is.True);
+                    Assert.That(worker.TryTake(out var got), Is.True, $"frame {i}");
+                    Assert.That(worker.TryTake(out _), Is.False);
+                    Assert.That(got.CaptureMonotonicMs, Is.EqualTo(ms));
+                    Assert.That(got.Sample.World, Is.EqualTo(want.World));
+                    Assert.That(got.Result.State, Is.EqualTo(direct.Last.State));
+                    Assert.That(got.Result.HasPose, Is.EqualTo(direct.Last.HasPose));
+                    Assert.That((got.Result.MapFromCamera.T - direct.Last.MapFromCamera.T).Length, Is.EqualTo(0), $"frame {i}: same pose");
+                    Assert.That(got.WorkMs, Is.GreaterThan(0));
+                }
+                Assert.That(worker.Processed, Is.EqualTo(frames.Length));
+                Assert.That(worker.Dropped, Is.EqualTo(0));
+                Assert.That(converted, Is.EqualTo(frames.Length));
+                Assert.That(worker.LastError, Is.Null);
+                lock (worker.Gate)
+                {
+                    Assert.That(src.Recorder.Frames, Is.EqualTo(frames.Length));
+                    src.Recorder.Dispose();
+                    src.Recorder = null;
+                }
+
+                // Busy worker (the caller holds the gate): of three frames submitted meanwhile only the newest is
+                // stepped, the other two are dropped and their buffers come back for reuse.
+                int before = worker.Processed;
+                double last = 0;
+                lock (worker.Gate)
+                {
+                    for (int j = 0; j < 4; j++)
+                    {
+                        last = 1000 + (frames.Length + j) * 50;
+                        worker.Submit(new byte[W * H], W, H, last, K);
+                        if (j == 0) System.Threading.Thread.Sleep(200);  // the worker takes this one and waits on the gate
+                    }
+                }
+                Assert.That(worker.WaitIdle(30000), Is.True);
+                Assert.That(worker.Processed - before, Is.EqualTo(2));
+                Assert.That(worker.Dropped, Is.EqualTo(2));
+                Assert.That(worker.TryTake(out _), Is.True);
+                Assert.That(worker.TryTake(out var b), Is.True);
+                Assert.That(b.CaptureMonotonicMs, Is.EqualTo(last));
+                int recycled = 0;
+                while (worker.Rent() != null) recycled++;
+                Assert.That(recycled, Is.GreaterThanOrEqualTo(4));
+            }
+            Assert.Throws<ArgumentNullException>(() => new TrackingWorker<byte[]>(src, null));
+        }
+
         /// <summary>Body rate of the graphics camera (= the device frame for CameraFromDevice(0)), rad/s.</summary>
         private static V3 BodyRate(Func<double, double> yawAt, double pitch, double t)
         {

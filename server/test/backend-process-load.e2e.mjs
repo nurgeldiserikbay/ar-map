@@ -116,4 +116,48 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
  const after=await checked(0,changes,p,'GET',undefined,200);
  assert.deepEqual(after,feeds[0]);
  t.diagnostic('AR_MAP_CROSS_PROCESS_ANCHOR_OK '+JSON.stringify({cacheMode,processes:2,createStatuses:[200,201],updateStatuses:[200,409],events:2}));
+ // Deliberately stop only the child started by this disposable test.
+ // The database and surviving process remain running.
+ second.kill('SIGTERM');
+ const stopDeadline=setTimeout(()=>second.kill('SIGKILL'),3000);
+ try{await secondExit;}finally{clearTimeout(stopDeadline);}
+ assert.equal(secondExited,true);
+ assert.equal(second.exitCode,0);
+ await assert.rejects(()=>request(1,ap,q));
+ // Client explicitly selects the surviving endpoint; no transparent LB claim.
+ const surviving=await checked(0,ap,q,'GET',undefined,200);
+ assert.deepEqual(surviving,records[0]);
+ const advanced=await checked(0,ap,p,'PATCH',{...edit,anchorVersion:'2',t:[3,0,1]},200);
+ assert.equal(advanced.anchorVersion,'3');
+ const resumePath=path+'/changes?generation='+baseline.generation+'&cursor='+after.cursor;
+ const missed=await checked(0,resumePath,q,'GET',undefined,200);
+ assert.equal(missed.status,'ok');
+ assert.deepEqual(missed.events.map(e=>[e.anchorId,e.kind,e.anchorVersion]),[[aid,'update','3']]);
+ // Replacement process starts with a fresh cache and its own pool.
+ const replacement=fork(fileURLToPath(new URL('./process-load-api.mjs',import.meta.url)),[],{stdio:['ignore','ignore','ignore','ipc'],env:{AR_MAP_PROCESS_LOAD_TEST:'1',AR_MAP_PROCESS_LOAD_CACHE:cacheMode,AR_MAP_TEST_API_URL:process.env.AR_MAP_TEST_API_URL}});
+ let replacementExited=false;
+ const replacementExit=new Promise(resolve=>replacement.once('exit',()=>{replacementExited=true;resolve();}));
+ replacement.on('error',()=>{});
+ t.after(async()=>{if(!replacementExited){replacement.kill('SIGTERM');const timer=setTimeout(()=>replacement.kill('SIGKILL'),3000);try{await replacementExit;}finally{clearTimeout(timer);}}});
+ const replacementPort=await new Promise((resolve,reject)=>{
+  const cleanup=()=>{clearTimeout(timer);replacement.off('message',receive);replacement.off('exit',failed);replacement.off('error',failed);};
+  const failed=()=>{cleanup();reject(Error('REPLACEMENT_API_CHILD_FAILED'));};
+  const receive=m=>{if(m?.kind!=='ready')return;cleanup();m.ok?resolve(m.port):reject(Error('REPLACEMENT_API_CHILD_FAILED'));};
+  const timer=setTimeout(failed,10000);
+  replacement.on('message',receive);replacement.once('exit',failed);replacement.once('error',failed);
+  if(replacementExited||!replacement.connected){failed();return;}
+  replacement.send({kind:'ready'},e=>{if(e)failed();});
+ });
+ assert.notEqual(replacementPort,port);
+ urls[1]='http://127.0.0.1:'+replacementPort;
+ const restored=await checked(1,ap,q,'GET',undefined,200);
+ assert.equal(restored.anchorVersion,'3');
+ assert.deepEqual(restored.t,[3,0,1]);
+ assert.deepEqual(restored,await checked(0,ap,q,'GET',undefined,200));
+ assert.deepEqual(await checked(1,resumePath,q,'GET',undefined,200),missed);
+ const stale=await request(1,ap,p,'PATCH',{...edit,anchorVersion:'2',t:[8,0,0]});
+ assert.equal(stale.status,409);
+ assert.equal(stale.body.reason,'STALE_VERSION');
+ assert.deepEqual(await checked(1,resumePath,q,'GET',undefined,200),missed);
+ t.diagnostic('AR_MAP_CROSS_PROCESS_FAILOVER_OK '+JSON.stringify({cacheMode,stoppedEndpointUnavailable:true,survivingWriteVersion:'3',recoveredVersion:restored.anchorVersion,missedEvents:missed.events.length}));
 });

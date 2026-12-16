@@ -1,10 +1,11 @@
 // Disposable local synthetic integration test. Never accepts a remote target.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync,writeFileSync} from 'node:fs';
 import {randomUUID,sign,createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import https from 'node:https';
-const [project,keyPath,caPath]=process.argv.slice(2);
+const [project,keyPath,caPath,phase,proofPath]=process.argv.slice(2);
+assert.ok(['publish','restore'].includes(phase)&&proofPath);
 assert.match(project,/^armap-local-[a-f0-9]{12}$/);
 assert.equal(process.env.AR_MAP_LOCAL_SYNTHETIC_ONLY,'YES');
 const key=readFileSync(keyPath),ca=readFileSync(caPath);
@@ -35,6 +36,23 @@ async function checked(path,token,method,value,status,extra){
  return r.raw.length?JSON.parse(r.raw):null;
 }
 try{
+ if(phase==='restore'){
+  const proof=JSON.parse(readFileSync(proofPath,'utf8'));
+  assert.match(proof.path,/^\/v1\/spaces\/[A-Za-z0-9_-]+\/maps\/[A-Za-z0-9_-]+$/);
+  const owner=exchange(assertion('synthetic-owner')),reader=exchange(assertion('synthetic-reader')),outsider=exchange(assertion('synthetic-outsider'));
+  assert.equal(owner.status,201);assert.equal(reader.status,201);assert.equal(outsider.status,201);
+  for(const t of [owner.body.token,reader.body.token]){
+   const head=await call(proof.path+'/head',t);
+   assert.equal(head.status,200);
+   assert.equal(head.headers['x-map-revision'],proof.revision);
+   assert.equal(head.headers['x-map-sha256'],proof.digest);
+   assert.equal(createHash('sha256').update(head.raw).digest('hex'),proof.digest);
+   assert.equal(head.raw.toString(),proof.body,'restored canonical bytes');
+  }
+  await checked(proof.path+'/head',outsider.body.token,'GET',undefined,403);
+  await checked(proof.path+'/head',proof.revokedToken,'GET',undefined,403);
+  console.log('LOCAL_PUBLISHED_MAP_RESTART_OK');
+ }else{
  const signed=assertion('synthetic-owner'),owner=exchange(signed);
  assert.equal(owner.status,201);assert.equal(exchange(signed).status,401);
  const reader=exchange(assertion('synthetic-reader')),outsider=exchange(assertion('synthetic-outsider'));
@@ -58,9 +76,11 @@ try{
  await checked(path+'/head',x,'GET',undefined,403);
  await checked('/v1/session',r,'DELETE',undefined,204);
  await checked(path+'/head',r,'GET',undefined,403);
+ writeFileSync(proofPath,JSON.stringify({path,revision:published.revisionId,digest:createHash('sha256').update(head.raw).digest('hex'),body:head.raw.toString(),revokedToken:r}),{mode:0o600,flag:'wx'});
  console.log('LOCAL_SIGNED_MAP_ROUNDTRIP_OK');
+ }
 }catch(e){
  // Do not log assertion/token material or server responses.
- console.error('LOCAL_SIGNED_MAP_ROUNDTRIP_FAILED',e instanceof assert.AssertionError?e.message.replace(/\n[\s\S]*/,''):'request failed');
+ console.error('LOCAL_SIGNED_MAP_ROUNDTRIP_FAILED',e instanceof assert.AssertionError?'assertion failed':'request failed');
  process.exitCode=1;
 }

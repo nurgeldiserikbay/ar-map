@@ -6,7 +6,8 @@ import {spawn} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
-import {createDbPool,verifyDbRole} from '../../src/postgres.mjs';
+import {createDbPool} from '../../src/postgres.mjs';
+import {studioSignatures,verifyStudioRuntime} from '../runtime-preflight.mjs';
 import {createReadiness} from '../../src/readiness.mjs';
 import {createRequestGuard} from '../../src/request-limits.mjs';
 import {createMapServer} from '../../src/http.mjs';
@@ -18,7 +19,6 @@ assert.equal(env.AR_MAP_LOCAL_PREVIEW,'1');assert.equal(env.PGHOST,'127.0.0.1');
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const tokens=Object.fromEntries(['owner','worker','reviewer'].map(a=>[a,randomBytes(32).toString('base64url')]));
 const pw=randomBytes(32).toString('hex'),project='preview',space='preview-space',map='preview-map',root='/v1/spaces/'+space+'/maps/'+map;
-const grants=['studio_assign(text,text,text,text,text,text,text,bigint)','studio_cancel(text,text,text,text)','studio_list_tasks(text,text,text,text)','studio_submit(text,text,text,text,text,text,jsonb,text,bytea)','studio_review_payload(text,text,text,text)','studio_list_workers(text,text,text,text,integer)'].map(s=>'ar_map.'+s);
 const admin=new pg.Client({connectionTimeoutMillis:5000,statement_timeout:15000});let pool,api,ui,readiness;
 const listen=s=>new Promise((resolve,reject)=>{s.once('error',reject);s.listen(0,'127.0.0.1',resolve)});
 const close=s=>s?.listening?new Promise(r=>{s.closeAllConnections();s.close(r)}):Promise.resolve();
@@ -32,7 +32,6 @@ try{
  await admin.query('BEGIN');
  await admin.query("CREATE ROLE studio_preview_api LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+pw+"'");
  await admin.query('GRANT ar_map_api TO studio_preview_api');
- for(const sig of grants)await admin.query('GRANT EXECUTE ON FUNCTION '+sig+' TO ar_map_api');
  await admin.query('SELECT ar_map.control_create_project($1)',[project]);
  for(const [actor,token] of Object.entries(tokens)){
   await admin.query('SELECT ar_map.control_set_actor($1,$2,false,true,true)',[project,actor]);
@@ -42,9 +41,21 @@ try{
  await admin.query("SELECT ar_map.create_empty_map($1,$2,$3,'frame')",[hash(tokens.owner),space,map]);
  await admin.query("SELECT ar_map.set_space_member($1,$2,'worker','contributor')",[hash(tokens.owner),space]);
  await admin.query("SELECT ar_map.set_space_member($1,$2,'reviewer','reviewer')",[hash(tokens.owner),space]);
- await admin.query('COMMIT');await admin.end();
+ await admin.query('COMMIT');
+ // After fixture issuance, enforce the same signed-session policy as staging.
+ await admin.query(await readFile(new URL('../../deploy/install-signed-session-policy.sql',import.meta.url),'utf8'));
  pool=createDbPool('postgresql://studio_preview_api:'+pw+'@127.0.0.1:'+env.PGPORT+'/studio_preview');
- await verifyDbRole(pool,'ar_map_api');
+ // Prove the guard rejects missing, incomplete and excess routine grants.
+ await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
+ for(const sig of studioSignatures.slice(0,-1))await admin.query('GRANT EXECUTE ON FUNCTION '+sig+' TO ar_map_api');
+ await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
+ await admin.query('GRANT EXECUTE ON FUNCTION '+studioSignatures.at(-1)+' TO ar_map_api');
+ await verifyStudioRuntime(pool);
+ await admin.query('GRANT EXECUTE ON FUNCTION '+studioSignatures[0]+' TO ar_map_control');
+ await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
+ await admin.query('REVOKE EXECUTE ON FUNCTION '+studioSignatures[0]+' FROM ar_map_control');
+ await verifyStudioRuntime(pool);await admin.end();
+ console.log('STUDIO_RUNTIME_PREFLIGHT_OK');
  readiness=createReadiness({db:pool});assert.equal(await readiness.check(),true);
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/style.css','style.css'],['/app.js','app.js'],['/landmark-view.mjs','landmark-view.mjs'],['/review-model.mjs','review-model.mjs']]);
  ui=createServer(async(req,res)=>{

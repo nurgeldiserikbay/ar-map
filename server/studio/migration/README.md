@@ -1,0 +1,6 @@
+# Studio migration rehearsal
+This is a **candidate**, not a deployed or numbered production migration. The production directory remains 001–021. `build-candidate.sh` generates one deterministic 022 SQL transaction from the five reviewed experimental files, without grants or readiness-version change. Output must be a new scratch file. The original tracked migration files remain untouched.
+
+The hosted CI rehearsal starts with the existing managed PostgreSQL 16 non-superuser role probe and signed session policy, seeds a published fixture, then uses an isolated copy of the actual migration runner to apply candidate 022. Checks original ledger records, exact published map response fingerprint, new checksum, idempotent re-run, tampered-checksum denial, owner-only routines and table privileges, unchanged base readiness and signed issuance policy. No live Neon connection or production credentials.
+
+Before promotion to a numbered migration: review final immutable SQL, coordinate readiness/version and existing deploy/restore assertions, verify actual managed-provider compatibility and backup/restore with Studio data and current denial ledger, review erasure and quota behavior, decide controlled runtime enablement separately. This rehearsal cannot authorize production deployment; no API grants or public activation are performed.

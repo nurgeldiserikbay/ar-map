@@ -1,0 +1,36 @@
+name: Studio database foundation
+on:
+  pull_request:
+    paths: ['server/studio/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-db-foundation.yml']
+  push:
+    branches: [main]
+    paths: ['server/studio/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-db-foundation.yml']
+permissions:
+  contents: read
+jobs:
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: armap
+          POSTGRES_PASSWORD: studio-ci-only
+          POSTGRES_DB: armap
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U armap -d armap"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: armap
+      PGPASSWORD: studio-ci-only
+      PGDATABASE: armap
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash server/deploy/migrate.sh
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/022_studio_foundation.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/test_studio_foundation.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/studio_task_operations.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/test_studio_task_operations.sql

@@ -130,6 +130,26 @@ namespace ArMap.Sdk.CoreTests
             Assert.That(Math.Abs(room.FloorY.Value), Is.LessThan(0.01));
             Assert.That(room.Walls, Is.Empty);
             Assert.That(room.Grid.Cells, Has.Some.EqualTo(RoomGeometry.Free));
+
+            // The same map with descriptors becomes a map draft (map-draft-v1) a reviewer and another device can use.
+            Assert.That(NativeTracker.SupportsMapExport, Is.True);
+            var lms = new System.Collections.Generic.List<MapLandmark>();
+            Assert.That(src.Tracker.MapExport(lms), Is.EqualTo(n));
+            for (int i = 0; i < n; i++)
+            {
+                Assert.That(lms[i].X.X, Is.EqualTo(pts[i].X.X));
+                Assert.That(lms[i].Seen, Is.EqualTo(pts[i].Seen));
+            }
+            var json = MapDraft.ToJson(lms, new MapDraft.Options { SpaceId = "space-1", MapId = "room-1", FrameId = "frame-1", Producer = "synthetic", MinSeen = 1 });
+            using (var doc = System.Text.Json.JsonDocument.Parse(json))
+            {
+                var root = doc.RootElement;
+                Assert.That(root.GetProperty("descriptorAlgorithm").GetString(), Is.EqualTo("brief256-v1"));
+                Assert.That(root.GetProperty("landmarks").GetArrayLength(), Is.EqualTo(n));
+                var first = root.GetProperty("landmarks")[0];
+                Assert.That(first.GetProperty("descriptor").GetString(), Does.Match("^[0-9a-f]{64}$"));
+            }
+            TestContext.WriteLine($"map draft {json.Length} bytes for {n} points");
         }
 
         /// <summary>

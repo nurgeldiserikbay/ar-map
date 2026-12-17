@@ -52,6 +52,7 @@ namespace ArMap.Sdk
         public const uint CapVisualOdometry = 0x2;
         public const uint CapGyro = 0x4;
         public const uint CapMapPoints = 0x8;
+        public const uint CapMapExport = 0x10;
         public const uint PointAnchored = 0x1;
         public const uint PixelGray8 = 1;
         public const int StatusOk = 0, StatusInvalid = 1, StatusRange = 2;
@@ -137,6 +138,15 @@ namespace ArMap.Sdk
             public uint Seen, Flags;
         }
 
+        /// <summary>ar_tracker_map_landmark_v1 (64 B): a map point with its brief256-v1 descriptor.</summary>
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MapLandmark
+        {
+            public double X, Y, Z;
+            public uint Seen, Flags;
+            public uint D0, D1, D2, D3, D4, D5, D6, D7;
+        }
+
         [DllImport(Library, EntryPoint = "ar_tracker_abi_version")] public static extern uint ar_tracker_abi_version();
         [DllImport(Library, EntryPoint = "ar_tracker_capabilities")] public static extern uint ar_tracker_capabilities();
         [DllImport(Library, EntryPoint = "ar_tracker_create")] public static extern int ar_tracker_create(ref Config config, out IntPtr tracker);
@@ -145,6 +155,7 @@ namespace ArMap.Sdk
         [DllImport(Library, EntryPoint = "ar_tracker_destroy")] public static extern void ar_tracker_destroy(IntPtr tracker);
         [DllImport(Library, EntryPoint = "ar_tracker_set_imu")] public static extern int ar_tracker_set_imu(TrackerHandle tracker, ref ImuConfig config);
         [DllImport(Library, EntryPoint = "ar_tracker_push_imu")] public static extern int ar_tracker_push_imu(TrackerHandle tracker, ref ImuBatch batch);
+        [DllImport(Library, EntryPoint = "ar_tracker_map_export")] public static extern int ar_tracker_map_export(TrackerHandle tracker, IntPtr landmarks, uint capacity, out uint count);
         [DllImport(Library, EntryPoint = "ar_tracker_map_points")] public static extern int ar_tracker_map_points(TrackerHandle tracker, IntPtr points, uint capacity, out uint count);
 
         private static readonly (Type type, int size, (string field, int offset)[] fields)[] Expected =
@@ -164,6 +175,7 @@ namespace ArMap.Sdk
             (typeof(ImuSample), 56, new[] { ("TimestampUs", 0), ("Gx", 8), ("Gz", 24), ("Ax", 32), ("Az", 48) }),
             (typeof(ImuBatch), 24, new[] { ("StructSize", 0), ("Version", 4), ("Count", 8), ("Reserved", 12), ("Samples", 16) }),
             (typeof(MapPoint), 32, new[] { ("X", 0), ("Y", 8), ("Z", 16), ("Seen", 24), ("Flags", 28) }),
+            (typeof(MapLandmark), 64, new[] { ("X", 0), ("Y", 8), ("Z", 16), ("Seen", 24), ("Flags", 28), ("D0", 32), ("D7", 60) }),
         };
 
         /// <summary>
@@ -452,6 +464,49 @@ namespace ArMap.Sdk
         }
 
         private NativeTrackerAbi.MapPoint[] _points;
+
+        /// <summary>Whether the loaded library can export its map with descriptors (<see cref="MapExport"/>).</summary>
+        public static bool SupportsMapExport
+        {
+            get
+            {
+                try { return (NativeTrackerAbi.ar_tracker_capabilities() & NativeTrackerAbi.CapMapExport) != 0; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
+        }
+
+        /// <summary>
+        /// Snapshot of the map with each point's brief256-v1 descriptor, for a map draft (<see cref="MapDraft"/>), into
+        /// <paramref name="into"/> (cleared first). Same order and rules as <see cref="MapPoints"/>.
+        /// </summary>
+        public int MapExport(List<MapLandmark> into)
+        {
+            if (_handle.IsClosed) throw new ObjectDisposedException(nameof(NativeTracker));
+            if (into == null) throw new ArgumentNullException(nameof(into));
+            into.Clear();
+            int s = NativeTrackerAbi.ar_tracker_map_export(_handle, IntPtr.Zero, 0, out uint total);
+            if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_map_export");
+            if (_landmarks == null || _landmarks.Length < total) _landmarks = new NativeTrackerAbi.MapLandmark[Math.Max(256, (int)total * 5 / 4)];
+            var pin = GCHandle.Alloc(_landmarks, GCHandleType.Pinned);
+            uint n;
+            try
+            {
+                s = NativeTrackerAbi.ar_tracker_map_export(_handle, pin.AddrOfPinnedObject(), (uint)_landmarks.Length, out n);
+                if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_map_export");
+            }
+            finally { pin.Free(); }
+            int copy = (int)Math.Min(n, (uint)_landmarks.Length);
+            for (int i = 0; i < copy; i++)
+            {
+                var p = _landmarks[i];
+                into.Add(new MapLandmark(new V3(p.X, p.Y, p.Z), (int)Math.Min(p.Seen, int.MaxValue), (p.Flags & 1) != 0,
+                    new[] { p.D0, p.D1, p.D2, p.D3, p.D4, p.D5, p.D6, p.D7 }));
+            }
+            return copy;
+        }
+
+        private NativeTrackerAbi.MapLandmark[] _landmarks;
 
         /// <summary>Back to Initializing; a new pose epoch: poses from before are not comparable with later ones.</summary>
         public void Reset()

@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Collections.Generic;
+using System.IO;
 using System.Text;
 using ArMap.Sdk;
 using ArMap.Sdk.ARFoundation;
@@ -24,6 +26,12 @@ namespace ArMapSample
     /// (after fitting the two worlds onto each other) and its scale; the marker, cube and grid are drawn where our map
     /// puts them, over ARCore's camera image, so they should sit on the printed marker. «Запись» then also stores
     /// ARCore's poses. ARCore is optional in the APK: phones without it keep the plain-camera mode.
+    ///
+    /// «Съёмка комнаты» (room capture, AR Map Studio #251): starts a new map at the marker and shows how the capture
+    /// goes (<see cref="RoomCapture"/>: coverage, points, path, lost time, where to look next). «Сохранить карту» writes
+    /// a map draft (map points with descriptors, no camera images) to persistentDataPath/maps on the phone; nothing is
+    /// sent anywhere. «Найти себя по карте» starts a session in the last saved map: the tracker finds itself in it
+    /// without the marker, which is how another visit (or, later, another phone) relocalises.
     /// </summary>
     public sealed class PhoneTest : MonoBehaviour
     {
@@ -53,6 +61,14 @@ namespace ArMapSample
         private ArMapArCoreMarkerSession _arMarker;
         private ArMapContentRoot _arMarkerRoot;
         private string _arMessage;
+        // Room capture mode («Съёмка комнаты»): quality and hints while the room is mapped, map draft saved on the phone.
+        private bool _capturing;
+        private readonly RoomCapture _capture = new RoomCapture();
+        private readonly List<MapLandmark> _exportBuf = new List<MapLandmark>();
+        private long _lastObservedUs = long.MinValue;
+        private float _mapExportT;
+        private string _captureMessage;
+        private bool _priorMode;  // a saved map was loaded: the tracker searches for it, no marker needed
 
         private IEnumerator Start()
         {
@@ -322,7 +338,10 @@ namespace ArMapSample
             if (src == null) { _status = _cam.Texture == null ? "Нет камеры" : "Ждём кадр камеры…"; return; }
             var r = _cam.Last;
             var s = new StringBuilder();
-            switch (_advisor.Step(r, Time.realtimeSinceStartupAsDouble))
+            if (_capturing) UpdateCapture(r, s);
+            if (_priorMode && !r.HasPose && r.State == NativeTrackState.Initializing)
+                s.Append(">> Ищу себя по сохранённой карте: медленно осмотрите места, которые снимали\n");
+            else switch (_advisor.Step(r, Time.realtimeSinceStartupAsDouble))
             {
                 case TrackingAdvice.FindMarker: s.Append(">> Наведите камеру на метку\n"); break;
                 case TrackingAdvice.MoveSideways: s.Append(">> Медленно сдвиньте телефон на 20–30 см в сторону, не теряя метку из кадра\n"); break;
@@ -343,8 +362,110 @@ namespace ArMapSample
             if (_cam.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_cam.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_cam.RecordingPath);
             if (_arMessage != null) s.Append('\n').Append(_arMessage);
+            if (_captureMessage != null) s.Append('\n').Append(_captureMessage);
             if (_share.Status != null) s.Append('\n').Append(_share.Status);
             _status = s.ToString();
+        }
+
+        // ---- Room capture («Съёмка комнаты») -------------------------------------------------------------------------
+
+        private static string MapsDir => Path.Combine(Application.persistentDataPath, "maps");
+
+        /// <summary>Saved map drafts on the phone, newest first.</summary>
+        private static List<string> SavedMaps()
+        {
+            var files = Directory.Exists(MapsDir) ? new List<string>(Directory.GetFiles(MapsDir, "armap-map-*.json")) : new List<string>();
+            files.Sort((a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
+            return files;
+        }
+
+        private void UpdateCapture(NativeTrackerResult r, StringBuilder s)
+        {
+            if (r.TimestampUs != _lastObservedUs)
+            {
+                _lastObservedUs = r.TimestampUs;
+                _capture.Observe(r.TimestampUs / 1000.0, r);
+            }
+            if ((_mapExportT -= Time.unscaledDeltaTime) <= 0)
+            {
+                _mapExportT = 1f;
+                lock (_cam.SourceGate) _cam.Source.Tracker.MapExport(_exportBuf);
+                _capture.SetMap(_exportBuf);
+            }
+            var q = _capture.Quality();
+            s.AppendFormat("СЪЁМКА КОМНАТЫ: {0:F0} с, обзор {1:P0}, точек {2}, путь {3:F1} м, с позой {4:P0}\n",
+                q.DurationS, q.Coverage, q.KeptPoints, q.PathM, q.PosedFraction);
+            if (q.Hint.HasValue)
+            {
+                var h = q.Hint.Value;
+                s.Append(h.Kind switch
+                {
+                    ScanHintKind.TurnLeft => $">> Повернитесь налево на {System.Math.Abs(h.TurnDeg):F0}°",
+                    ScanHintKind.TurnRight => $">> Повернитесь направо на {System.Math.Abs(h.TurnDeg):F0}°",
+                    ScanHintKind.StepBack => ">> Отойдите на шаг назад",
+                    ScanHintKind.StepCloser => ">> Подойдите на шаг ближе",
+                    ScanHintKind.KeepLooking => ">> Медленно ведите телефон вдоль этой стены",
+                    _ => ">> Комната осмотрена со всех сторон",
+                }).Append('\n');
+            }
+            if (q.Ready) s.Append("Можно сохранять карту\n");
+            else
+            {
+                var need = new List<string>();
+                if ((q.Issues & RoomCaptureIssue.NoMarker) != 0) need.Add("начните у метки");
+                if ((q.Issues & RoomCaptureIssue.ShortPath) != 0) need.Add("пройдите по комнате");
+                if ((q.Issues & RoomCaptureIssue.LowCoverage) != 0) need.Add("осмотрите все стены");
+                if ((q.Issues & RoomCaptureIssue.FewPoints) != 0) need.Add("мало точек");
+                if ((q.Issues & RoomCaptureIssue.OftenLost) != 0) need.Add("часто терялось, двигайтесь медленнее");
+                s.Append("Ещё: ").Append(string.Join(", ", need)).Append('\n');
+            }
+        }
+
+        private void StartCapture()
+        {
+            _cam.ResetTracking();
+            _advisor.Reset();
+            _capture.Clear();
+            _lastObservedUs = long.MinValue;
+            _mapExportT = 0;
+            _priorMode = false;
+            _capturing = true;
+            _captureMessage = null;
+        }
+
+        private void SaveCapture()
+        {
+            lock (_cam.SourceGate) _cam.Source.Tracker.MapExport(_exportBuf);
+            _capture.SetMap(_exportBuf);
+            try
+            {
+                // Only map points with descriptors: no camera images leave the tracker.
+                string stamp = System.DateTime.Now.ToString("yyyyMMdd-HHmmss");
+                string json = _capture.DraftJson("phone-test", "room-" + stamp, "frame-" + stamp);
+                Directory.CreateDirectory(MapsDir);
+                string path = Path.Combine(MapsDir, "armap-map-" + stamp + ".json");
+                File.WriteAllText(path, json);
+                _captureMessage = $"Карта сохранена на телефоне ({json.Length / 1024} КБ, без фото): {Path.GetFileName(path)}";
+                _capturing = false;
+            }
+            catch (System.Exception e) { _captureMessage = "Не удалось сохранить карту: " + e.Message; }
+        }
+
+        private void FindInSavedMap()
+        {
+            var maps = SavedMaps();
+            if (maps.Count == 0) { _captureMessage = "Сохранённых карт нет"; return; }
+            try
+            {
+                var prior = MapDraft.PriorFromJson(File.ReadAllText(maps[0]));
+                int n;
+                lock (_cam.SourceGate) n = _cam.Source.LoadPriorMap(prior);
+                _advisor.Reset();
+                _capturing = false;
+                _priorMode = true;
+                _captureMessage = $"Загружена карта {Path.GetFileName(maps[0])} ({n} точек). Метка не нужна.";
+            }
+            catch (System.Exception e) { _captureMessage = "Не удалось загрузить карту: " + e.Message; }
         }
 
         private static string State(NativeTrackState s) => s switch
@@ -415,7 +536,15 @@ namespace ArMapSample
                 _gyro = !_gyro;
                 StartTracking(_gyro);  // the gyroscope is set up when the tracker is made
             }
-            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); _advisor.Reset(); }
+            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); _advisor.Reset(); _capturing = false; _priorMode = false; }
+            // Room capture row: start / save, and find yourself in the last saved map.
+            float y3 = y - 3 * (bh + u), hw = (Screen.width - 3 * u) / 2;
+            if (_cam != null && _cam.Source != null)
+            {
+                if (!_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Съёмка комнаты", _button)) StartCapture();
+                if (_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Сохранить карту", _button)) SaveCapture();
+                if (NativeTracker.SupportsPriorMap && GUI.Button(new Rect(2 * u + hw, y3, hw, bh), "Найти себя по карте", _button)) FindInSavedMap();
+            }
             if (HasArLoader() && !_arStarting && GUI.Button(new Rect(u, y - bh - u, Screen.width - 2 * u, bh), "Сравнить с ARCore", _button))
                 StartCoroutine(StartArCore());
             if (!rec && _hasRecordings && !_share.Busy && GUI.Button(new Rect(u, y - 2 * (bh + u), Screen.width - 2 * u, bh), "Поделиться записью (Telegram, Диск…)", _button))

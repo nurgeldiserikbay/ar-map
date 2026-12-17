@@ -30,9 +30,10 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES,binary=false){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000,trustedProxies=new Set(),corsOrigins=new Set(),studioSubmit=undefined}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000,trustedProxies=new Set(),corsOrigins=new Set(),studioSubmit=undefined,studioTasks=undefined}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
  // Deliberately not wired in main.mjs: activation requires DB migration and grants.
+ if(studioTasks!==undefined&&(typeof studioTasks!=='function'||typeof requestGuard?.actor!=='function'||typeof requestGuard?.peer!=='function'))throw new TypeError('studio requires guarded task adapter');
  if(studioSubmit!==undefined&&(typeof studioSubmit!=='function'||typeof requestGuard?.actor!=='function'||typeof requestGuard?.peer!=='function'))throw new TypeError('studio requires guarded submit adapter');
  if(!Number.isInteger(maxUploads)||maxUploads<1||maxUploads>maxConcurrent)throw new TypeError('invalid upload limit');
  // Map drafts are up to MAX_MAP_BYTES each and are held as bytes, decoded text and
@@ -83,6 +84,21 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     if(requestGuard)await requestGuard.actor(digest(token),'write');
     const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
     json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
+   }
+   const taskRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/(tasks(?:\/([A-Za-z0-9_-]{1,80}))?|review-queue)$/.exec(req.url??'');
+   if(taskRoute){
+    if(!studioTasks)fail(404,'NOT_FOUND');
+    const [,spaceId,mapId,resource,taskId]=taskRoute;
+    let action;
+    if(resource==='tasks'&&req.method==='GET')action='mine';
+    if(resource==='tasks'&&req.method==='POST')action='assign';
+    if(taskId&&req.method==='DELETE')action='cancel';
+    if(resource==='review-queue'&&req.method==='GET')action='review';
+    if(!action)fail(405,'METHOD');
+    const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
+    await requestGuard.actor(digest(token),req.method==='GET'?'read':'write');
+    const bytes=action==='assign'?await bodyOf(req,bodyTimeoutMs,4096):undefined;
+    json(res,action==='assign'?201:200,await studioTasks({db,digest:digest(token),spaceId,mapId,action,taskId,bytes}));return;
    }
    const studio=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/tasks\/([A-Za-z0-9_-]{1,80})\/capture$/.exec(req.url??'');
    if(studio){

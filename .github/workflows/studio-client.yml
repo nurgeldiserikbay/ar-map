@@ -1,13 +1,13 @@
 name: Studio client against the real server
-# The web SDK's Studio client (manifest, framing, outbox, HTTP) against the map server's Studio routes and the
+# The web and Unity SDKs' Studio clients (manifest, framing, outbox, HTTP) against the map server's Studio routes and the
 # PostgreSQL 16 Studio functions, in a disposable database (tests/studio-client/web-client-postgres.mjs; all
 # fixtures and grants roll back). Database setup as studio-db-foundation.yml.
 on:
   pull_request:
-    paths: ['sdk/web/src/studio-upload.ts', 'tests/studio-client/**', 'server/studio/**', 'server/src/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-client.yml']
+    paths: ['sdk/web/src/studio-upload.ts', 'sdk/unity/com.armap.sdk/Runtime/Core/Studio*', 'sdk/unity/CoreTests/StudioLiveTests.cs', 'tests/studio-client/**', 'server/studio/**', 'server/src/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-client.yml']
   push:
     branches: [main]
-    paths: ['sdk/web/src/studio-upload.ts', 'tests/studio-client/**', 'server/studio/**', 'server/src/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-client.yml']
+    paths: ['sdk/web/src/studio-upload.ts', 'sdk/unity/com.armap.sdk/Runtime/Core/Studio*', 'sdk/unity/CoreTests/StudioLiveTests.cs', 'tests/studio-client/**', 'server/studio/**', 'server/src/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-client.yml']
 permissions:
   contents: read
 jobs:
@@ -41,8 +41,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '26'
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
       - run: npm ci --prefix server --ignore-scripts --no-audit --no-fund
-      - name: web SDK Studio client ↔ server ↔ PostgreSQL
+      - name: web and Unity SDK Studio clients ↔ server ↔ PostgreSQL
         env:
           ARMAP_STUDIO_E2E: '1'
+          ARMAP_STUDIO_UNITY: '1'
         run: node tests/studio-client/web-client-postgres.mjs

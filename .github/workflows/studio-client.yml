@@ -1,0 +1,48 @@
+name: Studio client against the real server
+# The web SDK's Studio client (manifest, framing, outbox, HTTP) against the map server's Studio routes and the
+# PostgreSQL 16 Studio functions, in a disposable database (tests/studio-client/web-client-postgres.mjs; all
+# fixtures and grants roll back). Database setup as studio-db-foundation.yml.
+on:
+  pull_request:
+    paths: ['sdk/web/src/studio-upload.ts', 'tests/studio-client/**', 'server/studio/**', 'server/src/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-client.yml']
+  push:
+    branches: [main]
+    paths: ['sdk/web/src/studio-upload.ts', 'tests/studio-client/**', 'server/studio/**', 'server/src/**', 'server/db/**', 'server/deploy/migrate.sh', '.github/workflows/studio-client.yml']
+permissions:
+  contents: read
+jobs:
+  web-client:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: armap
+          POSTGRES_PASSWORD: studio-client-ci-only
+          POSTGRES_DB: armap
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U armap -d armap"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      PGHOST: 127.0.0.1
+      PGPORT: 5432
+      PGUSER: armap
+      PGPASSWORD: studio-client-ci-only
+      PGDATABASE: armap
+    steps:
+      - uses: actions/checkout@v7
+      - run: bash server/deploy/migrate.sh
+      - run: |
+          for f in 022_studio_foundation studio_task_operations studio_task_read studio_review_payload; do
+            psql -X -v ON_ERROR_STOP=1 -f "server/studio/db/$f.sql"
+          done
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26'
+      - run: npm ci --prefix server --ignore-scripts --no-audit --no-fund
+      - name: web SDK Studio client ↔ server ↔ PostgreSQL
+        env:
+          ARMAP_STUDIO_E2E: '1'
+        run: node tests/studio-client/web-client-postgres.mjs

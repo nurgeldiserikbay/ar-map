@@ -157,14 +157,16 @@ namespace ArMap.Sdk
         }
 
         /// <summary>
-        /// studio-upload-v1 statuses. Kept for a later try (same bytes): 401 (sign in again), 404 (route not enabled
-        /// on this server yet), 429, 5xx, redirects. Final: 400/413/422 (the capture is malformed), 403 (no right to
-        /// this task), 409 (task changed or a different capture already went in: needs a new assignment).
+        /// studio-upload-v1 statuses. Kept for a later try (same bytes): 401 (sign in again), 403 (the server also
+        /// answers 403 for an expired or unknown session, so a capture is not dropped for it; the task list tells
+        /// whether the task is still this worker's), 404 (route not enabled on this server yet), 429, 5xx, redirects.
+        /// Final: 400/413/422 (the capture is malformed), 409 (task changed or a different capture already went in:
+        /// needs a new assignment).
         /// </summary>
         public static SdkException ForStatus(int st)
         {
             if (st == 401) return Fail(SdkErrorCode.Unauthorized, true);
-            if (st == 403) return Fail(SdkErrorCode.PermissionDenied);
+            if (st == 403) return Fail(SdkErrorCode.PermissionDenied, true);
             if (st == 404) return Fail(SdkErrorCode.NotFound, true);
             if (st == 409) return Fail(SdkErrorCode.Conflict);
             if (st == 429) return Fail(SdkErrorCode.RateLimited, true);

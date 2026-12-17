@@ -74,6 +74,13 @@ struct VoMapPoint {
 uint32_t vo_landmark_slots(const Vo* vo);
 uint32_t vo_landmarks_alive(const Vo* vo);
 bool vo_landmark(const Vo* vo, uint32_t slot, VoMapPoint* out);
+// Start a new session from a prior map (tracker.ts loadPriorMap): vo_prior_begin resets (false, nothing changed: the
+// multi-scale search buffers, allocated by the first call only, cannot be allocated); each vo_prior_add makes one
+// frozen landmark (X, desc, seen used; false when kVoMaxPriorPoints are already in). The tracker then searches for
+// them from the next frame, at several image scales until the first pose.
+constexpr uint32_t kVoMaxPriorPoints = 3000;
+bool vo_prior_begin(Vo* vo);
+bool vo_prior_add(Vo* vo, const VoMapPoint& p);
 
 }  // namespace ar_map_internal
 #endif

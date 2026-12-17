@@ -150,6 +150,71 @@ namespace ArMap.Sdk.CoreTests
                 Assert.That(first.GetProperty("descriptor").GetString(), Does.Match("^[0-9a-f]{64}$"));
             }
             TestContext.WriteLine($"map draft {json.Length} bytes for {n} points");
+
+            // A second device loads that draft and finds itself in it without the marker: from another heading and
+            // 1.3× higher, its poses are in the first device's map frame.
+            Assert.That(NativeTracker.SupportsPriorMap, Is.True);
+            var prior = MapDraft.PriorFromJson(json);
+            Assert.That(prior.Count, Is.EqualTo(n));
+            for (int i = 0; i < n; i++)
+                Assert.That(prior[i].Descriptor, Is.EqualTo(MapDraft.Select(lms, new MapDraft.Options { MinSeen = 1 })[i].Descriptor));
+            using var b = new NativeTrackingSource(MarkerId, Size, W, H);
+            Assert.That(b.LoadPriorMap(prior), Is.EqualTo(n));
+            int firstPose = -1, posed = 0;
+            double worstB = 0;
+            for (int i = 0; i < 40; i++)
+            {
+                var cam = new V3(0.15 + 0.008 * i, 1.2, 0.75);
+                b.Step(9000 + i * 50, Render(cam, -0.2 + 0.005 * i, -1.0, marker: false), W, H, K);
+                var r = b.Last;
+                if (!r.HasPose)
+                {
+                    Assert.That(firstPose, Is.EqualTo(-1), $"frame {i}: lost after finding the map");
+                    Assert.That(r.State, Is.EqualTo(NativeTrackState.Initializing));
+                    continue;
+                }
+                if (firstPose < 0)
+                {
+                    firstPose = i;
+                    Assert.That(r.Source, Is.EqualTo(NativePoseSource.Reloc));
+                }
+                posed++;
+                worstB = Math.Max(worstB, (r.MapFromCamera.T - cam).Length);
+            }
+            TestContext.WriteLine($"second device: map found at frame {firstPose}, {posed}/40 posed, worst {worstB * 100:F2} cm");
+            Assert.That(firstPose, Is.InRange(0, 4));
+            Assert.That(worstB, Is.LessThan(0.03));
+        }
+
+        [Test]
+        public void PriorMapInputIsChecked()
+        {
+            const string ok = "{\"schema\":1,\"convention\":\"RH_Y_UP\",\"descriptorAlgorithm\":\"brief256-v1\",\"landmarks\":[" +
+                "{\"id\":\"a\",\"position\":[1,0,-2],\"descriptor\":\"67452301efcdab89efbeadde00000000ffffffff0100000000000080ff00ff00\",\"observations\":7}," +
+                "{\"id\":\"b\",\"position\":[0,0,0],\"descriptor\":null,\"observations\":1}]}";
+            var l = MapDraft.PriorFromJson(ok);
+            Assert.That(l.Count, Is.EqualTo(1), "landmarks without a descriptor are skipped");
+            Assert.That(l[0].X.X, Is.EqualTo(1));
+            Assert.That(l[0].X.Z, Is.EqualTo(-2));
+            Assert.That(l[0].Seen, Is.EqualTo(7));
+            Assert.That(l[0].Descriptor[0], Is.EqualTo(0x01234567u));
+            foreach (var bad in new[]
+            {
+                "not json",
+                ok.Replace("RH_Y_UP", "LH_Y_UP"),
+                ok.Replace("\"brief256-v1\"", "null"),
+                ok.Replace("[1,0,-2]", "[1,0]"),
+                ok.Replace("[1,0,-2]", "[1,0,-2000]"),
+                ok.Replace("[1,0,-2]", "[1,\"0\",-2]"),
+                ok.Replace("67452301ef", "67452301EF"),
+                ok.Replace("\"descriptor\":\"67452301efcdab89efbeadde00000000ffffffff0100000000000080ff00ff00\"", "\"descriptor\":null"),
+            })
+                Assert.Throws<SdkException>(() => MapDraft.PriorFromJson(bad), bad);
+            using var src = new NativeTrackingSource(MarkerId, Size, W, H);
+            Assert.Throws<ArgumentNullException>(() => src.LoadPriorMap(null));
+            Assert.Throws<ArgumentException>(() => src.LoadPriorMap(new System.Collections.Generic.List<MapLandmark>()));
+            var nan = new System.Collections.Generic.List<MapLandmark> { new MapLandmark(new V3(double.NaN, 0, 0), 1, true, new uint[8]) };
+            Assert.Throws<ArgumentException>(() => src.LoadPriorMap(nan), "the tracker refuses a point that is not finite");
         }
 
         /// <summary>

@@ -91,6 +91,51 @@ namespace ArMap.Sdk
             return sorted;
         }
 
+        /// <summary>
+        /// The landmarks of a map draft or a published revision body, for <see cref="NativeTracker.LoadPriorMap"/> (as
+        /// mapping.ts priorFromDraft): in file order, landmarks without a descriptor skipped. Throws
+        /// SdkException(InvalidArgument) when the JSON is malformed, the convention is not RH_Y_UP, the map has no
+        /// brief256-v1 descriptors, or a landmark breaks the draft's rules (position outside ±1000 m, bad hex).
+        /// </summary>
+        public static List<MapLandmark> PriorFromJson(string json)
+        {
+            try
+            {
+                var o = (Dictionary<string, object>)StrictJson.Parse(json);
+                if (!(o.TryGetValue("convention", out var c) && c as string == "RH_Y_UP")) throw Bad("unsupported convention");
+                if (!(o.TryGetValue("descriptorAlgorithm", out var a) && a as string == "brief256-v1"))
+                    throw Bad("map has no brief256-v1 descriptors: cannot relocalise against it");
+                var list = new List<MapLandmark>();
+                foreach (var lv in (List<object>)o["landmarks"])
+                {
+                    var l = (Dictionary<string, object>)lv;
+                    if (!l.TryGetValue("descriptor", out var dv) || dv == null) continue;
+                    var p = (List<object>)l["position"];
+                    if (p.Count != 3) throw Bad("position");
+                    var x = new double[3];
+                    for (int i = 0; i < 3; i++)
+                    {
+                        x[i] = (double)p[i];
+                        if (!(Math.Abs(x[i]) <= 1000)) throw Bad("position");
+                    }
+                    int seen = 1;
+                    if (l.TryGetValue("observations", out var ov) && ov is double od && od >= 1 && od <= 1000000 && od == Math.Floor(od)) seen = (int)od;
+                    uint[] d;
+                    try { d = DescriptorFromHex((string)dv); }
+                    catch (ArgumentException) { throw Bad("descriptor"); }
+                    list.Add(new MapLandmark(new V3(x[0], x[1], x[2]), seen, true, d));
+                }
+                if (list.Count == 0) throw Bad("no landmarks with descriptors");
+                return list;
+            }
+            catch (StrictJson.JsonException e) { throw Bad(e.Message); }
+            catch (InvalidCastException) { throw Bad("type"); }
+            catch (KeyNotFoundException) { throw Bad("missing field"); }
+            catch (NullReferenceException) { throw Bad("type"); }
+        }
+
+        private static SdkException Bad(string what) => new SdkException(SdkErrorCode.InvalidArgument, "map draft: " + what, false);
+
         /// <summary>The draft as JSON. Throws when an id is malformed or nothing is left to send (the schema needs ≥ 1 landmark).</summary>
         public static string ToJson(IReadOnlyList<MapLandmark> map, Options o)
         {

@@ -162,6 +162,7 @@ uint32_t ar_tracker_abi_version(void);
 #define AR_TRACKER_CAP_GYRO 0x4u /* ar_tracker_set_imu / ar_tracker_push_imu (gyroscope-aided prediction) */
 #define AR_TRACKER_CAP_MAP_POINTS 0x8u /* ar_tracker_map_points (sparse map read-out) */
 #define AR_TRACKER_CAP_MAP_EXPORT 0x10u /* ar_tracker_map_export (map points with brief256-v1 descriptors) */
+#define AR_TRACKER_CAP_PRIOR_MAP 0x20u /* ar_tracker_load_prior_map (find the camera in a saved map) */
 uint32_t ar_tracker_capabilities(void);
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out);
@@ -271,6 +272,34 @@ typedef struct {
 
 ar_status ar_tracker_map_export(const ar_tracker* tracker, ar_tracker_map_landmark_v1* out, uint32_t capacity,
                                 uint32_t* count);
+
+/* ---- Prior map (AR_TRACKER_CAP_PRIOR_MAP), additive to ABI 1 -------------
+
+   Starts a new session from a saved map (for example a published map
+   revision, or ar_tracker_map_export of another device), in the same records
+   as ar_tracker_map_export: position, descriptor and seen are used, flags are
+   ignored. Behaves as ar_tracker_reset, then the points become frozen map
+   points: they are never refined, moved by corrections or evicted. The
+   session's map frame is the saved map's; no marker is needed. From the next
+   push_frame the tracker searches for the map by descriptors (at several
+   image scales until the first pose) and reports AR_TRACK_INITIALIZING until
+   it finds it, then AR_POSE_RELOC. New points are added to the map as usual.
+   A marker in view before the first map pose still gives a marker pose, as
+   in an ordinary session; afterwards it is checked against the map.
+
+   count 1..AR_TRACKER_MAX_PRIOR_POINTS. AR_INVALID (nothing changes) for a
+   NULL tracker or points, count 0, or a position that is not finite or
+   outside ±1000 m. AR_RANGE (nothing changes) for count above the maximum
+   (pass the most-seen points first and cut the list) or when the search
+   buffers cannot be allocated: unlike every other call except create, the
+   first successful load allocates them (about 7 floats per pixel of the
+   configured maximum frame), and they are kept until destroy. IMU
+   configuration is kept, its samples and learnt state are cleared as by
+   reset. Proposed in issue #251; not yet agreed with the contract owner. */
+
+#define AR_TRACKER_MAX_PRIOR_POINTS 3000u
+
+ar_status ar_tracker_load_prior_map(ar_tracker* tracker, const ar_tracker_map_landmark_v1* points, uint32_t count);
 #ifdef __cplusplus
 }
 #endif

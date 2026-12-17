@@ -514,7 +514,8 @@ extern "C" {
 uint32_t ar_tracker_abi_version(void) { return AR_TRACKER_ABI_VERSION; }
 
 uint32_t ar_tracker_capabilities(void) {
-  return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS | AR_TRACKER_CAP_MAP_EXPORT;
+  return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS | AR_TRACKER_CAP_MAP_EXPORT |
+         AR_TRACKER_CAP_PRIOR_MAP;
 }
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out) {
@@ -694,6 +695,31 @@ ar_status ar_tracker_map_export(const ar_tracker* t, ar_tracker_map_landmark_v1*
     std::memcpy(o.descriptor, p.desc, sizeof o.descriptor);
   }
   *count = ar_map_internal::vo_landmarks_alive(t->vo);
+  return AR_OK;
+}
+
+static_assert(AR_TRACKER_MAX_PRIOR_POINTS == ar_map_internal::kVoMaxPriorPoints, "tracker.h states the vo capacity");
+
+ar_status ar_tracker_load_prior_map(ar_tracker* t, const ar_tracker_map_landmark_v1* pts, uint32_t count) {
+  if (!t || !pts || count == 0) return AR_INVALID;
+  for (uint32_t i = 0; i < count; i++)
+    for (int k = 0; k < 3; k++)
+      if (!std::isfinite(pts[i].position[k]) || std::fabs(pts[i].position[k]) > 1000) return AR_INVALID;
+  if (count > AR_TRACKER_MAX_PRIOR_POINTS) return AR_RANGE;
+  if (!ar_map_internal::vo_prior_begin(t->vo)) return AR_RANGE;
+  t->has_last_ts = false;
+  t->last_ts = 0;
+  t->ever_posed = false;
+  clear_imu_state(t);
+  ar_map_internal::VoMapPoint p;
+  for (uint32_t i = 0; i < count; i++) {
+    std::memcpy(p.X, pts[i].position, sizeof p.X);
+    p.seen = pts[i].seen > static_cast<uint32_t>(std::numeric_limits<int32_t>::max()) ? std::numeric_limits<int32_t>::max()
+                                                                                      : static_cast<int32_t>(pts[i].seen);
+    p.anchored = true;
+    std::memcpy(p.desc, pts[i].descriptor, sizeof p.desc);
+    ar_map_internal::vo_prior_add(t->vo, p);
+  }
   return AR_OK;
 }
 

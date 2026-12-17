@@ -149,8 +149,8 @@ const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
 void lifecycle() {
   check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
   check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS |
-                                      AR_TRACKER_CAP_MAP_EXPORT),
-        "capabilities: marker pose + visual odometry + gyroscope + map points + map export");
+                                      AR_TRACKER_CAP_MAP_EXPORT | AR_TRACKER_CAP_PRIOR_MAP),
+        "capabilities: marker pose + visual odometry + gyroscope + map points + map export + prior map");
   ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
   auto c = config();
   check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");
@@ -540,6 +540,8 @@ void map_export(ar_tracker* t) {
   check(ar_tracker_map_export(t, nullptr, 0, &keep) == AR_OK && keep == n, "map export: count only");
 }
 
+std::vector<ar_tracker_map_landmark_v1> g_saved_map;  // the floor walk's map, for the prior-map test
+
 void visual_odometry() {
   auto c = config();
   ar_tracker* t = nullptr;
@@ -584,6 +586,10 @@ void visual_odometry() {
   check(allocs == 0, "vo: push_frame allocated memory");
   map_points(t);
   map_export(t);
+  uint32_t nsave = 0;
+  check(ar_tracker_map_export(t, nullptr, 0, &nsave) == AR_OK, "save map: count");
+  g_saved_map.resize(nsave);
+  check(ar_tracker_map_export(t, g_saved_map.data(), nsave, &nsave) == AR_OK, "save map");
   // Reset forgets the map: no pose until the marker is seen again.
   check(ar_tracker_reset(t) == AR_OK, "vo reset");
   Frame fr(1);
@@ -591,6 +597,100 @@ void visual_odometry() {
   check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK && r.pose_valid == 0 && r.state == AR_TRACK_INITIALIZING, "vo: reset forgets the map");
   uint32_t left = 1;
   check(ar_tracker_map_points(t, nullptr, 0, &left) == AR_OK && left == 0, "map points: reset empties the map");
+  ar_tracker_destroy(t);
+}
+
+// A second device: a new handle loads the saved map of the floor walk and finds itself in it without the marker,
+// from another position, heading and height. From 1.7× farther the map's descriptors are seen 1.7× smaller: found
+// only thanks to the multi-scale search (today: without it no pose at 1.7 and 2.0×, found at frame 0 with it).
+struct PriorRun {
+  int first_pose = -1;
+  double worst = 0;
+  int posed = 0;
+};
+
+PriorRun prior_walk(const std::vector<ar_tracker_map_landmark_v1>& map, double height, double yaw0, ar_tracker** keep = nullptr) {
+  auto c = config();
+  ar_tracker* t = nullptr;
+  check(ar_tracker_create(&c, &t) == AR_OK, "prior: create");
+  check(ar_tracker_load_prior_map(t, map.data(), static_cast<uint32_t>(map.size())) == AR_OK, "prior: load");
+  PriorRun run;
+  auto r = result();
+  for (int i = 0; i < 40; i++) {
+    Cam cam{{0.25 + 0.004 * i, height, 0.72 - 0.002 * i}, yaw0 + 0.004 * i, -0.95};
+    Frame fr(5000 + 50000LL * i);
+    render_floor(cam, 300, 160, 120, fr);
+    check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK, "prior: frame");
+    if (!r.pose_valid) {
+      check(run.first_pose < 0 && r.state == AR_TRACK_INITIALIZING, "prior: initializing until the map is found");
+      continue;
+    }
+    if (run.first_pose < 0) {
+      run.first_pose = i;
+      check(r.source == AR_POSE_RELOC && r.marker_used == 0, "prior: first pose from the map");
+    }
+    run.posed++;
+    run.worst = std::fmax(run.worst, dist(r.map_from_camera.t, cam.pos));
+  }
+  if (keep) *keep = t;
+  else ar_tracker_destroy(t);
+  return run;
+}
+
+void prior_map() {
+  check(ar_tracker_capabilities() & AR_TRACKER_CAP_PRIOR_MAP, "prior: capability");
+  const auto& map = g_saved_map;
+  check(map.size() > 50, "prior: saved map");
+  ar_tracker* t = nullptr;
+  const PriorRun same = prior_walk(map, 1.0, 0.3, &t);
+  const PriorRun far = prior_walk(map, 1.7, -0.25);
+  std::cout << "tracker: prior map " << map.size() << " points; same height: first pose at frame " << same.first_pose << ", "
+            << same.posed << "/40 posed, worst " << same.worst * 100 << " cm; 1.7x farther: frame " << far.first_pose << ", "
+            << far.posed << "/40, worst " << far.worst * 100 << " cm\n";
+  check(same.first_pose >= 0 && same.first_pose <= 2 && same.posed >= 38, "prior: found at once from another heading");
+  check(same.worst < 0.03, "prior: position in the saved map's frame");
+  check(far.first_pose >= 0 && far.first_pose <= 6 && far.posed >= 34, "prior: found from farther away (scales)");
+  check(far.worst < 0.04, "prior: position from farther away");
+  // The loaded points are frozen: they come first in the export, bit-identical, after the whole walk.
+  uint32_t n = 0;
+  check(ar_tracker_map_export(t, nullptr, 0, &n) == AR_OK && n >= map.size(), "prior: map kept");
+  std::vector<ar_tracker_map_landmark_v1> now(n);
+  check(ar_tracker_map_export(t, now.data(), n, &n) == AR_OK, "prior: export");
+  bool frozen = true;
+  for (size_t i = 0; i < map.size(); i++)
+    frozen = frozen && std::memcmp(now[i].position, map[i].position, sizeof map[i].position) == 0 &&
+             std::memcmp(now[i].descriptor, map[i].descriptor, sizeof map[i].descriptor) == 0;
+  check(frozen, "prior: loaded points never move");
+  // Refusals change nothing (the session keeps its pose and map).
+  auto bad = map;
+  bad[3].position[1] = std::nan("");
+  check(ar_tracker_load_prior_map(t, bad.data(), static_cast<uint32_t>(bad.size())) == AR_INVALID, "prior: NaN refused");
+  bad = map;
+  bad[0].position[0] = 1000.5;
+  check(ar_tracker_load_prior_map(t, bad.data(), static_cast<uint32_t>(bad.size())) == AR_INVALID, "prior: far point refused");
+  check(ar_tracker_load_prior_map(t, map.data(), 0) == AR_INVALID, "prior: empty refused");
+  check(ar_tracker_load_prior_map(t, nullptr, 3) == AR_INVALID, "prior: null points refused");
+  check(ar_tracker_load_prior_map(nullptr, map.data(), 3) == AR_INVALID, "prior: null tracker refused");
+  std::vector<ar_tracker_map_landmark_v1> big(AR_TRACKER_MAX_PRIOR_POINTS + 1, map[0]);
+  check(ar_tracker_load_prior_map(t, big.data(), static_cast<uint32_t>(big.size())) == AR_RANGE, "prior: too many refused");
+  uint32_t after = 0;
+  check(ar_tracker_map_export(t, nullptr, 0, &after) == AR_OK && after == n, "prior: refusals keep the map");
+  // A map of unrelated points (descriptors that match nothing) never gives a pose.
+  auto noise = map;
+  for (size_t i = 0; i < noise.size(); i++)
+    for (int k = 0; k < 8; k++) noise[i].descriptor[k] = 0x9e3779b9u * static_cast<uint32_t>(i * 8 + k + 1);
+  check(ar_tracker_load_prior_map(t, noise.data(), static_cast<uint32_t>(noise.size())) == AR_OK, "prior: load unrelated");
+  auto r = result();
+  int wrong = 0;
+  for (int i = 0; i < 10; i++) {
+    Frame fr(1000 + 50000LL * i);
+    render_floor(Cam{{0.3, 1.0, 0.7}, 0.1, -0.95}, 300, 160, 120, fr);
+    check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK, "prior: unrelated frame");
+    if (r.pose_valid) wrong++;
+  }
+  check(wrong == 0, "prior: an unrelated map gives no pose");
+  // reset forgets the prior map.
+  check(ar_tracker_reset(t) == AR_OK && ar_tracker_map_export(t, nullptr, 0, &after) == AR_OK && after == 0, "prior: reset");
   ar_tracker_destroy(t);
 }
 
@@ -832,6 +932,7 @@ int main() {
   physical_corner_order();
   no_allocation();
   visual_odometry();
+  prior_map();
   imu_api();
   gyro_turn();
   std::cout << "tracker: ok\n";

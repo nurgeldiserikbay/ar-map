@@ -22,6 +22,7 @@ constexpr int kKltRadius = 4;
 constexpr int kTplRadius = 5;            // AffineTemplate default
 constexpr uint32_t kMaxTracks = 160;
 constexpr uint32_t kMaxLandmarks = 3000;
+static_assert(kMaxLandmarks == kVoMaxPriorPoints, "vo.h states the prior map capacity");
 constexpr double kCellFrac = 1.0 / 13;
 constexpr uint32_t kMinInliers = 20;
 constexpr uint32_t kLimitedInliers = 8;
@@ -57,6 +58,14 @@ constexpr uint32_t kRelocMaxCorners = 300;
 constexpr int kRelocMaxDist = 70;
 constexpr double kRelocRatio = 0.85;
 constexpr uint32_t kRelocMaxIterations = 400;
+// Finding a loaded prior map before the session's first pose (tracker.ts priorRelocScales): the map's descriptors
+// were taken from wherever its device stood, and BRIEF does not survive a 1.5× change of scale, so the query corners
+// come from five image scales (s > 1 shrinks the image, s < 1 enlarges it), at most 200 per extra scale.
+constexpr double kPriorScales[] = {0.64, 0.8, 1, 1.25, 1.56};
+constexpr uint32_t kPriorScaleCount = sizeof kPriorScales / sizeof kPriorScales[0];
+constexpr uint32_t kRelocMaxScaledCorners = 200;
+constexpr uint32_t kRelocMaxQuery = kRelocMaxCorners + (kPriorScaleCount - 1) * kRelocMaxScaledCorners;
+constexpr int64_t kPriorCreatedUs = -(int64_t{1} << 60);  // older than any frame, without overflow in differences
 // Markerless loop closure (tracker.ts tryLoop / applyCorrection; plane-rectified descriptors not ported).
 constexpr uint32_t kMaxKeyframes = 600;
 constexpr uint32_t kLoopEvery = 4;
@@ -102,6 +111,7 @@ struct Landmark {
   double pl_u[3], pl_v[3], pl_n[3], pl_s;
   uint32_t pl_desc[kDescWords];
   bool alive, anchored;
+  bool prior;  // loaded from a prior map: frozen (never refined, moved or evicted)
 };
 
 // Mapping keyframe: a frame that created landmarks, with its pose and the odometer then (pose-graph node).
@@ -430,6 +440,13 @@ struct Vo {
   uint8_t* r_inl;
   uint32_t lost_frames;
   Rng rng;
+  // Prior map (vo_load_prior): loaded, and whether the session has had a pose since. The scaled-image buffers for
+  // the multi-scale search are allocated by the first load (sized for the configured maximum frame).
+  bool prior_loaded, ever_posed;
+  float *s_img, *s_blur, *s_tmp;
+  void* s_corner_scratch;
+  double* s_corner_out;
+  uint32_t s_corner_cap;
 
   // Motion and session state.
   bool initialized;
@@ -507,7 +524,7 @@ int32_t alloc_landmark(Vo* v) {
   for (uint32_t i = 0; i < v->n_lm_used; i++) {
     const Landmark& l = v->lms[i];
     if (!l.alive) return static_cast<int32_t>(i);
-    if (l.uses > 0) continue;
+    if (l.uses > 0 || l.prior) continue;
     if (best < 0) {
       best = static_cast<int32_t>(i);
       continue;
@@ -773,7 +790,7 @@ uint32_t drop_drifting(Vo* v) {
 // angle. Points made with the marker in view only change while it is in view.
 void refine_landmark(Vo* v, const double* K, const Track& t, const double* T, bool marker_visible) {
   Landmark& l = v->lms[t.lm];
-  if (l.anchored && !marker_visible) return;
+  if (l.prior || (l.anchored && !marker_visible)) return;
   double u, q, z;
   if (!project(K, T, l.X, 1e-6, &u, &q, &z) || std::hypot(u - t.x, q - t.y) > kReprojPx) return;
   add_ray(l, K, T, t.x, t.y);
@@ -902,6 +919,22 @@ const float* blurred_level0(Vo* v, const VoFrame& f) {
   return v->blurred;
 }
 
+// image.ts sample: bilinear, clamped (the last row and column at w − 1.001).
+float sample_bilinear(const float* g, int w, int h, double x, double y) {
+  const double xc = x < 0 ? 0 : x > w - 1.001 ? w - 1.001 : x;
+  const double yc = y < 0 ? 0 : y > h - 1.001 ? h - 1.001 : y;
+  const int x0 = static_cast<int>(xc), y0 = static_cast<int>(yc);
+  const double ax = xc - x0, ay = yc - y0;
+  const size_t i = static_cast<size_t>(y0) * w + x0;
+  return static_cast<float>((1 - ay) * ((1 - ax) * g[i] + ax * g[i + 1]) + ay * ((1 - ax) * g[i + w] + ax * g[i + w + 1]));
+}
+
+// image.ts resize: the image scaled by 1/s (sw × sh = round(w / s) × round(h / s)).
+void resize_image(const float* g, int w, int h, double s, float* out, int sw, int sh) {
+  for (int y = 0; y < sh; y++)
+    for (int x = 0; x < sw; x++) out[static_cast<size_t>(y) * sw + x] = sample_bilinear(g, w, h, (x + 0.5) * s - 0.5, (y + 0.5) * s - 0.5);
+}
+
 // tracker.ts relocalize: corners of this frame described with brief256-v1, matched against every map point, P3P +
 // RANSAC; the inlier matches become the new (mapped) tracks.
 bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
@@ -913,13 +946,38 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
   if (corners_detect(g, w, h, opts, nullptr, v->corner_cap, v->corner_out, &nc, v->corner_scratch) != AR_OK) return false;
   const float* bl = blurred_level0(v, f);
   uint32_t nq = 0;
-  for (uint32_t i = 0; i < nc && nq < kRelocMaxCorners; i++) {
-    const double x = v->corner_out[3 * i], y = v->corner_out[3 * i + 1];
-    if (!can_describe(w, h, x, y)) continue;
-    describe(bl, w, h, x, y, v->q_desc + kDescWords * nq);
-    v->q_xy[2 * nq] = x;
-    v->q_xy[2 * nq + 1] = y;
-    nq++;
+  const bool scales = v->prior_loaded && !v->ever_posed && v->s_img;
+  for (uint32_t si = 0; si < (scales ? kPriorScaleCount : 1); si++) {
+    const double s = scales ? kPriorScales[si] : 1;
+    if (s == 1) {
+      for (uint32_t i = 0; i < nc && nq < kRelocMaxQuery; i++) {
+        const double x = v->corner_out[3 * i], y = v->corner_out[3 * i + 1];
+        if (!can_describe(w, h, x, y)) continue;
+        describe(bl, w, h, x, y, v->q_desc + kDescWords * nq);
+        v->q_xy[2 * nq] = x;
+        v->q_xy[2 * nq + 1] = y;
+        nq++;
+      }
+      continue;
+    }
+    // image.ts resize: bilinear, 1/s the size; corners and descriptors there, positions mapped back.
+    const int sw = static_cast<int>(std::floor(w / s + 0.5)), sh = static_cast<int>(std::floor(h / s + 0.5));
+    resize_image(g, w, h, s, v->s_img, sw, sh);
+    const double sopts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxScaledCorners};
+    uint32_t ns = 0;
+    if (corners_detect(v->s_img, sw, sh, sopts, nullptr, v->s_corner_cap, v->s_corner_out, &ns, v->s_corner_scratch) != AR_OK)
+      continue;
+    blur121x2(v->s_img, sw, sh, v->s_blur, v->s_tmp);
+    for (uint32_t i = 0; i < ns && nq < kRelocMaxQuery; i++) {
+      const double px = v->s_corner_out[3 * i], py = v->s_corner_out[3 * i + 1];
+      if (!can_describe(sw, sh, px, py)) continue;
+      const double x = (px + 0.5) * s - 0.5, y = (py + 0.5) * s - 0.5;
+      if (x < 2 || y < 2 || x > w - 3 || y > h - 3) continue;
+      describe(v->s_blur, sw, sh, px, py, v->q_desc + kDescWords * nq);
+      v->q_xy[2 * nq] = x;
+      v->q_xy[2 * nq + 1] = y;
+      nq++;
+    }
   }
   if (nq < kMinInliers) return false;
   uint32_t nt = 0;
@@ -1183,7 +1241,7 @@ void apply_correction(Vo* v, const Keyframe& base, const double* Tcur, const dou
   const double* Dcur = corr + 12 * n;
   for (uint32_t i = 0; i < v->n_lm_used; i++) {
     Landmark& l = v->lms[i];
-    if (!l.alive || l.created_us <= base_us) continue;
+    if (!l.alive || l.prior || l.created_us <= base_us) continue;
     const double* D = (first_id >= 0 && l.kf >= first_id && l.kf < first_id + n_win) ? corr + 12 * (1 + (l.kf - first_id)) : Dcur;
     double X[3];
     rt_apply(D, l.X, X);
@@ -1271,7 +1329,7 @@ bool try_loop(Vo* v, const VoFrame& f, const double* T, double* Tout) {
   double kf_odo = INFINITY, depth = 0;
   for (uint32_t i = 0; i < v->n_lm_used; i++) {
     const Landmark& l = v->lms[i];
-    if (!l.alive || l.uses > 0 || f.ts_us - l.created_us < kLoopMinAgeUs) continue;
+    if (!l.alive || l.prior || l.uses > 0 || f.ts_us - l.created_us < kLoopMinAgeUs) continue;
     const Keyframe* k = keyframe(v, l.kf);
     if (!k) continue;
     const double d[3] = {l.X[0] - C[0], l.X[1] - C[1], l.X[2] - C[2]};
@@ -1584,18 +1642,18 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->pidx = static_cast<int32_t*>(std::calloc(nc, sizeof(int32_t)));
   v->blurred = static_cast<float*>(std::calloc(px + 1, sizeof(float)));
   v->blur_tmp = static_cast<float*>(std::calloc(px + 1, sizeof(float)));
-  v->q_desc = static_cast<uint32_t*>(std::calloc(static_cast<size_t>(kDescWords) * kRelocMaxCorners, sizeof(uint32_t)));
-  v->q_xy = static_cast<double*>(std::calloc(2 * kRelocMaxCorners, sizeof(double)));
+  v->q_desc = static_cast<uint32_t*>(std::calloc(static_cast<size_t>(kDescWords) * kRelocMaxQuery, sizeof(uint32_t)));
+  v->q_xy = static_cast<double*>(std::calloc(2 * kRelocMaxQuery, sizeof(double)));
   v->t_desc = static_cast<uint32_t*>(std::calloc(static_cast<size_t>(kDescWords) * kMaxLandmarks, sizeof(uint32_t)));
   v->t_ids = static_cast<int32_t*>(std::calloc(kMaxLandmarks, sizeof(int32_t)));
-  v->match_scratch = static_cast<int32_t*>(std::calloc(3 * kRelocMaxCorners + 2 * kMaxLandmarks, sizeof(int32_t)));
-  v->matches = static_cast<DescMatch*>(std::calloc(kRelocMaxCorners, sizeof(DescMatch)));
-  v->r_X = static_cast<double*>(std::calloc(3 * kRelocMaxCorners, sizeof(double)));
-  v->r_p = static_cast<double*>(std::calloc(2 * kRelocMaxCorners, sizeof(double)));
-  v->r_w = static_cast<double*>(std::calloc(kRelocMaxCorners, sizeof(double)));
-  v->r_depth = static_cast<double*>(std::calloc(kRelocMaxCorners, sizeof(double)));
-  v->r_bear = static_cast<double*>(std::calloc(3 * kRelocMaxCorners, sizeof(double)));
-  v->r_inl = static_cast<uint8_t*>(std::calloc(kRelocMaxCorners, 1));
+  v->match_scratch = static_cast<int32_t*>(std::calloc(3 * kRelocMaxQuery + 2 * kMaxLandmarks, sizeof(int32_t)));
+  v->matches = static_cast<DescMatch*>(std::calloc(kRelocMaxQuery, sizeof(DescMatch)));
+  v->r_X = static_cast<double*>(std::calloc(3 * kRelocMaxQuery, sizeof(double)));
+  v->r_p = static_cast<double*>(std::calloc(2 * kRelocMaxQuery, sizeof(double)));
+  v->r_w = static_cast<double*>(std::calloc(kRelocMaxQuery, sizeof(double)));
+  v->r_depth = static_cast<double*>(std::calloc(kRelocMaxQuery, sizeof(double)));
+  v->r_bear = static_cast<double*>(std::calloc(3 * kRelocMaxQuery, sizeof(double)));
+  v->r_inl = static_cast<uint8_t*>(std::calloc(kRelocMaxQuery, 1));
   v->ba = static_cast<BaFrame*>(std::calloc(kBaWindow, sizeof(BaFrame)));
   v->ba_poses = static_cast<double*>(std::calloc(12 * kBaWindow, sizeof(double)));
   v->ba_pose_fixed = static_cast<uint8_t*>(std::calloc(kBaWindow, 1));
@@ -1680,6 +1738,11 @@ void vo_destroy(Vo* v) {
   std::free(v->grid_mark);
   std::free(v->grid_head);
   std::free(v->grid_next);
+  std::free(v->s_img);
+  std::free(v->s_blur);
+  std::free(v->s_tmp);
+  std::free(v->s_corner_scratch);
+  std::free(v->s_corner_out);
   std::free(v);
 }
 
@@ -1728,6 +1791,57 @@ void vo_reset(Vo* v) {
   v->last_loop_us = 0;
   v->has_loop = false;
   v->loop_tick = 0;
+  v->prior_loaded = false;
+  v->ever_posed = false;
+}
+
+bool vo_prior_begin(Vo* v) {
+  if (!v->s_img) {
+    // Largest scaled image: 1 / min scale of the configured maximum frame (rounded up, plus a row and column).
+    const double up = 1 / kPriorScales[0];
+    const uint32_t mw = static_cast<uint32_t>(std::ceil(v->max_w * up)) + 1, mh = static_cast<uint32_t>(std::ceil(v->max_h * up)) + 1;
+    const size_t px = static_cast<size_t>(mw) * mh + 1;
+    const uint32_t cap = corner_cells(mw, mh);
+    float* img = static_cast<float*>(std::calloc(px, sizeof(float)));
+    float* blur = static_cast<float*>(std::calloc(px, sizeof(float)));
+    float* tmp = static_cast<float*>(std::calloc(px, sizeof(float)));
+    void* scratch = std::calloc(1, corners_scratch_bytes(static_cast<int32_t>(mw), static_cast<int32_t>(mh), 10));
+    double* out = static_cast<double*>(std::calloc(3 * static_cast<size_t>(cap), sizeof(double)));
+    if (!img || !blur || !tmp || !scratch || !out) {
+      std::free(img);
+      std::free(blur);
+      std::free(tmp);
+      std::free(scratch);
+      std::free(out);
+      return false;
+    }
+    v->s_img = img;
+    v->s_blur = blur;
+    v->s_tmp = tmp;
+    v->s_corner_scratch = scratch;
+    v->s_corner_out = out;
+    v->s_corner_cap = cap;
+  }
+  vo_reset(v);
+  return true;
+}
+
+bool vo_prior_add(Vo* v, const VoMapPoint& p) {
+  if (v->n_lm_used >= kMaxLandmarks) return false;
+  Landmark& l = v->lms[v->n_lm_used++];
+  std::memcpy(l.X, p.X, sizeof l.X);
+  std::memcpy(l.desc, p.desc, sizeof l.desc);
+  l.seen = p.seen;
+  l.created_us = l.last_seen_us = kPriorCreatedUs;
+  l.kf = -1;
+  l.anchored = true;
+  l.prior = true;
+  l.alive = true;
+  v->n_lm_alive++;
+  // The session starts from the map: no marker needed, the next frames search for it (relocalisation).
+  v->initialized = true;
+  v->prior_loaded = true;
+  return true;
 }
 
 void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
@@ -2079,6 +2193,7 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
   }
 
   if (posed) {
+    v->ever_posed = true;
     if (v->has_last && !gap) {
       std::memcpy(v->prevT, v->lastT, sizeof v->prevT);
       v->prev_us = v->last_us;

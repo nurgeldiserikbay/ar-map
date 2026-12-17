@@ -223,10 +223,28 @@ namespace ArMap.Sdk
             return VoSource.Sample(captureMonotonicMs, state, r.HasPose, Consistency.Unverified);
         }
 
+        /// <summary>
+        /// Start again inside a saved map (<see cref="NativeTracker.LoadPriorMap"/>, e.g. from
+        /// <see cref="MapDraft.PriorFromJson"/>): poses are then in that map's frame, so content placed in it by another
+        /// device appears in the same place. Like <see cref="Reset"/>, the next pose opens a new epoch. Returns the
+        /// number of points loaded.
+        /// </summary>
+        public int LoadPriorMap(IReadOnlyList<MapLandmark> points)
+        {
+            int n = Tracker.LoadPriorMap(points);
+            ClearSession();
+            return n;
+        }
+
         /// <summary>Forget the map; the next pose opens a new epoch.</summary>
         public void Reset()
         {
             Tracker.Reset();
+            ClearSession();
+        }
+
+        private void ClearSession()
+        {
             Last = default;
             LastMarkers = Array.Empty<ArucoMarker>();
             _lastUs = long.MinValue;

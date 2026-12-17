@@ -53,6 +53,8 @@ namespace ArMap.Sdk
         public const uint CapGyro = 0x4;
         public const uint CapMapPoints = 0x8;
         public const uint CapMapExport = 0x10;
+        public const uint CapPriorMap = 0x20;
+        public const int MaxPriorPoints = 3000;
         public const uint PointAnchored = 0x1;
         public const uint PixelGray8 = 1;
         public const int StatusOk = 0, StatusInvalid = 1, StatusRange = 2;
@@ -156,6 +158,7 @@ namespace ArMap.Sdk
         [DllImport(Library, EntryPoint = "ar_tracker_set_imu")] public static extern int ar_tracker_set_imu(TrackerHandle tracker, ref ImuConfig config);
         [DllImport(Library, EntryPoint = "ar_tracker_push_imu")] public static extern int ar_tracker_push_imu(TrackerHandle tracker, ref ImuBatch batch);
         [DllImport(Library, EntryPoint = "ar_tracker_map_export")] public static extern int ar_tracker_map_export(TrackerHandle tracker, IntPtr landmarks, uint capacity, out uint count);
+        [DllImport(Library, EntryPoint = "ar_tracker_load_prior_map")] public static extern int ar_tracker_load_prior_map(TrackerHandle tracker, MapLandmark[] points, uint count);
         [DllImport(Library, EntryPoint = "ar_tracker_map_points")] public static extern int ar_tracker_map_points(TrackerHandle tracker, IntPtr points, uint capacity, out uint count);
 
         private static readonly (Type type, int size, (string field, int offset)[] fields)[] Expected =
@@ -507,6 +510,46 @@ namespace ArMap.Sdk
         }
 
         private NativeTrackerAbi.MapLandmark[] _landmarks;
+
+        /// <summary>Whether the loaded library can start a session from a saved map (<see cref="LoadPriorMap"/>).</summary>
+        public static bool SupportsPriorMap
+        {
+            get
+            {
+                try { return (NativeTrackerAbi.ar_tracker_capabilities() & NativeTrackerAbi.CapPriorMap) != 0; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
+        }
+
+        /// <summary>
+        /// A new session in a saved map (a published map or another device's <see cref="MapExport"/>): as
+        /// <see cref="Reset"/>, then the points are frozen in the tracker, which searches for them from the next frame
+        /// (Initializing until found, then poses in the saved map's frame; no marker needed). At most
+        /// <see cref="NativeTrackerAbi.MaxPriorPoints"/> points: pass the most-seen first (<see cref="MapDraft.Select"/>
+        /// order) and the rest is cut here. The first load allocates the search buffers once.
+        /// </summary>
+        public int LoadPriorMap(IReadOnlyList<MapLandmark> points)
+        {
+            if (_handle.IsClosed) throw new ObjectDisposedException(nameof(NativeTracker));
+            if (points == null) throw new ArgumentNullException(nameof(points));
+            int n = Math.Min(points.Count, NativeTrackerAbi.MaxPriorPoints);
+            if (n == 0) throw new ArgumentException("the map has no points", nameof(points));
+            var a = new NativeTrackerAbi.MapLandmark[n];
+            for (int i = 0; i < n; i++)
+            {
+                var p = points[i];
+                var d = p.Descriptor;
+                a[i] = new NativeTrackerAbi.MapLandmark
+                {
+                    X = p.X.X, Y = p.X.Y, Z = p.X.Z, Seen = (uint)Math.Max(0, p.Seen), Flags = p.Anchored ? NativeTrackerAbi.PointAnchored : 0,
+                    D0 = d[0], D1 = d[1], D2 = d[2], D3 = d[3], D4 = d[4], D5 = d[5], D6 = d[6], D7 = d[7],
+                };
+            }
+            int s = NativeTrackerAbi.ar_tracker_load_prior_map(_handle, a, (uint)n);
+            if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_load_prior_map");
+            return n;
+        }
 
         /// <summary>Back to Initializing; a new pose epoch: poses from before are not comparable with later ones.</summary>
         public void Reset()

@@ -70,8 +70,11 @@ jobs:
           df -h /
       # Gradle sometimes cannot resolve the Android Gradle plugin from Google's repository (seen 3 times on
       # 2026-12-16, always passing on the next try): one more attempt, then the APK check below decides.
+      # On 2026-12-17 a first attempt hung for an hour and the job hit its time limit: an attempt normally takes
+      # ~12 min, so it is stopped after 30, and the retry waits until Google's repository answers.
       - id: build1
         continue-on-error: true
+        timeout-minutes: 30
         uses: game-ci/unity-builder@v4.8.2 # v6 uses game-ci/cli, whose activation fails Personal .ulf licences (see unity.yml)
         if: steps.lic.outputs.ok == 'true'
         with:
@@ -83,7 +86,17 @@ jobs:
           androidExportType: androidPackage
           versioning: None
           allowDirtyBuild: true # the native .so and its metas were just added to the package
+      - name: Wait for Google's Maven repository
+        if: steps.lic.outputs.ok == 'true' && steps.build1.outcome == 'failure'
+        run: |
+          POM=https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/9.1.1/gradle-9.1.1.pom
+          for i in $(seq 1 10); do
+            if curl -fsS -o /dev/null --max-time 20 "$POM"; then echo "reachable (try $i)"; exit 0; fi
+            echo "not reachable (try $i), waiting 30 s"; sleep 30
+          done
+          echo "::warning::dl.google.com did not answer; building anyway"
       - name: Build again after a failed first attempt
+        timeout-minutes: 30
         if: steps.lic.outputs.ok == 'true' && steps.build1.outcome == 'failure'
         uses: game-ci/unity-builder@v4.8.2
         with:

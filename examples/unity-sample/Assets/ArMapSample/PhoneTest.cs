@@ -279,6 +279,14 @@ namespace ArMapSample
                     _arMarker.Roll.RollDeg, _arMarker.Roll.Locked ? (_arMarker.Roll.Corrected ? " (исправлен по метке)" : " (проверен по метке)") : "", _arMarker.LastDetectMs);
             if (_arRef.ReferenceFrozen) s.Append("\nВНИМАНИЕ: положение от ARCore не меняется, сравнения не будет");
             var r = _arRef.Last;
+            if (_capturing)
+            {
+                var cs = new StringBuilder();
+                UpdateCapture(r, cs);
+                s.Append('\n').Append(cs.ToString().TrimEnd('\n'));
+            }
+            if (_priorMode && !r.HasPose && r.State == NativeTrackState.Initializing)
+                s.Append("\n>> Ищу себя по сохранённой карте: медленно осмотрите места, которые снимали");
             s.Append("\nнаш трекер: ").Append(State(r.State)).Append(", ").Append(Source(r.Source));
             s.AppendFormat("\nкадр {0}×{1}, {2:F1} мс, {3:F0} кадр/с", _arRef.ImageWidth, _arRef.ImageHeight, _arRef.LastStepMs, _fps);
             var c = _arRef;
@@ -302,6 +310,7 @@ namespace ArMapSample
             else if (_arRoom != null) s.AppendFormat("\nточек ARCore для комнаты: {0}", _arRoom.Points.Count);
             if (_arRef.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_arRef.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_arRef.RecordingPath);
+            if (_captureMessage != null) s.Append('\n').Append(_captureMessage);
             if (_share.Status != null) s.Append('\n').Append(_share.Status);
             _status = s.ToString();
         }
@@ -379,6 +388,16 @@ namespace ArMapSample
             return files;
         }
 
+        /// <summary>The tracker in use: ours on the plain camera, or ours on ARCore's images («Сравнить с ARCore»).</summary>
+        private NativeTrackingSource ActiveSource => _arMode ? _arRef?.Source : _cam?.Source;
+        private object ActiveGate => _arMode ? _arRef.SourceGate : _cam.SourceGate;
+
+        private void ExportMap()
+        {
+            lock (ActiveGate) ActiveSource.Tracker.MapExport(_exportBuf);
+            _capture.SetMap(_exportBuf);
+        }
+
         private void UpdateCapture(NativeTrackerResult r, StringBuilder s)
         {
             if (r.TimestampUs != _lastObservedUs)
@@ -389,8 +408,7 @@ namespace ArMapSample
             if ((_mapExportT -= Time.unscaledDeltaTime) <= 0)
             {
                 _mapExportT = 1f;
-                lock (_cam.SourceGate) _cam.Source.Tracker.MapExport(_exportBuf);
-                _capture.SetMap(_exportBuf);
+                ExportMap();
             }
             var q = _capture.Quality();
             s.AppendFormat("СЪЁМКА КОМНАТЫ: {0:F0} с, обзор {1:P0}, точек {2}, путь {3:F1} м, с позой {4:P0}\n",
@@ -423,7 +441,8 @@ namespace ArMapSample
 
         private void StartCapture()
         {
-            _cam.ResetTracking();
+            if (_arMode) ResetArCore();
+            else _cam.ResetTracking();
             _advisor.Reset();
             _capture.Clear();
             _lastObservedUs = long.MinValue;
@@ -435,8 +454,7 @@ namespace ArMapSample
 
         private void SaveCapture()
         {
-            lock (_cam.SourceGate) _cam.Source.Tracker.MapExport(_exportBuf);
-            _capture.SetMap(_exportBuf);
+            ExportMap();
             try
             {
                 // Only map points with descriptors: no camera images leave the tracker.
@@ -446,6 +464,8 @@ namespace ArMapSample
                 string path = Path.Combine(MapsDir, "armap-map-" + stamp + ".json");
                 File.WriteAllText(path, json);
                 _captureMessage = $"Карта сохранена на телефоне ({json.Length / 1024} КБ, без фото): {Path.GetFileName(path)}";
+                if (_arMode && _arRef.FitKnown)
+                    _captureMessage += $"\nво время съёмки расхождение с ARCore в среднем {_arRef.FitRmsM * 100:F1} см, масштаб {_arRef.FitScale:F3}";
                 _capturing = false;
             }
             catch (System.Exception e) { _captureMessage = "Не удалось сохранить карту: " + e.Message; }
@@ -459,7 +479,13 @@ namespace ArMapSample
             {
                 var prior = MapDraft.PriorFromJson(File.ReadAllText(maps[0]));
                 int n;
-                lock (_cam.SourceGate) n = _cam.Source.LoadPriorMap(prior);
+                lock (ActiveGate)
+                {
+                    n = ActiveSource.LoadPriorMap(prior);
+                    // The map frame changes: compare with ARCore afresh (shows how well the saved map was found).
+                    if (_arMode) _arRef.Comparison.Clear();
+                }
+                if (_arMode) _world.gameObject.SetActive(false);  // the fit snapshot refreshes with the next frame
                 _advisor.Reset();
                 _capturing = false;
                 _priorMode = true;
@@ -484,6 +510,23 @@ namespace ArMapSample
             NativePoseSource.Reloc => "нашёл себя заново",
             _ => "нет позы",
         };
+
+        private void ResetArCore()
+        {
+            _arRef.ResetTracking();
+            if (_arRoom != null) _arRoom.Clear();
+            _world.gameObject.SetActive(false);
+        }
+
+        /// <summary>Room capture row: start / save, and find yourself in the last saved map.</summary>
+        private void CaptureButtons(float u, float y, float bh)
+        {
+            if (ActiveSource == null) return;
+            float y3 = y - 3 * (bh + u), hw = (Screen.width - 3 * u) / 2;
+            if (!_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Съёмка комнаты", _button)) StartCapture();
+            if (_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Сохранить карту", _button)) SaveCapture();
+            if (NativeTracker.SupportsPriorMap && GUI.Button(new Rect(2 * u + hw, y3, hw, bh), "Найти себя по карте", _button)) FindInSavedMap();
+        }
 
         private void OnGUI()
         {
@@ -519,10 +562,11 @@ namespace ArMapSample
                     StartCoroutine(_share.ExportAndShare());
                 if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _arRef != null)
                 {
-                    _arRef.ResetTracking();
-                    if (_arRoom != null) _arRoom.Clear();
-                    _world.gameObject.SetActive(false);
+                    ResetArCore();
+                    _capturing = false;
+                    _priorMode = false;
                 }
+                CaptureButtons(u, y, bh);
                 return;
             }
             bool rec = _cam != null && _cam.Recording;
@@ -537,14 +581,7 @@ namespace ArMapSample
                 StartTracking(_gyro);  // the gyroscope is set up when the tracker is made
             }
             if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); _advisor.Reset(); _capturing = false; _priorMode = false; }
-            // Room capture row: start / save, and find yourself in the last saved map.
-            float y3 = y - 3 * (bh + u), hw = (Screen.width - 3 * u) / 2;
-            if (_cam != null && _cam.Source != null)
-            {
-                if (!_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Съёмка комнаты", _button)) StartCapture();
-                if (_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Сохранить карту", _button)) SaveCapture();
-                if (NativeTracker.SupportsPriorMap && GUI.Button(new Rect(2 * u + hw, y3, hw, bh), "Найти себя по карте", _button)) FindInSavedMap();
-            }
+            CaptureButtons(u, y, bh);
             if (HasArLoader() && !_arStarting && GUI.Button(new Rect(u, y - bh - u, Screen.width - 2 * u, bh), "Сравнить с ARCore", _button))
                 StartCoroutine(StartArCore());
             if (!rec && _hasRecordings && !_share.Busy && GUI.Button(new Rect(u, y - 2 * (bh + u), Screen.width - 2 * u, bh), "Поделиться записью (Telegram, Диск…)", _button))

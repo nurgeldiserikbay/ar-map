@@ -17,3 +17,7 @@ Do not expose ports publicly or use this launcher with actual private scans. No 
 
 ## Browser acceptance
 The separate Chromium test uses Python Playwright 1.66.0 in an isolated virtual environment. Install it and its browser, then run `AR_MAP_PREVIEW_BROWSER=1 bash server/studio/preview/start.sh` with that environment on PATH. CI runs both modes on fresh databases. Browser test checks owner staff selection and assignment, worker access denial, reviewer inspection and metrics, view controls, narrow viewport, independent acceptance, owner publication and cancellation, credential clearing and absence of browser storage. Tokens are passed through child stdin, never logs or traces. Final published bytes are checked by the Node harness. No actual phone or camera capture is tested.
+
+### Standard API process acceptance
+
+`AR_MAP_PREVIEW_PROCESS=1 bash server/studio/preview/start.sh` exercises the actual `server/src/main.mjs` entrypoint with a fresh disposable PostgreSQL instance. It checks default/explicit disable, invalid flags, missing signed-session policy, activation, privilege removal and reactivation, and the existing map route. It does not use real deployment credentials or prove production ingress/device acceptance.

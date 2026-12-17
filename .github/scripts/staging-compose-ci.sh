@@ -44,7 +44,18 @@ export AR_MAP_IMAGE="$(docker image inspect localhost:15000/armap:ci --format '{
 export DATABASE_URL=postgresql://ar_map_api_test:ci-api-only-password@db.armap.test:5432/armap_staging
 export IDENTITY_DATABASE_URL=postgresql://ar_map_exchange_test:ci-exchange-only-password@db.armap.test:5432/armap_staging
 export API_LOOPBACK_PORT=18080 IDENTITY_LOOPBACK_PORT=18081 MAP_BLOB_CACHE_DIR=/run/armap-cache
-export IDENTITY_ISSUERS_JSON="$(node --input-type=module -e "import {generateKeyPairSync} from 'node:crypto';const {publicKey}=generateKeyPairSync('ed25519');console.log(JSON.stringify([{projectId:'exchange-e2e',issuer:'game',kid:'ci',publicKeyPem:publicKey.export({type:'spki',format:'pem'})}]))")"
+# Generate ephemeral issuer key only on this runner; private key never enters container or logs.
+umask 077
+export IDENTITY_ISSUERS_JSON="$(node --input-type=module -e "import {generateKeyPairSync} from 'node:crypto';import {writeFileSync} from 'node:fs';const {publicKey,privateKey}=generateKeyPairSync('ed25519');writeFileSync(process.argv[1],privateKey.export({type:'pkcs8',format:'pem'}),{mode:0o600,flag:'wx'});console.log(JSON.stringify(['exchange-e2e','studio-ci','studio-ci-other'].map(projectId=>({projectId,issuer:'game',kid:'ci',publicKeyPem:publicKey.export({type:'spki',format:'pem'})}))))" "$tmp/studio-issuer.pem")"
+umask 022
+psql -X -v ON_ERROR_STOP=1 <<'SQL'
+SELECT ar_map.control_create_project('studio-ci');
+SELECT ar_map.control_create_project('studio-ci-other');
+SELECT ar_map.control_set_actor('studio-ci','owner',false,true,true);
+SELECT ar_map.control_set_actor('studio-ci','worker',false,true,true);
+SELECT ar_map.control_set_actor('studio-ci','reviewer',false,true,true);
+SELECT ar_map.control_set_actor('studio-ci-other','owner',false,true,true);
+SQL
 # Only CI overlay: trust the ephemeral CA and use the two pre-created DB networks.
 # All service commands, ports, resource limits and security settings come from staging.
 cat > "$tmp/ci.yaml" <<EOF
@@ -94,12 +105,17 @@ node infra/staging/check.mjs
 compose up -d --wait --wait-timeout 90 api
 bash infra/staging/smoke.sh
 [[ "$(studio_status)" == 401 ]]
+node .github/scripts/studio-signed-compose.mjs "$tmp/studio-issuer.pem" "$tmp/studio-evidence.json"
+rm -f "$tmp/studio-issuer.pem"
 compose stop api
 export MAP_STUDIO_ENABLED=0
 psql -X -v ON_ERROR_STOP=1 -f server/deploy/disable-studio-policy.sql
 compose up -d --wait --wait-timeout 90 api
 bash infra/staging/smoke.sh
 [[ "$(studio_status)" == 404 ]]
+# Post-disable data persistence: compare the actual published payload against its SHA-256.
+read -r studio_space studio_map studio_digest < <(node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1]));for(const k of ["spaceId","mapId"])if(!/^[a-f0-9-]{36}$/.test(x[k]))process.exit(1);if(!/^[a-f0-9]{64}$/.test(x.digest))process.exit(1);console.log(x.spaceId,x.mapId,x.digest)' "$tmp/studio-evidence.json")
+[[ "$(psql -X -Atc "SELECT encode(sha256(p.body),'hex') FROM ar_map.maps m JOIN ar_map.revisions r ON (r.space_id,r.map_id,r.id)=(m.space_id,m.id,m.head_revision) JOIN ar_map.candidate_payloads p ON (p.space_id,p.map_id,p.candidate_id)=(r.space_id,r.map_id,r.candidate_id) WHERE m.space_id='$studio_space' AND m.id='$studio_map'")" == "$studio_digest" ]]
 echo COMPOSE_STUDIO_OPT_IN_ROLLBACK_OK
 echo COMPOSE_TLS_RUNTIME_OK
 bash .github/scripts/staging-gateway-ci.sh

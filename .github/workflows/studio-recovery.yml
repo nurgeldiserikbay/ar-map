@@ -1,0 +1,45 @@
+name: Studio backup restore rehearsal
+on:
+  pull_request:
+    paths: ['server/studio/**', 'server/db/**', 'server/deploy/**', '.github/workflows/studio-recovery.yml']
+  push:
+    branches: [main]
+    paths: ['server/studio/**', 'server/db/**', 'server/deploy/**', '.github/workflows/studio-recovery.yml']
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: studio_backup
+          POSTGRES_PASSWORD: ci-studio-backup-only
+          POSTGRES_DB: studio_source
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U studio_backup -d studio_source"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Use PostgreSQL 16 backup clients
+        env:
+          PG_CLIENT_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          dir="$RUNNER_TEMP/studio-pg16"
+          mkdir -p "$dir"
+          cat >"$dir/pg_dump" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          exec docker exec -i -e PGHOST=127.0.0.1 -e PGPORT -e PGUSER -e PGPASSWORD -e PGDATABASE "$PG_CLIENT_CONTAINER" "$(basename "$0")" "$@"
+          SH
+          chmod 700 "$dir/pg_dump"
+          cp "$dir/pg_dump" "$dir/pg_restore"
+          echo "$dir" >> "$GITHUB_PATH"
+          echo "PG_CLIENT_CONTAINER=$PG_CLIENT_CONTAINER" >> "$GITHUB_ENV"
+      - run: bash -n server/studio/recovery/rehearse.sh
+      - run: bash server/studio/recovery/rehearse.sh

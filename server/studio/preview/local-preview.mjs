@@ -11,9 +11,7 @@ import {studioSignatures,verifyStudioRuntime} from '../runtime-preflight.mjs';
 import {createReadiness} from '../../src/readiness.mjs';
 import {createRequestGuard} from '../../src/request-limits.mjs';
 import {createMapServer} from '../../src/http.mjs';
-import {studioTaskApi} from '../task-api.mjs';
-import {submitStudioCapture} from '../upload.mjs';
-import {studioReviewPayload} from '../review-payload.mjs';
+import {studioAdapters} from '../runtime.mjs';
 const env=process.env;
 assert.equal(env.AR_MAP_LOCAL_PREVIEW,'1');assert.equal(env.PGHOST,'127.0.0.1');assert.equal(env.PGDATABASE,'studio_preview');assert.equal(env.PGUSER,'studio_admin');assert.match(env.PGPASSWORD??'',/^[0-9a-f]{64}$/);assert.match(env.PGPORT??'',/^\d+$/);
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -55,6 +53,7 @@ try{
  await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
  await admin.query('REVOKE EXECUTE ON FUNCTION '+studioSignatures[0]+' FROM ar_map_control');
  await verifyStudioRuntime(pool);await admin.end();
+ const studio=await studioAdapters({db:pool,enabled:'1',signedPolicy:'1'});
  console.log('STUDIO_RUNTIME_PREFLIGHT_OK');
  readiness=createReadiness({db:pool});assert.equal(await readiness.check(),true);
  const assets=new Map([['/','index.html'],['/index.html','index.html'],['/style.css','style.css'],['/app.js','app.js'],['/landmark-view.mjs','landmark-view.mjs'],['/review-model.mjs','review-model.mjs']]);
@@ -64,7 +63,7 @@ try{
   try{const data=await readFile(new URL('../ui/'+file,import.meta.url));res.writeHead(200,{'content-type':file.endsWith('.html')?'text/html; charset=utf-8':file.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8','cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','content-security-policy':"default-src 'self'; connect-src http://127.0.0.1:*; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"});res.end(data)}catch{res.writeHead(404);res.end()}
  });
  await listen(ui);const uiOrigin='http://127.0.0.1:'+ui.address().port;
- api=createMapServer({db:pool,readiness,requestGuard:createRequestGuard({db:pool}),corsOrigins:new Set([uiOrigin]),studioTasks:studioTaskApi,studioSubmit:submitStudioCapture,studioReview:studioReviewPayload});
+ api=createMapServer({db:pool,readiness,requestGuard:createRequestGuard({db:pool}),corsOrigins:new Set([uiOrigin]),...studio});
  await listen(api);const origin='http://127.0.0.1:'+api.address().port;
  // Seed a clearly labeled fabricated fixture through actual HTTP; never a real device measurement.
  const request=async(actor,path,method,body,type='application/json')=>{

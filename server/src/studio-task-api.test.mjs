@@ -53,3 +53,19 @@ test('task adapter rejects malformed SQL results and maps failures',async()=>{
   await assert.rejects(invoke({query:async()=>{throw Object.assign(Error('private'),{code})}}),e=>e.status===status&&!e.message.includes('private'));
  }
 });
+
+test('worker directory HTTP pagination and response validation',async()=>{
+ const calls=[];
+ const db={query:async(sql,args)=>{calls.push(args);assert.match(sql,/studio_list_workers/);return {rows:args[3]===null?Array.from({length:101},(_,i)=>({actor_id:'worker'+String(i).padStart(3,'0'),role:'contributor'})):[{actor_id:'worker100',role:'reviewer'}]}}};
+ const guard={peer:()=>{},actor:async(d,k)=>{assert.equal(d,digest);assert.equal(k,'read')}};
+ await run({db,studioTasks:studioTaskApi,requestGuard:guard},async base=>{
+  const r=await fetch(base+'/workers',{headers});assert.equal(r.status,200);const page=await r.json();assert.equal(page.workers.length,100);assert.equal(page.next,'worker099');
+  const next=await fetch(base+'/workers?after='+page.next,{headers});assert.deepEqual(await next.json(),{workers:[{actorId:'worker100',role:'reviewer'}],next:null});
+  assert.equal((await fetch(base+'/workers')).status,401);
+  assert.equal((await fetch(base+'/workers?after=x&after=y',{headers})).status,404);
+  assert.deepEqual(calls,[[digest,'s','m',null,100],[digest,'s','m','worker099',100]]);
+ });
+ const args={digest,spaceId:'s',mapId:'m',action:'workers'};
+ await assert.rejects(studioTaskApi({...args,db:{query:async()=>({rows:[{actor_id:'x',role:'reader'}]})}}),{status:503,code:'INTEGRITY'});
+ await assert.rejects(studioTaskApi({...args,db:{query:async()=>{throw Object.assign(Error('private'),{code:'42501'})}}}),{status:403,code:'ACCESS_DENIED'});
+});

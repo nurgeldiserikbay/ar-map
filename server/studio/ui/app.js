@@ -1,8 +1,10 @@
 import {prepareCloud,projectCloud,presets} from './landmark-view.mjs';
+import {workerPage,qualityRows} from './review-model.mjs';
 const $=id=>document.getElementById(id);
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x);
 const value=k=>$(k).value.trim();
 let scope=null,epoch=0,busy=false,preview=null,controller=null;
+let workerNext=null;
 let cloud=null,view={yaw:presets.orbit[0],pitch:presets.orbit[1],zoom:1},drag=null;
 function renderCloud(){if(!cloud)return;const canvas=$('preview'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);ctx.fillStyle='#78928f';ctx.font='12px system-ui';ctx.fillText('Orthographic · Y-up · '+view.zoom.toFixed(2)+'×',12,20);for(const p of projectCloud(cloud,{...view,width:w,height:h})){const hue=190-Math.max(-1,Math.min(1,p.height))*55;ctx.fillStyle='hsl('+hue+' 65% 40%)';ctx.beginPath();ctx.arc(p.x,p.y,2.5,0,Math.PI*2);ctx.fill()}}
 function preset(name){[view.yaw,view.pitch]=presets[name];view.zoom=1;$('zoom').value='1';renderCloud()}
@@ -10,8 +12,8 @@ for(const name of Object.keys(presets))$('view-'+name).onclick=()=>preset(name);
 $('zoom').oninput=()=>{view.zoom=Number($('zoom').value);renderCloud()};
 const surface=$('preview');surface.addEventListener('pointerdown',e=>{if(!cloud||drag||e.button!==0)return;drag={id:e.pointerId,x:e.clientX,y:e.clientY};surface.setPointerCapture(e.pointerId)});surface.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;view.yaw=(view.yaw+(e.clientX-drag.x)*.012)%(Math.PI*2);view.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,view.pitch+(e.clientY-drag.y)*.012));drag.x=e.clientX;drag.y=e.clientY;renderCloud()});for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(event,e=>{if(drag?.id===e.pointerId)drag=null});
 const note=s=>{$('notice').textContent=s};
-function clearPreview(){preview=null;cloud=null;drag=null;$('view-controls').hidden=true;$('preview').hidden=true;$('preview').getContext('2d').clearRect(0,0,800,360);$('stats').textContent='';$('preview-status').textContent='Select a candidate from the review queue.';$('accept').disabled=$('reject').disabled=true}
-function disconnect(){epoch++;controller?.abort();scope=null;busy=false;$('token').value='';$('workspace').hidden=true;$('scope').textContent='Not connected. Token stays in memory.';$('all-list').replaceChildren();$('mine-list').replaceChildren();$('queue-list').replaceChildren();$('publish-id').value='';clearPreview();note('Disconnected.')}
+function clearPreview(){preview=null;$('quality').hidden=true;$('quality-server').replaceChildren();$('quality-device').replaceChildren();$('quality-status').textContent='';cloud=null;drag=null;$('view-controls').hidden=true;$('preview').hidden=true;$('preview').getContext('2d').clearRect(0,0,800,360);$('stats').textContent='';$('preview-status').textContent='Select a candidate from the review queue.';$('accept').disabled=$('reject').disabled=true}
+function disconnect(){epoch++;controller?.abort();scope=null;busy=false;$('token').value='';$('workspace').hidden=true;$('scope').textContent='Not connected. Token stays in memory.';workerNext=null;$('workers-next').disabled=true;$('workers-list').replaceChildren();$('assignee').value='';$('all-list').replaceChildren();$('mine-list').replaceChildren();$('queue-list').replaceChildren();$('publish-id').value='';clearPreview();note('Disconnected.')}
 $('disconnect').onclick=disconnect;
 $('connect').onsubmit=e=>{
  e.preventDefault();const token=value('token'),space=value('space'),map=value('map');let u;
@@ -24,6 +26,14 @@ async function run(fn){if(!scope||busy)return;const s=scope,n=epoch;busy=true;co
  const request=async(path,method='GET',data)=>{const r=await fetch(s.origin+s.root+path,{method,headers:{authorization:'Bearer '+s.token,...(data===undefined?{}:{'content-type':'application/json'})},body:data===undefined?undefined:JSON.stringify(data),credentials:'omit',cache:'no-store',redirect:'error',signal});if(!current())throw Error('Disconnected');if(!r.ok)throw Error('HTTP '+r.status+' — verify state before retrying writes.');return r};
  try{await fn(request,current,s); }catch(e){if(current())note(e.message?.startsWith('HTTP ')?e.message:'Request failed or result is unknown. Refresh state before retrying.')}finally{if(current()){busy=false;controller=null}}
 }
+async function loadWorkers(after){
+ if(!scope||busy)return;workerNext=null;$('workers-next').disabled=true;$('workers-list').replaceChildren();
+ await run(async(req,ok)=>{const r=await req('/studio/workers'+(after===null?'':'?after='+encodeURIComponent(after)));const page=workerPage(await r.json(),after);if(!ok())return;
+ for(const w of page.workers){const row=document.createElement('div');row.className='record';const text=document.createElement('span');text.textContent=w.actorId+' · '+w.role;const b=document.createElement('button');b.type='button';b.className='secondary';b.textContent='Select';b.onclick=()=>{$('assignee').value=w.actorId};row.append(text,b);$('workers-list').append(row)}
+ if(!page.workers.length)$('workers-list').textContent='No eligible staff.';workerNext=page.next;$('workers-next').disabled=workerNext===null;note('Loaded '+page.workers.length+' eligible staff.');});
+}
+$('workers').onclick=()=>loadWorkers(null);$('workers-next').onclick=()=>{if(workerNext!==null)loadWorkers(workerNext)};
+function renderMetrics(target,rows){for(const [name,value] of rows){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=name;dd.textContent=value;$(target).append(dt,dd)}}
 function generation(k){const x=value(k),n=Number(x);if(!/^\d+$/.test(x)||!Number.isSafeInteger(n)||n<0)throw Error('Invalid generation');return n}
 function mutation(form,fn){$(form).onsubmit=e=>{e.preventDefault();if(busy||!scope)return;try{fn()}catch{note('Check the input fields.')}}}
 mutation('assign',()=>{const taskId=value('task'),assigneeId=value('assignee'),frameId=value('frame'),baseRevision=value('revision')||null;const g=generation('generation');if(![taskId,assigneeId,frameId].every(id)||(baseRevision!==null&&!id(baseRevision)))throw Error();run(async(req,ok)=>{await req('/studio/tasks','POST',{taskId,assigneeId,frameId,baseRevision,generation:g});if(ok())note('Task assigned: '+taskId)})});
@@ -35,7 +45,10 @@ async function inspect(t){if(busy||!scope)return;clearPreview();await run(async(
  const raw=await r.arrayBuffer();if(raw.byteLength!==size)throw Error();const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');if(actual!==expected)throw Error();
  const map=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));if(!ok())return;if(map.schema!==1||map.spaceId!==s.space||map.mapId!==s.map||map.frameId!==t.frameId||map.baseRevision!==t.baseRevision||!Array.isArray(map.landmarks)||map.landmarks.length<1||map.landmarks.length>10000)throw Error();
  const points=map.landmarks.map(p=>p.position);if(!points.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)))throw Error();
- cloud=prepareCloud(points);preset('orbit');$('view-controls').hidden=false;
+ const prepared=prepareCloud(points);
+ const qr=await req('/studio/review-queue/'+t.candidateId+'/quality');const quality=qualityRows(await qr.json(),expected,points.length,prepared.extents);if(!ok())return;
+ renderMetrics('quality-server',quality.server);renderMetrics('quality-device',quality.device);$('quality').hidden=false;$('quality-status').textContent='Quality summary bound to verified map; device metrics remain unverified.';
+ cloud=prepared;preset('orbit');$('view-controls').hidden=false;
  const canvas=$('preview');
  canvas.hidden=false;preview={candidateId:t.candidateId,baseRevision:t.baseRevision,generation:t.generation};$('preview-status').textContent='Verified bytes · '+t.candidateId;$('stats').textContent=points.length+' landmarks · extents X/Y/Z: '+cloud.extents.map(x=>x.toFixed(2)+' m').join(' / ');$('accept').disabled=$('reject').disabled=false;note('Map integrity verified; geometric quality still requires independent review.');
 })}

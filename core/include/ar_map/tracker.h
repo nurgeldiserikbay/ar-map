@@ -109,9 +109,16 @@ typedef struct {
   uint32_t max_height;   /* 16..4096 */
   uint32_t max_markers;  /* largest detection list accepted per frame, 1..64 */
   double marker_size_m;  /* printed side of the black square, (0, 10] */
-  uint32_t flags;        /* reserved, must be 0 */
+  uint32_t flags;        /* AR_TRACKER_CONFIG_* bits (0: defaults); unknown bits are refused */
   uint32_t reserved;     /* must be 0 */
 } ar_tracker_config_v1;
+
+/* Outdoor mode (AR_TRACKER_CAP_OUTDOOR, additive to ABI 1): the map's floor
+   (y = 0, where the marker lies) holds the metric scale over long walks with far
+   points and carries the pose through a turn on the spot (street). The app
+   chooses it: a long hall looks like a street to the depth statistics, and the
+   floor prior makes rooms worse. Builds without the bit refuse the flag. */
+#define AR_TRACKER_CONFIG_OUTDOOR 0x1u
 
 typedef struct {
   int32_t id;            /* 0..249 */
@@ -163,6 +170,7 @@ uint32_t ar_tracker_abi_version(void);
 #define AR_TRACKER_CAP_MAP_POINTS 0x8u /* ar_tracker_map_points (sparse map read-out) */
 #define AR_TRACKER_CAP_MAP_EXPORT 0x10u /* ar_tracker_map_export (map points with brief256-v1 descriptors) */
 #define AR_TRACKER_CAP_PRIOR_MAP 0x20u /* ar_tracker_load_prior_map (find the camera in a saved map) */
+#define AR_TRACKER_CAP_OUTDOOR 0x40u /* ar_tracker_config_v1.flags AR_TRACKER_CONFIG_OUTDOOR */
 uint32_t ar_tracker_capabilities(void);
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out);

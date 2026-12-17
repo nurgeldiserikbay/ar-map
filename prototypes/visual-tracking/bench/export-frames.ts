@@ -115,7 +115,7 @@ const res = runScenario(sc, {
     frames++;
   },
 });
-const header = JSON.stringify({ scenario: name, width: res.K.width, height: res.K.height, K: { fx: res.K.fx, fy: res.K.fy, cx: res.K.cx, cy: res.K.cy }, markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, fps: res.fps, frames, ...(useImu ? { imu: { offsetMs: DEFAULT_SIM_IMU.offsetMs, screenAngleDeg: 0, cameraFromDevice: cameraFromDevice(0) } } : {}) });
+const header = JSON.stringify({ scenario: name, width: res.K.width, height: res.K.height, K: { fx: res.K.fx, fy: res.K.fy, cx: res.K.cx, cy: res.K.cy }, markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, fps: res.fps, frames, ...(sc.tracker?.outdoor ? { outdoor: true } : {}), ...(useImu ? { imu: { offsetMs: DEFAULT_SIM_IMU.offsetMs, screenAngleDeg: 0, cameraFromDevice: cameraFromDevice(0) } } : {}) });
 const len = Buffer.alloc(4);
 len.writeUInt32LE(Buffer.byteLength(header), 0);
 writeSync(fd, Buffer.from(useImu ? 'ARFR2\n' : 'ARFR1\n'));

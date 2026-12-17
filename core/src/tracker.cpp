@@ -120,7 +120,7 @@ bool valid_config(const ar_tracker_config_v1* c) {
   return c && c->struct_size == sizeof(ar_tracker_config_v1) && c->version == 1 && c->marker_id >= 0 && c->marker_id <= 249 &&
          c->max_width >= kMinSide && c->max_width <= kMaxSide && c->max_height >= kMinSide && c->max_height <= kMaxSide &&
          c->max_markers >= 1 && c->max_markers <= kMaxMarkers && finite(c->marker_size_m) && c->marker_size_m > 0 &&
-         c->marker_size_m <= 10 && c->flags == 0 && c->reserved == 0;
+         c->marker_size_m <= 10 && (c->flags & ~AR_TRACKER_CONFIG_OUTDOOR) == 0 && c->reserved == 0;
 }
 
 bool valid_frame(const ar_tracker* t, const ar_tracker_frame_v1* f) {
@@ -515,7 +515,7 @@ uint32_t ar_tracker_abi_version(void) { return AR_TRACKER_ABI_VERSION; }
 
 uint32_t ar_tracker_capabilities(void) {
   return AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS | AR_TRACKER_CAP_MAP_EXPORT |
-         AR_TRACKER_CAP_PRIOR_MAP;
+         AR_TRACKER_CAP_PRIOR_MAP | AR_TRACKER_CAP_OUTDOOR;
 }
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out) {
@@ -527,7 +527,8 @@ ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out
   t->has_last_ts = false;
   t->last_ts = 0;
   t->ever_posed = false;
-  t->vo = ar_map_internal::vo_create(config->max_width, config->max_height, config->marker_size_m);
+  t->vo = ar_map_internal::vo_create(config->max_width, config->max_height, config->marker_size_m,
+                                         (config->flags & AR_TRACKER_CONFIG_OUTDOOR) != 0);
   t->ring = new (std::nothrow) ImuS[kImuRing];
   if (!t->vo || !t->ring) {
     ar_map_internal::vo_destroy(t->vo);

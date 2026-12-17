@@ -40,6 +40,10 @@ namespace ArMap.Sdk.ARFoundation
         [Min(1)] public int detectEvery = 3;
         [Tooltip("Write the phone's gyroscope and accelerometer into recordings (not given to the tracker): with ARCore's poses in the same file, their axes, clock offset and noise can be measured on a computer.")]
         public bool recordImu = true;
+        [Tooltip("Outdoor mode of our tracker (streets; the marker lies on the ground). Set before the first image.")]
+        public bool outdoor;
+        [Tooltip("With outdoor: recordings also get the phone's GPS and compass in a .geo.jsonl file beside them.")]
+        public bool recordGeo = true;
         [Tooltip("Run the detector and the tracker on their own thread (results come a frame later). Off: in LateUpdate.")]
         public bool trackInBackground = true;
 
@@ -86,6 +90,8 @@ namespace ArMap.Sdk.ARFoundation
         public bool ReferenceTracking { get; private set; }
         public string RecordingPath { get; private set; }
         public bool Recording => Source?.Recorder != null;
+        /// <summary>GPS and compass of the recording in progress (outdoor with <see cref="recordGeo"/>), else null.</summary>
+        public DeviceGeoLog GeoLog { get; private set; }
 
         private byte[] _grey;
         private int _maxW, _maxH;
@@ -108,6 +114,8 @@ namespace ArMap.Sdk.ARFoundation
 
         private void Update()
         {
+            // GPS and compass on the image clock (as the frames).
+            if (GeoLog != null && !double.IsNaN(_cameraMinusRealtimeS)) GeoLog.Poll((Time.realtimeSinceStartupAsDouble + _cameraMinusRealtimeS) * 1000.0);
             // One reading per rendered frame, stamped in the camera image's clock (offset taken at the first image, so
             // it includes the image latency: measured offline against ARCore's rotation).
             if (!recordImu || Source?.Recorder == null || !Input.gyro.enabled || double.IsNaN(_cameraMinusRealtimeS)) return;
@@ -145,7 +153,7 @@ namespace ArMap.Sdk.ARFoundation
             {
                 try
                 {
-                    Source = new NativeTrackingSource(markerId, markerSizeM, w, h) { DetectEvery = detectEvery, Comparison = Comparison };
+                    Source = new NativeTrackingSource(markerId, markerSizeM, w, h, outdoor && NativeTracker.SupportsOutdoor) { DetectEvery = detectEvery, Comparison = Comparison };
                     _maxW = w;
                     _maxH = h;
                     if (trackInBackground)
@@ -274,21 +282,30 @@ namespace ArMap.Sdk.ARFoundation
 
         private string StartRecordingLocked(int maxMegabytes)
         {
-            string path = System.IO.Path.Combine(Application.persistentDataPath, "armap-arcore-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".arfr");
+            string kind = Source.Tracker.Outdoor ? "armap-arcore-street-" : "armap-arcore-";
+            string path = System.IO.Path.Combine(Application.persistentDataPath, kind + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".arfr");
             if (recordImu && SystemInfo.supportsGyroscope)
             {
                 Input.gyro.enabled = true;
                 // Header only: the true camera ← device rotation is measured from the file (see docs/native-tracker.md).
                 Source.RecordImuOnly(NativeTracker.CameraFromDevice(0), 0);
             }
-            Source.Recorder = new ArfrRecorder(System.IO.File.Create(path), "device-arcore", (long)maxMegabytes << 20) { GroundTruthSource = "arcore" };
+            Source.Recorder = new ArfrRecorder(System.IO.File.Create(path), Source.Tracker.Outdoor ? "device-arcore-street" : "device-arcore", (long)maxMegabytes << 20) { GroundTruthSource = "arcore" };
             RecordingPath = path;
+            if (Source.Tracker.Outdoor && recordGeo)
+            {
+                DeviceGeoLog.StartDeviceSensors();
+                try { GeoLog = new DeviceGeoLog(path); }
+                catch (System.IO.IOException e) { Debug.LogWarning("AR Map: no GPS log: " + e.Message); }
+            }
             return path;
         }
 
         /// <summary>Finish the recording. Returns frames written.</summary>
         public int StopRecording()
         {
+            GeoLog?.Dispose();
+            GeoLog = null;
             if (Source == null) return 0;
             ArfrRecorder r;
             lock (SourceGate)

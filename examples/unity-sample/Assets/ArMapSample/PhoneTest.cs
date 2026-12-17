@@ -32,6 +32,12 @@ namespace ArMapSample
     /// a map draft (map points with descriptors, no camera images) to persistentDataPath/maps on the phone; nothing is
     /// sent anywhere. «Найти себя по карте» starts a session in the last saved map: the tracker finds itself in it
     /// without the marker, which is how another visit (or, later, another phone) relocalises.
+    ///
+    /// «Улица» (street walk): the tracker in outdoor mode (marker on the ground, far points, the ground holds the scale;
+    /// <see cref="NativeTracker.SupportsOutdoor"/>), GPS and compass on; «Запись» then writes armap-street-*.arfr
+    /// (or armap-arcore-street-*.arfr with ARCore's poses) and the GPS/compass log beside it (*.geo.jsonl), up to
+    /// <see cref="StreetRecordingMb"/> MB, for tuning the outdoor tracking on a computer. Both stay on the phone unless
+    /// the user shares them («Поделиться записью»): they show the street and where the user walked.
     /// </summary>
     public sealed class PhoneTest : MonoBehaviour
     {
@@ -69,6 +75,10 @@ namespace ArMapSample
         private float _mapExportT;
         private string _captureMessage;
         private bool _priorMode;  // a saved map was loaded: the tracker searches for it, no marker needed
+        // Street walk («Улица»): outdoor tracker, GPS and compass, longer recordings.
+        public const int StreetRecordingMb = 1024;
+        private bool _outdoor;
+        private bool _locationAsked;
 
         private IEnumerator Start()
         {
@@ -102,6 +112,7 @@ namespace ArMapSample
             _cam.horizontalFovDeg = horizontalFovDeg;
             _cam.targetCamera = _view;
             _cam.useGyro = gyro;
+            _cam.outdoor = _outdoor;
             _room = go.AddComponent<ArMapNativeRoom>();
             _room.nativeCamera = _cam;
             go.SetActive(true);
@@ -209,6 +220,7 @@ namespace ArMapSample
             _arRef.cameraManager = camManager;
             _arRef.markerId = markerId;
             _arRef.markerSizeM = markerSizeM;
+            _arRef.outdoor = _outdoor;
             // The room from ARCore's own feature points, in our tracker's map frame (once the two worlds are fitted).
             var clouds = _arOrigin.AddComponent<ARPointCloudManager>();
             var roomGo = new GameObject("Room from ARCore points");
@@ -308,6 +320,7 @@ namespace ArMapSample
                 if (arRoom.SpansM.Count > 0) s.Append(", между стенами ").Append(string.Join(" × ", arRoom.SpansM.ConvertAll(x => x.ToString("F2")))).Append(" м");
             }
             else if (_arRoom != null) s.AppendFormat("\nточек ARCore для комнаты: {0}", _arRoom.Points.Count);
+            if (_outdoor) s.Append('\n').Append(StreetLine(_arRef.GeoLog));
             if (_arRef.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_arRef.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_arRef.RecordingPath);
             if (_captureMessage != null) s.Append('\n').Append(_captureMessage);
@@ -352,7 +365,7 @@ namespace ArMapSample
                 s.Append(">> Ищу себя по сохранённой карте: медленно осмотрите места, которые снимали\n");
             else switch (_advisor.Step(r, Time.realtimeSinceStartupAsDouble))
             {
-                case TrackingAdvice.FindMarker: s.Append(">> Наведите камеру на метку\n"); break;
+                case TrackingAdvice.FindMarker: s.Append(_outdoor ? ">> Положите метку на землю и наведите на неё камеру\n" : ">> Наведите камеру на метку\n"); break;
                 case TrackingAdvice.MoveSideways: s.Append(">> Медленно сдвиньте телефон на 20–30 см в сторону, не теряя метку из кадра\n"); break;
                 case TrackingAdvice.ReturnToMarker: s.Append(">> Потеряно: вернитесь к метке\n"); break;
             }
@@ -368,6 +381,7 @@ namespace ArMapSample
                 if (room.SpansM.Count > 0) s.Append(", между стенами ").Append(string.Join(" × ", room.SpansM.ConvertAll(x => x.ToString("F2")))).Append(" м");
                 if (room.HasGrid) s.AppendFormat(", пол свободен {0:P0}", room.Free);
             }
+            if (_outdoor) s.Append('\n').Append(StreetLine(_cam.GeoLog));
             if (_cam.Recording) s.AppendFormat("\nзапись: {0} кадров, {1:F0} МБ{2}", src.Recorder.Frames, src.Recorder.Bytes / 1048576.0, src.Recorder.Full ? " (место кончилось)" : "");
             else if (_cam.RecordingPath != null) s.Append("\nзапись сохранена: ").Append(_cam.RecordingPath);
             if (_arMessage != null) s.Append('\n').Append(_arMessage);
@@ -511,6 +525,43 @@ namespace ArMapSample
             _ => "нет позы",
         };
 
+        // ---- Street walk («Улица») ---------------------------------------------------------------------------------
+
+        /// <summary>Switches the outdoor mode: a new tracker (the mode is set when it is made), GPS and compass on.</summary>
+        private void SetOutdoor(bool on)
+        {
+            _outdoor = on;
+            _capturing = false;
+            _priorMode = false;
+            _advisor.Reset();
+            if (on) StartCoroutine(StartLocation());
+            StartTracking(_gyro);
+        }
+
+        private IEnumerator StartLocation()
+        {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if (!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.FineLocation))
+            {
+                if (_locationAsked) yield break;  // asked once; the user said no
+                _locationAsked = true;
+                UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.FineLocation);
+                for (int i = 0; i < 60 && !UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.FineLocation); i++)
+                    yield return new WaitForSeconds(0.5f);
+            }
+#endif
+            DeviceGeoLog.StartDeviceSensors();
+            yield break;
+        }
+
+        private static string StreetLine(DeviceGeoLog log)
+        {
+            var s = new StringBuilder("УЛИЦА: ").Append(DeviceGeoLog.Describe());
+            if (log != null) s.AppendFormat(", записано точек GPS {0}, компаса {1}", log.Writer.Fixes, log.Writer.CompassReadings);
+            else s.Append("\n>> Метка на земле. Начните у неё, сдвиньтесь на 20–30 см вбок, потом «Запись» и идите по улице (до 7 минут), в конце вернитесь к метке");
+            return s.ToString();
+        }
+
         private void ResetArCore()
         {
             _arRef.ResetTracking();
@@ -556,7 +607,7 @@ namespace ArMapSample
                 if (GUI.Button(new Rect(u, y, bw, bh), arRec ? "Стоп записи" : "Запись", _button) && _arRef != null)
                 {
                     if (arRec) _arRef.StopRecording();
-                    else _arRef.StartRecording();
+                    else _arRef.StartRecording(_outdoor ? StreetRecordingMb : 512);
                 }
                 if (!arRec && _hasRecordings && !_share.Busy && GUI.Button(new Rect(2 * u + bw, y, bw, bh), "Поделиться записью", _button))
                     StartCoroutine(_share.ExportAndShare());
@@ -573,7 +624,7 @@ namespace ArMapSample
             if (GUI.Button(new Rect(u, y, bw, bh), rec ? "Стоп записи" : "Запись", _button) && _cam != null)
             {
                 if (rec) _cam.StopRecording();
-                else _cam.StartRecording();
+                else _cam.StartRecording(_outdoor ? StreetRecordingMb : 512);
             }
             if (GUI.Button(new Rect(2 * u + bw, y, bw, bh), _gyro ? "Гироскоп: вкл" : "Гироскоп: выкл", _button))
             {
@@ -582,8 +633,13 @@ namespace ArMapSample
             }
             if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); _advisor.Reset(); _capturing = false; _priorMode = false; }
             CaptureButtons(u, y, bh);
-            if (HasArLoader() && !_arStarting && GUI.Button(new Rect(u, y - bh - u, Screen.width - 2 * u, bh), "Сравнить с ARCore", _button))
+            float half = (Screen.width - 3 * u) / 2;
+            bool arButton = HasArLoader() && !_arStarting;
+            if (arButton && GUI.Button(new Rect(u, y - bh - u, half, bh), "Сравнить с ARCore", _button))
                 StartCoroutine(StartArCore());
+            if (NativeTracker.SupportsOutdoor && !rec && GUI.Button(new Rect(arButton ? 2 * u + half : u, y - bh - u, arButton ? half : Screen.width - 2 * u, bh),
+                    _outdoor ? "Улица: вкл" : "Улица: выкл", _button))
+                SetOutdoor(!_outdoor);
             if (!rec && _hasRecordings && !_share.Busy && GUI.Button(new Rect(u, y - 2 * (bh + u), Screen.width - 2 * u, bh), "Поделиться записью (Telegram, Диск…)", _button))
                 StartCoroutine(_share.ExportAndShare());
         }

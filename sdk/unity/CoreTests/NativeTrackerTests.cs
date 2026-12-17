@@ -138,6 +138,20 @@ namespace ArMap.Sdk.CoreTests
         }
 
         [Test]
+        public void OutdoorModeIsSetAtCreation()
+        {
+            Assert.That(NativeTracker.SupportsOutdoor, Is.True);
+            using var indoor = new NativeTracker(7, 0.15, 640, 480);
+            Assert.That(indoor.Outdoor, Is.False);
+            using var t = new NativeTracker(7, 0.15, 640, 480, outdoor: true);
+            Assert.That(t.Outdoor, Is.True);
+            var pos = new V3(0.3, 1.2, 0.9);
+            var r = t.Push(2000, Grey, W, H, W, K, new[] { Seen(7, pos, 0.25, -0.9) });
+            Assert.That(r.State, Is.EqualTo(NativeTrackState.Tracking));
+            Assert.That((r.MapFromCamera.T - pos).Length, Is.LessThan(1e-7));
+        }
+
+        [Test]
         public void BadConfigIsRefused()
         {
             Assert.Throws<ArgumentException>(() => new NativeTracker(250, 0.15, 640, 480));

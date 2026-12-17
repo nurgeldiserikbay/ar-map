@@ -149,8 +149,8 @@ const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
 void lifecycle() {
   check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
   check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS |
-                                      AR_TRACKER_CAP_MAP_EXPORT | AR_TRACKER_CAP_PRIOR_MAP),
-        "capabilities: marker pose + visual odometry + gyroscope + map points + map export + prior map");
+                                      AR_TRACKER_CAP_MAP_EXPORT | AR_TRACKER_CAP_PRIOR_MAP | AR_TRACKER_CAP_OUTDOOR),
+        "capabilities: marker pose + visual odometry + gyroscope + map points + map export + prior map + outdoor");
   ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
   auto c = config();
   check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");
@@ -170,9 +170,15 @@ void lifecycle() {
   check(ar_tracker_create(&bad, &t) == AR_INVALID, "max width");
   bad = c; bad.max_markers = 0;
   check(ar_tracker_create(&bad, &t) == AR_INVALID, "max markers");
-  bad = c; bad.flags = 1;
-  check(ar_tracker_create(&bad, &t) == AR_INVALID, "flags reserved");
+  bad = c; bad.flags = 2;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "flags: unknown bit");
+  bad = c; bad.flags = AR_TRACKER_CONFIG_OUTDOOR | 0x80000000u;
+  check(ar_tracker_create(&bad, &t) == AR_INVALID, "flags: outdoor with an unknown bit");
   check(t == reinterpret_cast<ar_tracker*>(0x1), "out unchanged after failures");
+  bad = c; bad.flags = AR_TRACKER_CONFIG_OUTDOOR;
+  check(ar_tracker_create(&bad, &t) == AR_OK && t != nullptr, "create outdoor");
+  ar_tracker_destroy(t);
+  t = reinterpret_cast<ar_tracker*>(0x1);
   check(ar_tracker_create(&c, &t) == AR_OK && t != nullptr, "create");
   check(ar_tracker_reset(nullptr) == AR_INVALID, "reset null");
   ar_tracker_destroy(t);

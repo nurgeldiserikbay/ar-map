@@ -74,7 +74,8 @@ namespace ArMap.Sdk
         }
 
         /// <summary>Header, written before the first frame (the frame size and camera are taken from it).</summary>
-        internal void Begin(int width, int height, CameraIntrinsics k, int markerId, double markerSizeM, double[] cameraFromDevice, long imuMinusCameraUs)
+        internal void Begin(int width, int height, CameraIntrinsics k, int markerId, double markerSizeM, double[] cameraFromDevice, long imuMinusCameraUs,
+            bool outdoor = false)
         {
             if (Started) return;
             _width = width;
@@ -88,6 +89,8 @@ namespace ArMap.Sdk
             j.Append(",\"width\":").Append(width).Append(",\"height\":").Append(height);
             j.Append(",\"K\":{\"fx\":").Append(k.Fx.ToString("R", c)).Append(",\"fy\":").Append(k.Fy.ToString("R", c))
                 .Append(",\"cx\":").Append(k.Cx.ToString("R", c)).Append(",\"cy\":").Append(k.Cy.ToString("R", c)).Append('}');
+            // The tracker ran in outdoor mode: tracker_replay turns it on for the replay too.
+            if (outdoor) j.Append(",\"outdoor\":true");
             j.Append(",\"markerId\":").Append(markerId).Append(",\"markerSizeM\":").Append(markerSizeM.ToString("R", c)).Append(",\"fps\":0");
             if (cameraFromDevice != null)
             {

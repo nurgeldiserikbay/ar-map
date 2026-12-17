@@ -7,7 +7,8 @@ using UnityEngine;
 namespace ArMapSample
 {
     /// <summary>
-    /// Gets the recordings (armap-*.arfr in Application.persistentDataPath) off the phone without a cable: copies
+    /// Gets the recordings (armap-*.arfr in Application.persistentDataPath, and the GPS logs armap-*.geo.jsonl of street
+    /// recordings) off the phone without a cable: copies
     /// them into the public Downloads folder (Download/ARMap, through MediaStore: no permission needed, Android 10+)
     /// and opens Android's share menu (Telegram, Google Drive, e-mail…) with them. Android's own app folder
     /// (Android/data/…) is hidden on many phones. Nothing is sent anywhere unless the user picks an app.
@@ -27,6 +28,8 @@ namespace ArMapSample
         {
             var dir = Application.persistentDataPath;
             var files = Directory.Exists(dir) ? new List<string>(Directory.GetFiles(dir, "armap-*.arfr")) : new List<string>();
+            // GPS and compass beside street recordings (DeviceGeoLog).
+            if (Directory.Exists(dir)) files.AddRange(Directory.GetFiles(dir, "armap-*.geo.jsonl"));
             files.Sort((a, b) => File.GetLastWriteTimeUtc(b).CompareTo(File.GetLastWriteTimeUtc(a)));
             return files;
         }

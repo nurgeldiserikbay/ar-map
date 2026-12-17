@@ -64,8 +64,23 @@ try{
  const m=Buffer.from(JSON.stringify(manifest)),h=Buffer.alloc(4);h.writeUInt32BE(m.length);
  const receipt=await request('worker','/studio/tasks/demo-task/capture','POST',Buffer.concat([h,m,body]),'application/octet-stream');
  assert.equal(receipt.qualityVerified,false);
+ if(env.AR_MAP_PREVIEW_SMOKE==='1'){
+  const candidate=receipt.candidateId,headers={authorization:'Bearer '+tokens.reviewer};
+  const get=async(path,status,auth=headers)=>{const r=await fetch(origin+root+path,{headers:auth,signal:AbortSignal.timeout(10000)});assert.equal(r.status,status,path);return r};
+  const directory=await get('/studio/workers',200,{authorization:'Bearer '+tokens.owner});assert.equal((await directory.json()).workers.length,3);
+  await get('/studio/workers',403);
+  const payload=await get('/studio/review-queue/'+candidate+'/payload',200);assert.equal(hash(Buffer.from(await payload.arrayBuffer())),hash(body));
+  const quality=await get('/studio/review-queue/'+candidate+'/quality',200);const summary=await quality.json();assert.equal(summary.qualityVerified,false);assert.equal(summary.serverComputed.landmarks,40);assert.equal(summary.deviceReported.coverage,null);
+  await get('/studio/review-queue/'+candidate+'/quality',403,{authorization:'Bearer '+tokens.worker});
+  for(const asset of assets.keys()){const r=await fetch(uiOrigin+asset);assert.equal(r.status,200,asset);assert.equal(r.headers.get('cache-control'),'no-store');}
+  await request('reviewer','/review','POST',JSON.stringify({candidateId:candidate,accept:true}));
+  await request('owner','/publish','POST',JSON.stringify({candidateId:candidate,expectedRevision:null,expectedGeneration:0}));
+  const head=await get('/head',200);assert.equal(hash(Buffer.from(await head.arrayBuffer())),hash(body));
+  console.log('STUDIO_PREVIEW_SMOKE_OK');await stop();
+ }else{
  console.log('STUDIO LOCAL PREVIEW — fabricated fixture only; tokens expire in 15 minutes; do not share.');
  console.log('UI: '+uiOrigin+'  API: '+origin+'  Space: '+space+'  Map: '+map);
  for(const [a,t] of Object.entries(tokens))console.log(a+' token: '+t);
  console.log('Refresh review queue with owner or reviewer token. Ctrl+C destroys the disposable DB.');
+ }
 }catch{console.error('STUDIO_PREVIEW_FAILED');process.exitCode=1;await stop()}

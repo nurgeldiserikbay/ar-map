@@ -32,3 +32,5 @@ Operator-only replica erasure helpers: see docs/contracts/replica-erasure-v1.md.
 Staging image, tracked migrations and readiness: docs/contracts/deployment-runtime-v1.md. Deployment CI uses disposable PostgreSQL and nonroot containers; no production provider configured.
 
 Isolated logical backup and recovery: docs/contracts/backup-restore-v1.md. Restore quarantine and current independent denial replay before manual policy review/release.
+
+Experimental Studio runtime opt-in: `MAP_STUDIO_ENABLED` absent or `0` leaves routes disabled. `1` requires `MAP_FORBID_DIRECT_ISSUANCE=1` and successful Studio privilege preflight before listening. No automatic SQL grants or schema installation. Do not set this flag on production until tracked migration and operator acceptance are approved. See `studio/runtime-preflight.md`.

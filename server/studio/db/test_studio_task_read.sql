@@ -34,8 +34,10 @@ END $$;
 SET LOCAL ROLE ar_map_api;
 DO $$ BEGIN
  BEGIN PERFORM studio_list_tasks(repeat('b',64),'read-space','map','mine'); RAISE EXCEPTION 'premature grant'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM studio_review_payload(repeat('c',64),'read-space','map','candidate'); RAISE EXCEPTION 'premature payload grant'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
 END $$;
 RESET ROLE;
+GRANT EXECUTE ON FUNCTION studio_review_payload(text,text,text,text) TO ar_map_api;
 GRANT EXECUTE ON FUNCTION studio_list_tasks(text,text,text,text) TO ar_map_api;
 SET LOCAL ROLE ar_map_api;
 DO $$
@@ -47,8 +49,14 @@ BEGIN
  BEGIN PERFORM studio_list_tasks(repeat('d',64),'read-space','map','review'); RAISE EXCEPTION 'contributor review'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM studio_list_tasks(repeat('e',64),'read-space','map','mine'); RAISE EXCEPTION 'foreign project'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM studio_list_tasks(repeat('b',64),'read-space','map','all'); RAISE EXCEPTION 'unknown mode'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
+ IF (SELECT body FROM studio_review_payload(repeat('c',64),'read-space','map','candidate')) IS DISTINCT FROM convert_to('{}','UTF8') THEN RAISE EXCEPTION 'payload bytes'; END IF;
+ IF EXISTS(SELECT 1 FROM studio_review_payload(repeat('b',64),'read-space','map','candidate')) THEN RAISE EXCEPTION 'own payload'; END IF;
+ IF EXISTS(SELECT 1 FROM studio_review_payload(repeat('c',64),'read-space','other-map','candidate')) THEN RAISE EXCEPTION 'wrong map payload'; END IF;
+ BEGIN PERFORM studio_review_payload(repeat('d',64),'read-space','map','candidate'); RAISE EXCEPTION 'contributor payload'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM studio_review_payload(repeat('e',64),'read-space','map','candidate'); RAISE EXCEPTION 'foreign project payload'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  PERFORM manage_review(repeat('c',64),'read-space','map','candidate',true);
  IF EXISTS(SELECT 1 FROM studio_list_tasks(repeat('c',64),'read-space','map','review')) THEN RAISE EXCEPTION 'accepted in queue'; END IF;
+ IF EXISTS(SELECT 1 FROM studio_review_payload(repeat('c',64),'read-space','map','candidate')) THEN RAISE EXCEPTION 'accepted payload'; END IF;
  PERFORM manage_publish(repeat('a',64),'read-space','map','candidate',NULL,0,'rev');
  IF (SELECT status FROM studio_list_tasks(repeat('d',64),'read-space','map','mine')) IS DISTINCT FROM 'stale' THEN RAISE EXCEPTION 'stale assignment'; END IF;
  IF (SELECT status FROM studio_list_tasks(repeat('b',64),'read-space','map','mine') WHERE task_id='t') IS DISTINCT FROM 'published' THEN RAISE EXCEPTION 'published state'; END IF;

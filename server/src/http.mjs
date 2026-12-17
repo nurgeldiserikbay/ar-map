@@ -96,6 +96,15 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     const r=await studioReview({db,digest:digest(token),spaceId,mapId,candidateId});
     res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':r.body.length,'x-map-sha256':r.digest,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(r.body);return;
    }
+   const workersRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/workers(?:\?after=([A-Za-z0-9_-]{1,80}))?$/.exec(req.url??'');
+   if(workersRoute){
+    if(!studioTasks)fail(404,'NOT_FOUND');
+    if(req.method!=='GET')fail(405,'METHOD');
+    const [,spaceId,mapId,after]=workersRoute;
+    const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
+    await requestGuard.actor(digest(token),'read');
+    json(res,200,await studioTasks({db,digest:digest(token),spaceId,mapId,action:'workers',after:after??null}));return;
+   }
    const taskRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/(tasks(?:\/([A-Za-z0-9_-]{1,80}))?|review-queue|assignments)$/.exec(req.url??'');
    if(taskRoute){
     if(!studioTasks)fail(404,'NOT_FOUND');

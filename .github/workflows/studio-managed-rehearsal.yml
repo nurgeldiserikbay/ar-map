@@ -1,0 +1,30 @@
+name: Studio managed migration rehearsal
+on:
+  pull_request:
+    paths: ['server/studio/**', 'server/db/**', 'server/deploy/**', 'infra/neon/managed-role-probe.sh', '.github/workflows/studio-managed-rehearsal.yml']
+  push:
+    branches: [main]
+    paths: ['server/studio/**', 'server/db/**', 'server/deploy/**', 'infra/neon/managed-role-probe.sh', '.github/workflows/studio-managed-rehearsal.yml']
+permissions:
+  contents: read
+jobs:
+  managed-rehearsal:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: probe_bootstrap
+          POSTGRES_PASSWORD: ci-probe-bootstrap-only
+          POSTGRES_DB: armap_probe
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U probe_bootstrap -d armap_probe"
+          --health-interval 5s --health-timeout 5s --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - run: bash -n server/studio/migration/build-candidate.sh server/studio/migration/rehearse-managed.sh
+      - run: bash server/studio/migration/rehearse-managed.sh

@@ -18,6 +18,7 @@ import type { FromWorker, LiteOutput, StartMsg, ToWorker } from './protocol.ts';
 import { RateMeter, startImu, type ImuSource } from './sensors.ts';
 import { FREE, OBSTACLE, type RoomGeometry } from './room-geometry.ts';
 import { roomLine, summarizeRoom, type RoomSummary } from './room-summary.ts';
+import { priorFromDraft, type MapDraftV1 } from './mapping.ts';
 
 const VERSION = '1';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -347,7 +348,39 @@ function step(tCapture: number): void {
   scheduleNext();
 }
 
+// Room capture (AR Map Studio): the last map draft is kept in this browser only (localStorage) and can be downloaded;
+// it holds map points with descriptors, no camera images. «Релокализация» then works after a reload too.
+const DRAFT_KEY = 'armap-lab-draft';
+
+function useDraft(d: MapDraftV1, from: string): void {
+  savedMap = priorFromDraft(d).map((l) => ({ X: l.X as [number, number, number], desc: l.desc }));
+  log(`карта ${from}: ${savedMap.length} точек; «Релокализация» ищет себя по ней`);
+}
+
+function restoreDraft(): void {
+  try {
+    const t = localStorage.getItem(DRAFT_KEY);
+    if (t) useDraft(JSON.parse(t) as MapDraftV1, 'из прошлой съёмки (этот браузер)');
+  } catch (e) {
+    log(`сохранённая карта не читается: ${e instanceof Error ? e.message : e}`);
+  }
+}
+
 function onReply(r: FromWorker): void {
+  if (r.type === 'draft') {
+    if (!r.draft) return log(`черновик карты пока не из чего делать: ${r.error ?? ''} (снимите комнату дольше, начиная у метки)`);
+    const text = JSON.stringify(r.draft);
+    try {
+      localStorage.setItem(DRAFT_KEY, text);
+    } catch {
+      log('браузер не дал сохранить карту у себя, только файл');
+    }
+    useDraft(r.draft, 'сохранена');
+    const f = r.stats?.filtered;
+    log(`черновик карты: ${r.draft.landmarks.length} точек (${(text.length / 1024).toFixed(0)} КБ, без фото)` + (f ? `; отброшено: мало наблюдений ${f.fewObservations}, неточные ${f.sigmaTooLarge + f.sigmaUnknown}, без метки ${f.notAnchored}` : ''));
+    download(`armap-map-${r.draft.mapId}.json`, text);
+    return;
+  }
   if (r.type === 'snapshot') {
     savedMap = r.landmarks;
     log(`карта запомнена: ${r.landmarks.length} точек (≈${((r.landmarks.length * 56) / 1024).toFixed(0)} КБ: позиция + дескриптор)`);
@@ -678,6 +711,21 @@ $('mark').addEventListener('click', () => {
   log(`метка ${marks.length}: ${o.pose ? o.pose.t.map((x) => x.toFixed(3)).join(', ') + ' м' : 'нет позы'}`);
 });
 $('saveMap').addEventListener('click', () => post({ type: 'snapshot' }));
+$('draft').addEventListener('click', () => {
+  const stamp = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
+  post({ type: 'draft', id: ++geoId, spaceId: 'lab', mapId: `room-${stamp}`, frameId: `frame-${stamp}` });
+});
+$('openMap').addEventListener('click', () => ($('mapFile') as HTMLInputElement).click());
+$('mapFile').addEventListener('change', async (ev) => {
+  const file = (ev.target as HTMLInputElement).files?.[0];
+  if (!file) return;
+  try {
+    useDraft(JSON.parse(await file.text()) as MapDraftV1, `из файла ${file.name}`);
+  } catch (e) {
+    log(`карта не читается: ${e instanceof Error ? e.message : e}`);
+  }
+});
+restoreDraft();
 $('room').addEventListener('click', () => post({ type: 'geometry', id: ++geoId, floorY: 0 }));
 $('scan').addEventListener('click', () => post({ type: 'coverage', id: ++geoId }));
 $('reloc').addEventListener('click', () => {

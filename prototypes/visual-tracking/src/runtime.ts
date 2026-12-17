@@ -202,6 +202,7 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       p?.(r.geometry);
       return;
     }
+    if (r.type === 'draft') return;  // not requested by the runtime
     if (r.buffer) spare = r.buffer;
     if (r.type === 'error') {
       loop.done(null);

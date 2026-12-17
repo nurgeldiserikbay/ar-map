@@ -19,6 +19,7 @@ import { AdaptiveController, PERF_LEVELS, trackerKnobs } from './adaptive.ts';
 import { buildRoomGeometry, type RoomGeometry } from './room-geometry.ts';
 import { scanCoverage, scanHint, type ScanCoverage, type ScanHint } from './scan-coverage.ts';
 import type { Rt } from './geometry.ts';
+import { MapBuilder, type MapDraftV1, type MapBuildStats } from './mapping.ts';
 
 export interface StartMsg {
   type: 'start';
@@ -79,7 +80,19 @@ export interface PriorMsg {
   landmarks: { X: [number, number, number]; desc: Uint32Array }[];
 }
 
-export type ToWorker = StartMsg | FrameMsg | ResetMsg | SnapshotMsg | PriorMsg | GeometryMsg | CoverageMsg;
+/**
+ * Room capture (AR Map Studio): the session's map as a map draft (map-draft-v1 with brief256-v1 descriptors, built
+ * by MapBuilder from snapshots the worker takes while tracking). Only map points: no camera images.
+ */
+export interface DraftMsg {
+  type: 'draft';
+  id: number;
+  spaceId: string;
+  mapId: string;
+  frameId: string;
+}
+
+export type ToWorker = StartMsg | FrameMsg | ResetMsg | SnapshotMsg | PriorMsg | GeometryMsg | CoverageMsg | DraftMsg;
 
 export type LiteOutput = Omit<FrameOutput, 'camFromMap'>;
 
@@ -133,7 +146,19 @@ export interface CoverageReply {
   hint: ScanHint | null;
 }
 
-export type FromWorker = FrameReply | ErrorReply | SnapshotReply | GeometryReply | CoverageReply;
+export interface DraftReply {
+  type: 'draft';
+  id: number;
+  /** Null when nothing passes the export filters yet (error says why). */
+  draft: MapDraftV1 | null;
+  stats: MapBuildStats | null;
+  error: string | null;
+}
+
+export type FromWorker = FrameReply | ErrorReply | SnapshotReply | GeometryReply | CoverageReply | DraftReply;
+
+/** Frames between the worker's map snapshots for the draft (MapBuilder keeps points the tracker later evicts). */
+export const DRAFT_SNAPSHOT_EVERY = 15;
 
 const MIN_SIDE_FOR_FOCAL_PX = 30;
 
@@ -155,6 +180,7 @@ export class WorkerCore {
   /** Source of the last pose: the detector may be skipped only while the map carries the pose. */
   /** camFromMap of the last processed frame (null when not posed), for the scan hint. */
   private lastT: Rt | null = null;
+  private builder = new MapBuilder();
 
   constructor(private readonly now: () => number) {}
 
@@ -206,7 +232,18 @@ export class WorkerCore {
       const hint = coverage && this.lastT ? scanHint(coverage, this.lastT) : null;
       return { reply: { type: 'coverage', id: msg.id, coverage, hint }, transfer: [] };
     }
+    if (msg.type === 'draft') {
+      if (this.tracker) this.builder.observe(this.tracker);
+      try {
+        const session = `s${Math.round(this.now())}`.replace(/[^A-Za-z0-9_]/g, '_');
+        const { draft, local } = this.builder.toDraft({ spaceId: msg.spaceId, mapId: msg.mapId, frameId: msg.frameId, baseRevision: null, producer: 'device', session, descriptors: true });
+        return { reply: { type: 'draft', id: msg.id, draft, stats: local.stats, error: null }, transfer: [] };
+      } catch (e) {
+        return { reply: { type: 'draft', id: msg.id, draft: null, stats: this.builder.build().stats, error: String(e instanceof Error ? e.message : e) }, transfer: [] };
+      }
+    }
     if (msg.type === 'prior') {
+      this.builder = new MapBuilder();
       this.tracker?.loadPriorMap(msg.landmarks);
       return { reply: null, transfer: [] };
     }
@@ -232,6 +269,7 @@ export class WorkerCore {
     this.firstMs = -1;
     this.n = 0;
     this.lastT = null;
+    this.builder = new MapBuilder();
   }
 
   private intrinsics(w: number, h: number, tMs: number): Intrinsics | null {
@@ -286,6 +324,7 @@ export class WorkerCore {
     } else out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K, markers });
     const { camFromMap: _c, ...lite } = out;
     this.lastT = _c;
+    if (_c && this.n % DRAFT_SNAPSHOT_EVERY === 0) this.builder.observe(this.tracker);
     const workerMs = this.now() - t0;
     if (this.adaptive && K && this.adaptive.update(workerMs, m.tMs)) {
       const l = this.adaptive.current;

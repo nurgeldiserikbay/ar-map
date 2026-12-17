@@ -8,7 +8,8 @@ import { cameraCenter, mapFromCameraGL, rtDistance, vnorm, vsub } from '../src/g
 import { decodeRecording, Recorder } from '../src/recording.ts';
 import { sceneSegments } from '../src/overlay.ts';
 import { VisualTracker } from '../src/tracker.ts';
-import { WorkerCore, type FrameReply, type GeometryReply, type CoverageReply } from '../src/protocol.ts';
+import { WorkerCore, type FrameReply, type GeometryReply, type CoverageReply, type DraftReply } from '../src/protocol.ts';
+import { priorFromDraft } from '../src/mapping.ts';
 import { makeGray } from '../src/image.ts';
 import { runScenario } from '../sim/runner.ts';
 import { MARKER_ID, MARKER_SIZE_M, scenario } from '../sim/scenarios.ts';
@@ -151,12 +152,24 @@ describe('worker core, recording, overlay', () => {
     expect(c.coverage!.score).toBeLessThan(0.6);
     expect(c.hint).not.toBeNull();
     expect(c.hint!.kind).not.toBe('done');
+    // Room capture: the worker's map as a map draft with descriptors (no images), usable as a prior map.
+    const d = core.handle({ type: 'draft', id: 3, spaceId: 'lab', mapId: 'room-1', frameId: 'frame-1' }).reply as DraftReply;
+    expect(d).toMatchObject({ type: 'draft', id: 3, error: null });
+    expect(d.draft!.descriptorAlgorithm).toBe('brief256-v1');
+    expect(d.draft!.producer).toBe('device');
+    expect(d.draft!.landmarks.length).toBeGreaterThan(50);
+    expect(d.stats!.exported).toBe(d.draft!.landmarks.length);
+    expect(Object.keys(d.draft!.landmarks[0]!).sort()).toEqual(['descriptor', 'id', 'observations', 'position']);
+    expect(priorFromDraft(d.draft!).length).toBe(d.draft!.landmarks.length);
   }, 120_000);
 
   it('worker: geometry before any map is null', () => {
     const core = new WorkerCore(() => 0);
     expect((core.handle({ type: 'geometry', id: 2 }).reply as GeometryReply).geometry).toBeNull();
     expect(core.handle({ type: 'coverage', id: 3 }).reply).toMatchObject({ type: 'coverage', id: 3, coverage: null, hint: null });
+    const d = core.handle({ type: 'draft', id: 4, spaceId: 'lab', mapId: 'm', frameId: 'f' }).reply as DraftReply;
+    expect(d.draft).toBeNull();
+    expect(d.error).toMatch(/no landmark/);
   });
 
   it('recording round trip', () => {

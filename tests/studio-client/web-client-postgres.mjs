@@ -1,10 +1,13 @@
 // The web SDK's Studio client (sdk/web/src/studio-upload.ts: manifest, framing, outbox, HTTP) against the real
 // map server route and PostgreSQL 16 Studio functions. Disposable database only: every fixture and grant is made
 // inside one transaction that is rolled back. Same fixture pattern as server/studio/test/http-postgres.mjs.
+// With ARMAP_STUDIO_UNITY=1 it also runs the Unity client's live test (sdk/unity/CoreTests StudioLiveTests) against
+// the same server while it listens.
 // Run: ARMAP_STUDIO_E2E=1 PGHOST=127.0.0.1 PGDATABASE=armap PGUSER=armap node tests/studio-client/web-client-postgres.mjs
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
+import {spawn} from 'node:child_process';
 import {createMapServer} from '../../server/src/http.mjs';
 import {createRequestGuard} from '../../server/src/request-limits.mjs';
 import {studioTaskApi} from '../../server/studio/task-api.mjs';
@@ -16,7 +19,9 @@ assert.equal(process.env.ARMAP_STUDIO_E2E,'1','set ARMAP_STUDIO_E2E=1: this test
 assert.equal(process.env.PGHOST,'127.0.0.1');
 const client=new pg.Client({statement_timeout:15000,connectionTimeoutMillis:5000});
 const hash=x=>createHash('sha256').update(x).digest('hex');
-const tokens={owner:'o'.repeat(43),worker:'w'.repeat(43)};
+// The Unity client has its own worker: per-actor upload admission (ar_map.admit_request) would otherwise answer
+// 429 after the web steps' uploads (which the clients rightly keep pending).
+const tokens={owner:'o'.repeat(43),worker:'w'.repeat(43),unity:'u'.repeat(43)};
 const project='studio-sdk',spaceId='studio-sdk-space',mapId='room',frameId='frame';
 const root='/v1/spaces/'+spaceId+'/maps/'+mapId+'/studio';
 const signatures=['studio_assign(text,text,text,text,text,text,text,bigint)','studio_cancel(text,text,text,text)','studio_list_tasks(text,text,text,text)','studio_submit(text,text,text,text,text,text,jsonb,text,bytea)'].map(s=>'ar_map.'+s);
@@ -31,9 +36,9 @@ const draft=n=>new TextEncoder().encode(JSON.stringify({schema:1,spaceId,mapId,b
 const info=(taskId,captureId)=>({captureId,taskId,spaceId,mapId,frameId,baseRevision:null,generation:0,platform:'web',provider:'wasm-vo',buildId:'sdk-e2e',
  durationMs:42000,frames:1200,trackingFrames:1100,coverage:0.5,positionSigmaM:null,calibrated:false});
 let server,base;
-const assign=async taskId=>{
+const assign=async (taskId,assigneeId='worker')=>{
  const r=await fetch(base+root+'/tasks',{method:'POST',headers:{authorization:'Bearer '+tokens.owner,'content-type':'application/json'},
-  body:JSON.stringify({taskId,assigneeId:'worker',frameId,baseRevision:null,generation:0})});
+  body:JSON.stringify({taskId,assigneeId,frameId,baseRevision:null,generation:0})});
  assert.equal(r.status,201,await r.text());
 };
 try{
@@ -45,7 +50,7 @@ try{
  }
  await client.query("SELECT ar_map.create_space($1,$2,'home')",[hash(tokens.owner),spaceId]);
  await client.query('SELECT ar_map.create_empty_map($1,$2,$3,$4)',[hash(tokens.owner),spaceId,mapId,frameId]);
- await client.query("SELECT ar_map.set_space_member($1,$2,'worker','contributor')",[hash(tokens.owner),spaceId]);
+ for(const m of ['worker','unity'])await client.query("SELECT ar_map.set_space_member($1,$2,$3,'contributor')",[hash(tokens.owner),spaceId,m]);
  for(const sig of signatures)await client.query('GRANT EXECUTE ON FUNCTION '+sig+' TO ar_map_api');
  await client.query('SET LOCAL ROLE ar_map_api');
  server=createMapServer({db,requestGuard:createRequestGuard({db}),studioTasks:studioTaskApi,studioSubmit:serverSubmit});
@@ -92,11 +97,24 @@ try{
  const signedIn=await anon.submit(c4,send);
  assert.equal(signedIn.state,'submitted');
 
+ // 5. The Unity SDK client on its own task (dotnet test, while this server listens).
+ let receipts=3;
+ if(process.env.ARMAP_STUDIO_UNITY==='1'){
+  await assign('task-unity','unity');
+  const fixture=JSON.stringify({url:base+'/',token:tokens.unity,spaceId,mapId,taskId:'task-unity'});
+  const code=await new Promise((resolve,reject)=>{
+   const p=spawn('dotnet',['test','--nologo','--filter','FullyQualifiedName~StudioLiveTests'],{cwd:new URL('../../sdk/unity/CoreTests',import.meta.url),env:{...process.env,ARMAP_STUDIO_LIVE:fixture},stdio:'inherit'});
+   p.on('error',reject);p.on('exit',resolve);
+  });
+  assert.equal(code,0,'Unity Studio live test');
+  receipts++;
+ }
+
  await client.query('RESET ROLE');
  const stored=await client.query('SELECT count(*)::int AS n FROM ar_map.studio_receipts WHERE space_id=$1',[spaceId]);
- assert.equal(stored.rows[0].n,3,'task-a once (replay is not a second receipt), task-b, task-c');
+ assert.equal(stored.rows[0].n,receipts,'task-a once (replay is not a second receipt), task-b, task-c (+ task-unity)');
  await client.query('ROLLBACK');
- console.log('STUDIO_WEB_CLIENT_POSTGRES_OK: submit, replay from a second outbox, conflict, offline retry, expired session kept pending');
+ console.log('STUDIO_WEB_CLIENT_POSTGRES_OK: submit, replay from a second outbox, conflict, offline retry, expired session kept pending'+(receipts>3?', Unity client':''));
 }finally{
  if(server){server.closeAllConnections();await new Promise(r=>server.close(r))}
  await client.query('ROLLBACK').catch(()=>{});await client.end();

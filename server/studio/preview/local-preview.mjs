@@ -12,6 +12,7 @@ import {createReadiness} from '../../src/readiness.mjs';
 import {createRequestGuard} from '../../src/request-limits.mjs';
 import {createMapServer} from '../../src/http.mjs';
 import {studioAdapters} from '../runtime.mjs';
+import {checkStudioProcess} from './process-smoke.mjs';
 const env=process.env;
 assert.equal(env.AR_MAP_LOCAL_PREVIEW,'1');assert.equal(env.PGHOST,'127.0.0.1');assert.equal(env.PGDATABASE,'studio_preview');assert.equal(env.PGUSER,'studio_admin');assert.match(env.PGPASSWORD??'',/^[0-9a-f]{64}$/);assert.match(env.PGPORT??'',/^\d+$/);
 const hash=x=>createHash('sha256').update(x).digest('hex');
@@ -61,6 +62,21 @@ try{
  await admin.query(disable);await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
  await admin.query(disable);await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
  await admin.query(install);await verifyStudioRuntime(pool);
+ if(env.AR_MAP_PREVIEW_PROCESS==='1'){
+  const cfg={databaseUrl:'postgresql://studio_preview_api:'+pw+'@127.0.0.1:'+env.PGPORT+'/studio_preview',space,map,token:tokens.owner};
+  await checkStudioProcess({...cfg,enabled:undefined});
+  await checkStudioProcess({...cfg,enabled:'0'});
+  await checkStudioProcess({...cfg,enabled:'invalid',expectedStartup:false});
+  await checkStudioProcess({...cfg,enabled:'1',signedPolicy:'0',expectedStartup:false});
+  await checkStudioProcess({...cfg,enabled:'1',expectedStatus:200});
+  await admin.query(disable);
+  await checkStudioProcess({...cfg,enabled:'1',expectedStartup:false});
+  await checkStudioProcess({...cfg,enabled:'0'});
+  await admin.query(install);
+  await checkStudioProcess({...cfg,enabled:'1',expectedStatus:200});
+  console.log('STUDIO_PROCESS_ACCEPTANCE_OK');
+  await stop();
+ }else{
  await admin.end();
  console.log('STUDIO_OPERATOR_POLICY_OK');
  const studio=await studioAdapters({db:pool,enabled:'1',signedPolicy:'1'});
@@ -110,5 +126,6 @@ try{
  console.log('UI: '+uiOrigin+'  API: '+origin+'  Space: '+space+'  Map: '+map);
  for(const [a,t] of Object.entries(tokens))console.log(a+' token: '+t);
  console.log('Refresh review queue with owner or reviewer token. Ctrl+C destroys the disposable DB.');
+ }
  }
 }catch{console.error('STUDIO_PREVIEW_FAILED');process.exitCode=1;await stop()}

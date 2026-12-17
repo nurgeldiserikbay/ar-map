@@ -62,6 +62,8 @@ BEGIN
  BEGIN PERFORM studio_list_tasks(repeat('e',64),'read-space','map','mine'); RAISE EXCEPTION 'foreign project'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM studio_list_tasks(repeat('b',64),'read-space','map','all'); RAISE EXCEPTION 'unknown mode'; EXCEPTION WHEN invalid_parameter_value THEN NULL; END;
  IF (SELECT body FROM studio_review_payload(repeat('c',64),'read-space','map','candidate')) IS DISTINCT FROM convert_to('{}','UTF8') THEN RAISE EXCEPTION 'payload bytes'; END IF;
+ IF (SELECT manifest->>'captureId' FROM studio_review_payload(repeat('c',64),'read-space','map','candidate')) IS DISTINCT FROM 'capture' THEN RAISE EXCEPTION 'manifest scope'; END IF;
+ IF (SELECT manifest_digest FROM studio_review_payload(repeat('c',64),'read-space','map','candidate')) IS DISTINCT FROM repeat('f',64) THEN RAISE EXCEPTION 'manifest digest'; END IF;
  IF EXISTS(SELECT 1 FROM studio_review_payload(repeat('b',64),'read-space','map','candidate')) THEN RAISE EXCEPTION 'own payload'; END IF;
  IF EXISTS(SELECT 1 FROM studio_review_payload(repeat('c',64),'read-space','other-map','candidate')) THEN RAISE EXCEPTION 'wrong map payload'; END IF;
  BEGIN PERFORM studio_review_payload(repeat('d',64),'read-space','map','candidate'); RAISE EXCEPTION 'contributor payload'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;

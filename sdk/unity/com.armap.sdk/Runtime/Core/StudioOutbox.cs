@@ -19,6 +19,24 @@ namespace ArMap.Sdk
         public StudioSubmitReceipt(string candidateId, bool replayed) { CandidateId = candidateId; Replayed = replayed; }
     }
 
+    /// <summary>
+    /// A Studio task assigned to the signed-in worker (studio-task-http-v1 GET …/studio/tasks). Status: assigned,
+    /// cancelled, stale, quarantined, accepted, rejected or published; only "assigned" takes a capture.
+    /// </summary>
+    public sealed class StudioTask
+    {
+        public string TaskId, SpaceId, MapId, FrameId, BaseRevision, Status, CandidateId;
+        public long Generation;
+        public bool CanCapture => Status == "assigned";
+
+        /// <summary>The capture fields that come from this task; the caller fills the rest (build, duration, quality).</summary>
+        public StudioCaptureInfo NewCapture() => new StudioCaptureInfo
+        {
+            CaptureId = StudioUpload.NewCaptureId(), TaskId = TaskId, SpaceId = SpaceId, MapId = MapId, FrameId = FrameId,
+            BaseRevision = BaseRevision, Generation = Generation,
+        };
+    }
+
     /// <summary>Sends one framed Studio upload (<see cref="StudioUpload.Frame"/>).</summary>
     public interface IStudioCaptureTransport
     {
@@ -34,6 +52,7 @@ namespace ArMap.Sdk
     public sealed class HttpStudioCaptureTransport : IStudioCaptureTransport, IDisposable
     {
         private const int MaxResponseBytes = 4096;
+        private const int MaxTaskListBytes = 131072;  // 256 tasks
         private readonly HttpClient _http;
         private readonly bool _ownsHttp;
         private readonly string _root;
@@ -61,6 +80,48 @@ namespace ArMap.Sdk
         {
             if (!Ids.Valid(spaceId) || !Ids.Valid(mapId) || !Ids.Valid(taskId) || body == null || body.Length < 6
                 || body.Length > 4 + StudioUpload.MaxManifestBytes + StudioUpload.MaxMapBytes) throw Fail(SdkErrorCode.InvalidArgument);
+            string url = _root + "/v1/spaces/" + spaceId + "/maps/" + mapId + "/studio/tasks/" + taskId + "/capture";
+            var d = await Send(HttpMethod.Post, url, body, MaxResponseBytes, ct).ConfigureAwait(false) as Dictionary<string, object>;
+            if (d == null || !(d.TryGetValue("candidateId", out var c) && c is string cs && Ids.Valid(cs))
+                || !(d.TryGetValue("replayed", out var r) && r is bool rb)) throw Fail(SdkErrorCode.Internal, true);
+            return new StudioSubmitReceipt(cs, rb);
+        }
+
+        /// <summary>The signed-in worker's tasks on this map (at most 256). Throws <see cref="SdkException"/> as <see cref="ForStatus"/>.</summary>
+        public async Task<List<StudioTask>> ListTasksAsync(string spaceId, string mapId, CancellationToken ct)
+        {
+            if (!Ids.Valid(spaceId) || !Ids.Valid(mapId)) throw Fail(SdkErrorCode.InvalidArgument);
+            string url = _root + "/v1/spaces/" + spaceId + "/maps/" + mapId + "/studio/tasks";
+            var d = await Send(HttpMethod.Get, url, null, MaxTaskListBytes, ct).ConfigureAwait(false) as Dictionary<string, object>;
+            if (d == null || d.Count != 1 || !(d.TryGetValue("tasks", out var tv) && tv is List<object> list) || list.Count > 256) throw Fail(SdkErrorCode.Internal, true);
+            var r = new List<StudioTask>();
+            var seen = new HashSet<string>();
+            foreach (var o in list)
+            {
+                var t = o as Dictionary<string, object>;
+                if (t == null) throw Fail(SdkErrorCode.Internal, true);
+                var task = new StudioTask
+                {
+                    TaskId = Str(t, "taskId"), SpaceId = Str(t, "spaceId"), MapId = Str(t, "mapId"), FrameId = Str(t, "frameId"),
+                    BaseRevision = Str(t, "baseRevision"), Status = Str(t, "status"), CandidateId = Str(t, "candidateId"),
+                };
+                bool candidateState = task.Status == "quarantined" || task.Status == "accepted" || task.Status == "rejected" || task.Status == "published";
+                bool known = candidateState || task.Status == "assigned" || task.Status == "cancelled" || task.Status == "stale";
+                if (!Ids.Valid(task.TaskId) || !seen.Add(task.TaskId) || task.SpaceId != spaceId || task.MapId != mapId || !Ids.Valid(task.FrameId)
+                    || !(t.TryGetValue("baseRevision", out var br) && (br == null || Ids.Valid(br as string)))
+                    || !(t.TryGetValue("generation", out var g) && g is double gd && gd >= 0 && gd <= Ids.MaxSafeInteger && gd == Math.Floor(gd))
+                    || !known || !(t.TryGetValue("candidateId", out var cv) && (candidateState ? Ids.Valid(cv as string) : cv == null)))
+                    throw Fail(SdkErrorCode.Internal, true);
+                task.Generation = (long)(double)t["generation"];
+                r.Add(task);
+            }
+            return r;
+        }
+
+        private static string Str(Dictionary<string, object> d, string k) => d.TryGetValue(k, out var v) ? v as string : null;
+
+        private async Task<object> Send(HttpMethod method, string url, byte[] body, int maxResponse, CancellationToken ct)
+        {
             if (ct.IsCancellationRequested) throw Fail(SdkErrorCode.Cancelled);
             using (var deadline = new CancellationTokenSource(_timeout))
             using (var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token))
@@ -69,22 +130,21 @@ namespace ArMap.Sdk
                 {
                     string token = await _getToken(linked.Token).ConfigureAwait(false);
                     if (!AnchorHttp.ValidToken(token)) throw Fail(SdkErrorCode.Unauthorized, true);
-                    string url = _root + "/v1/spaces/" + spaceId + "/maps/" + mapId + "/studio/tasks/" + taskId + "/capture";
-                    using (var req = new HttpRequestMessage(HttpMethod.Post, url))
+                    using (var req = new HttpRequestMessage(method, url))
                     {
                         req.Headers.TryAddWithoutValidation("authorization", "Bearer " + token);
                         req.Headers.TryAddWithoutValidation("accept", "application/json");
                         req.Headers.CacheControl = new CacheControlHeaderValue { NoStore = true };
-                        req.Content = new ByteArrayContent(body);
-                        req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                        if (body != null)
+                        {
+                            req.Content = new ByteArrayContent(body);
+                            req.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                        }
                         using (var res = await _http.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, linked.Token).ConfigureAwait(false))
                         {
                             int st = (int)res.StatusCode;
                             if (st < 200 || st > 299) throw ForStatus(st);
-                            var d = await ReadJson(res, linked.Token).ConfigureAwait(false) as Dictionary<string, object>;
-                            if (d == null || !(d.TryGetValue("candidateId", out var c) && c is string cs && Ids.Valid(cs))
-                                || !(d.TryGetValue("replayed", out var r) && r is bool rb)) throw Fail(SdkErrorCode.Internal, true);
-                            return new StudioSubmitReceipt(cs, rb);
+                            return await ReadJson(res, maxResponse, linked.Token).ConfigureAwait(false);
                         }
                     }
                 }
@@ -112,7 +172,7 @@ namespace ArMap.Sdk
             return Fail(SdkErrorCode.InvalidArgument);
         }
 
-        private static async Task<object> ReadJson(HttpResponseMessage res, CancellationToken ct)
+        private static async Task<object> ReadJson(HttpResponseMessage res, int maxBytes, CancellationToken ct)
         {
             if (res.Content == null) throw Fail(SdkErrorCode.Internal, true);
             using (var s = await res.Content.ReadAsStreamAsync().ConfigureAwait(false))
@@ -123,7 +183,7 @@ namespace ArMap.Sdk
                 {
                     int n = await s.ReadAsync(buf, 0, buf.Length, ct).ConfigureAwait(false);
                     if (n == 0) break;
-                    if (ms.Length + n > MaxResponseBytes) throw Fail(SdkErrorCode.Internal, true);
+                    if (ms.Length + n > maxBytes) throw Fail(SdkErrorCode.Internal, true);
                     ms.Write(buf, 0, n);
                 }
                 try { return StrictJson.Parse(new UTF8Encoding(false, true).GetString(ms.ToArray())); }

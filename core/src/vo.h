@@ -59,7 +59,8 @@ struct VoResult {
 };
 
 // nullptr when the buffers cannot be allocated.
-Vo* vo_create(uint32_t max_width, uint32_t max_height, double marker_size_m);
+// outdoor: floor prior and floor seeding (AR_TRACKER_CONFIG_OUTDOOR).
+Vo* vo_create(uint32_t max_width, uint32_t max_height, double marker_size_m, bool outdoor);
 void vo_destroy(Vo* vo);
 void vo_reset(Vo* vo);
 void vo_step(Vo* vo, const VoFrame& f, VoResult* out);

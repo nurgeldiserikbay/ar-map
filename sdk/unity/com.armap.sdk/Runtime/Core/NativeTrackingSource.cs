@@ -63,9 +63,10 @@ namespace ArMap.Sdk
         /// <param name="markerSizeM">Printed side of its black square, metres.</param>
         /// <param name="maxWidth">Largest frame width that will be pushed (the tracker allocates for it once).</param>
         /// <param name="maxHeight">Largest frame height that will be pushed.</param>
-        public NativeTrackingSource(int markerId, double markerSizeM, int maxWidth, int maxHeight)
+        /// <param name="outdoor">Outdoor mode of the tracker (<see cref="NativeTracker(int, double, int, int, int, bool)"/>).</param>
+        public NativeTrackingSource(int markerId, double markerSizeM, int maxWidth, int maxHeight, bool outdoor = false)
         {
-            Tracker = new NativeTracker(markerId, markerSizeM, maxWidth, maxHeight);
+            Tracker = new NativeTracker(markerId, markerSizeM, maxWidth, maxHeight, outdoor: outdoor);
             Detector = new ArucoDetector();
             _markerId = markerId;
             _markerSizeM = markerSizeM;
@@ -126,7 +127,7 @@ namespace ArMap.Sdk
             _lastUs = us;
             if (Recorder != null)
             {
-                if (!Recorder.Started) Recorder.Begin(tw, th, tk, _markerId, _markerSizeM, _imuCfd, _imuOffUs);
+                if (!Recorder.Started) Recorder.Begin(tw, th, tk, _markerId, _markerSizeM, _imuCfd, _imuOffUs, Tracker.Outdoor);
                 Recorder.Frame(us, img, tw, th, markers, Last, referenceWorldFromCamera);
             }
             if (Comparison != null && Last.HasPose && referenceWorldFromCamera.HasValue && referenceWorldFromCamera.Value.IsRigid)

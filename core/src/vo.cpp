@@ -34,6 +34,24 @@ constexpr double kMinParallaxDeg = 3;
 constexpr uint32_t kStarvingTracks = 20;     // fewer mapped tracks than this: the map is running out
 constexpr double kStarvingParallaxDeg = 2.5;  // ... and new points may be made from this ray angle (gyro only)
 constexpr double kMaxTriDepthM = 20;
+// Far scene (tracker.ts farScene*): when the median depth of the tracked map points exceeds kFarSceneDepthM (back
+// below 0.7×), mapping takes far points (≥ kFarPointDepthM) from a smaller ray angle and farther away, and accepts a
+// poorer limited pose: walking towards points 5–40 m away never gives them 3°, so the room rules stop mapping and the
+// tracks die out (a street). Rooms never switch to it.
+constexpr double kFarSceneDepthM = 6;
+constexpr double kFarPointDepthM = 6;
+constexpr double kFarMinParallaxDeg = 1.5;
+constexpr double kFarMaxTriDepthM = 60;
+// tracker.ts uses 5; native: 8 keeps the pose through the turn at the end of the street on 8/8 noise seeds (5: 6/8).
+constexpr double kFarLimitedMapFactor = 8;
+// Outdoor mode (AR_TRACKER_CONFIG_OUTDOOR, tracker.ts outdoor): the floor (map y = 0, where the marker lies) as a soft
+// prior on free BA points near it, and floor seeding: an unmapped track whose ray meets the floor within
+// kFloorSeedMaxM becomes a landmark at once. Off indoors (the prior made rooms worse in tracker.ts's bench).
+constexpr double kFloorPriorSigmaM = 0.05;
+constexpr double kFloorBandM = 0.3;
+constexpr double kFloorMinBelowM = 0.8;
+constexpr double kFloorSeedMaxM = 6;
+constexpr double kFloorSeedMinDown = 0.14;  // ray at least ~8° below the horizon
 constexpr double kMarkerWeight = 30;  // tracker.ts uses 10; at 320 px 30 is better over 3 noise seeds (docs/native-tracker.md)
 constexpr double kMinMarkerSidePx = 14;
 constexpr double kMaxMarkerRmsPx = 1.5;
@@ -425,6 +443,8 @@ struct Vo {
   bool ba_gacc_ok;
   void* ba_scratch;
   size_t ba_scratch_cap;
+  int32_t* ba_plane_idx;  // floor priors (outdoor): point index and n, d, sigma per prior
+  double* ba_plane_nd;
 
   // Blurred level 0 for descriptors (computed at most once per frame) and relocalisation buffers.
   float* blurred;
@@ -482,6 +502,11 @@ struct Vo {
   int64_t last_loop_us;
   bool has_loop;
   uint32_t loop_tick;
+
+  // Far scene (median depth of the tracked map points, smoothed) and the outdoor mode (set at creation).
+  double scene_depth;
+  bool far_scene;
+  bool outdoor;
 };
 
 namespace {
@@ -803,6 +828,88 @@ void refine_landmark(Vo* v, const double* K, const Track& t, const double* T, bo
   if (solve3(l.A, l.b, X)) std::memcpy(l.X, X, sizeof X);
 }
 
+void add_keyframe(Vo* v, int64_t us, const double* T);
+
+// Median camera depth of the tracked map points, smoothed; switches the far-scene mapping values (tracker.ts
+// updateSceneDepth).
+void update_scene_depth(Vo* v, const double* T) {
+  double d[kMaxTracks];
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < v->n_tracks; i++) {
+    if (v->tracks[i].lm < 0) continue;
+    const double* X = v->lms[v->tracks[i].lm].X;
+    const double z = T[6] * X[0] + T[7] * X[1] + T[8] * X[2] + T[11];
+    if (z > 0) d[n++] = z;
+  }
+  if (n < 8) return;
+  std::nth_element(d, d + n / 2, d + n);
+  const double med = d[n / 2];
+  v->scene_depth = v->scene_depth > 0 ? 0.7 * v->scene_depth + 0.3 * med : med;
+  if (!v->far_scene && v->scene_depth > kFarSceneDepthM) v->far_scene = true;
+  else if (v->far_scene && v->scene_depth < 0.7 * kFarSceneDepthM) v->far_scene = false;
+}
+
+// Floor seeding allowed from this pose: outdoor mode, camera well above the floor.
+bool floor_seed_ok(const Vo* v, const double* T) {
+  if (!v->outdoor) return false;
+  double C[3];
+  center(T, C);
+  return C[1] >= kFloorMinBelowM;
+}
+
+// Where the ray of pixel (x, y) meets the floor within kFloorSeedMaxM (false: above the horizon band or too far).
+bool floor_point(const double* K, const double* T, double x, double y, double* X) {
+  double C[3], d[3];
+  center(T, C);
+  ray_in_map(K, T, x, y, d);
+  if (d[1] > -kFloorSeedMinDown) return false;
+  const double s = -C[1] / d[1];
+  X[0] = C[0] + s * d[0];
+  X[1] = 0;
+  X[2] = C[2] + s * d[2];
+  return std::hypot(X[0] - C[0], X[2] - C[2]) <= kFloorSeedMaxM;
+}
+
+// Map running out while floor seeding is on (a turn at the end of a street): the slots of unmapped tracks that cannot
+// be seeded (above the floor band) go to new corners on the paving (tracker.ts freeSlotsForSeeding).
+void free_slots_for_seeding(Vo* v, const double* K, const double* T) {
+  uint32_t mapped = 0;
+  for (uint32_t i = 0; i < v->n_tracks; i++) mapped += v->tracks[i].lm >= 0;
+  if (mapped >= 2 * kMinInliers || v->n_tracks < kMaxTracks) return;
+  for (uint32_t i = v->n_tracks; i-- > 0;) {
+    const Track& t = v->tracks[i];
+    double X[3];
+    if (t.lm < 0 && !floor_point(K, T, t.x, t.y, X)) release_track(v, i);
+  }
+}
+
+// An unmapped track placed on the floor where its ray meets it (one ray: refined as it is seen again; a seed that is
+// not on the floor stops reprojecting once the camera moves and is dropped as an outlier).
+bool seed_on_floor(Vo* v, const VoFrame& f, const double* T, Track& t, bool marker_visible) {
+  double X[3];
+  if (!floor_point(f.K, T, t.x, t.y, X)) return false;
+  if (!can_describe(static_cast<int>(f.width), static_cast<int>(f.height), t.x, t.y)) return false;
+  const int32_t id = alloc_landmark(v);
+  if (id < 0) return false;
+  Landmark& l = v->lms[id];
+  const uint32_t gen = l.gen + 1;
+  std::memset(&l, 0, sizeof l);
+  l.gen = gen;
+  std::memcpy(l.X, X, sizeof X);
+  l.alive = true;
+  l.anchored = marker_visible;
+  l.created_us = f.ts_us;
+  l.kf = v->next_kf;
+  l.last_seen_us = f.ts_us;
+  l.seen = 1;
+  l.uses = 1;
+  add_ray(l, f.K, T, t.x, t.y);
+  describe(blurred_level0(v, f), static_cast<int>(f.width), static_cast<int>(f.height), t.x, t.y, l.desc);
+  v->n_lm_alive++;
+  t.lm = id;
+  return true;
+}
+
 // tracker.ts extendMap (room parameters): triangulate tracks with enough ray angle since their birth.
 uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visible) {
   const double* K = f.K;
@@ -814,6 +921,11 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
   uint32_t mapped = 0;
   for (uint32_t i = 0; i < v->n_tracks; i++) mapped += v->tracks[i].lm >= 0;
   const double min_par = f.has_gyro && mapped < kStarvingTracks ? kStarvingParallaxDeg : kMinParallaxDeg;
+  // Far scene, per point: a far point may be made with less ray angle (walking never gives it 3°); a near point still
+  // needs the room value.
+  const bool far_ok = v->far_scene;
+  const double first_par = far_ok ? std::min(min_par, kFarMinParallaxDeg) : min_par;
+  const bool seed = floor_seed_ok(v, T);
   for (uint32_t i = 0; i < v->n_tracks; i++) {
     Track& t = v->tracks[i];
     if (t.lm >= 0) {
@@ -839,7 +951,10 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     ray_in_map(K, t.bT, t.bx, t.by, da);
     ray_in_map(K, T, t.x, t.y, db);
     const double par = std::acos(std::max(-1.0, std::min(1.0, dot3(da, db)))) / kDeg;
-    if (par < min_par) continue;
+    if (par < first_par) {
+      if (seed && seed_on_floor(v, f, T, t, marker_visible)) created++;
+      continue;
+    }
     // Two-ray least squares (the accumulator of add_ray with unit weights).
     double A[9] = {0}, b[3] = {0}, ca[3], cb[3], X[3];
     center(t.bT, ca);
@@ -855,14 +970,17 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
         }
     }
     bool good = solve3(A, b, X);
-    double ua, va, za, ub, vb, zb;
+    double ua, va, za, ub, vb, zb = 0;
     if (good) good = project(K, t.bT, X, 0.05, &ua, &va, &za) && project(K, T, X, 0.05, &ub, &vb, &zb);
+    const bool far = far_ok && good && zb >= kFarPointDepthM;
+    if (good && !far && par < min_par) continue;  // near point: wait for more angle, keep the birth
     if (good) {
       const double ra[3] = {X[0] - ca[0], X[1] - ca[1], X[2] - ca[2]}, rb[3] = {X[0] - cb[0], X[1] - cb[1], X[2] - cb[2]};
       const double cosp = dot3(ra, rb) / (len3(ra) * len3(rb));
       const double tri_par = std::acos(std::max(-1.0, std::min(1.0, cosp))) / kDeg;
       const double reproj = std::max(std::hypot(ua - t.bx, va - t.by), std::hypot(ub - t.x, vb - t.y));
-      good = reproj <= 2 * kReprojPx && zb <= kMaxTriDepthM && tri_par >= min_par * 0.8;
+      good = reproj <= 2 * kReprojPx && zb <= (far ? kFarMaxTriDepthM : kMaxTriDepthM) &&
+             tri_par >= (far ? kFarMinParallaxDeg : min_par) * 0.8;
     }
     if (!good) {
       // Not triangulable well (moving object, bad track): the track is re-born here.
@@ -894,20 +1012,24 @@ uint32_t extend_map(Vo* v, const VoFrame& f, const double* T, bool marker_visibl
     describe_plane(v, f, T, l, t.x, t.y, zb);
     created++;
   }
-  if (created) {
-    // The frame becomes a keyframe (the ring drops the oldest when full).
+  if (created) add_keyframe(v, f.ts_us, T);
+  return created;
+}
+
+// The frame becomes a keyframe (the ring drops the oldest when full).
+void add_keyframe(Vo* v, int64_t us, const double* T) {
+  {
     if (v->n_kf == kMaxKeyframes) {
       v->kf_head = (v->kf_head + 1) % kMaxKeyframes;
       v->n_kf--;
     }
     Keyframe& k = v->kfs[(v->kf_head + v->n_kf) % kMaxKeyframes];
     k.id = v->next_kf++;
-    k.us = f.ts_us;
+    k.us = us;
     std::memcpy(k.T, T, sizeof k.T);
     k.odo = v->odometer;
     v->n_kf++;
   }
-  return created;
 }
 
 
@@ -1576,9 +1698,27 @@ bool local_ba(Vo* v, const double* K, int64_t now, double* T, bool marker_in_vie
     v->ba_prior_rel[10 * nP + 9] = std::sqrt((kGyroBiasSigma * dt) * (kGyroBiasSigma * dt) + kGyroNoise * kGyroNoise * dt + 1e-6);
     nP++;
   }
+  // Outdoor: free points near the floor and well under the camera are pulled to y = 0 (holds the metric scale).
+  uint32_t nPl = 0;
+  if (v->outdoor) {
+    double C[3];
+    center(T, C);
+    for (uint32_t j = 0; j < nX; j++) {
+      const double y = v->ba_points[3 * j + 1];
+      if (v->ba_point_fixed[j] || std::fabs(y) >= kFloorBandM || C[1] - y <= kFloorMinBelowM) continue;
+      v->ba_plane_idx[nPl] = static_cast<int32_t>(j);
+      double* nd = v->ba_plane_nd + 5 * nPl;
+      nd[0] = 0;
+      nd[1] = 1;
+      nd[2] = 0;
+      nd[3] = 0;
+      nd[4] = kFloorPriorSigmaM;
+      nPl++;
+    }
+  }
   double stats[4];
   const ar_status s = ba_solve_planes(K, nW, v->ba_poses, v->ba_pose_fixed, nX, v->ba_points, v->ba_point_fixed, nO,
-                                      v->ba_obs_idx, v->ba_obs_xy, nP, v->ba_prior_idx, v->ba_prior_rel, 0, nullptr, nullptr, kAssumedSigmaPx,
+                                      v->ba_obs_idx, v->ba_obs_xy, nP, v->ba_prior_idx, v->ba_prior_rel, nPl, v->ba_plane_idx, v->ba_plane_nd, kAssumedSigmaPx,
                                       kReprojPx, kBaIterations, stats, v->ba_scratch, v->ba_scratch_cap, nullptr);
   (void)nFree;
   if (s != AR_OK || !(stats[1] < stats[0]) || stats[3] > nO * 0.2) return false;
@@ -1609,7 +1749,7 @@ bool local_ba(Vo* v, const double* K, int64_t now, double* T, bool marker_in_vie
 }
 }  // namespace
 
-Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
+Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m, bool outdoor) {
   Vo* v = static_cast<Vo*>(std::calloc(1, sizeof(Vo)));
   if (!v) return nullptr;
   v->max_w = max_w;
@@ -1664,6 +1804,9 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->ba_obs_xy = static_cast<double*>(std::calloc(2 * kBaMaxObs, sizeof(double)));
   v->ba_scratch_cap = ba_scratch_bytes(kBaWindow, kBaMaxPoints, kBaMaxObs, kBaWindow);
   v->ba_scratch = std::calloc(1, v->ba_scratch_cap);
+  v->ba_plane_idx = static_cast<int32_t*>(std::calloc(kBaMaxPoints, sizeof(int32_t)));
+  v->ba_plane_nd = static_cast<double*>(std::calloc(5 * kBaMaxPoints, sizeof(double)));
+  v->outdoor = outdoor;
   v->kfs = static_cast<Keyframe*>(std::calloc(kMaxKeyframes, sizeof(Keyframe)));
   v->chain = static_cast<double*>(std::calloc(40 * static_cast<size_t>(kMaxKeyframes + 2), sizeof(double)));
   v->g_lm = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
@@ -1675,7 +1818,7 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m) {
   v->grid_next = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
   if (!v->grid_mark || !v->grid_head || !v->grid_next || !v->kfs || !v->chain || !v->g_lm || !v->g_d || !v->cand || !v->blurred || !v->blur_tmp || !v->q_desc || !v->q_xy || !v->t_desc || !v->t_ids || !v->match_scratch || !v->matches ||
       !v->r_X || !v->r_p || !v->r_w || !v->r_depth || !v->r_bear || !v->r_inl || !v->ba || !v->ba_poses || !v->ba_pose_fixed || !v->ba_points || !v->ba_point_fixed || !v->ba_point_lm ||
-      !v->ba_obs_idx || !v->ba_obs_xy || !v->ba_scratch || !v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
+      !v->ba_obs_idx || !v->ba_obs_xy || !v->ba_scratch || !v->ba_plane_idx || !v->ba_plane_nd || !v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||
       !v->guesses || !v->klt_out || !v->klt_ok || !v->corner_scratch || !v->corner_out || !v->occ || !v->pX || !v->pp ||
       !v->pw || !v->pdepth || !v->pinl || !v->pidx) {
     vo_destroy(v);
@@ -1716,6 +1859,8 @@ void vo_destroy(Vo* v) {
   std::free(v->ba_obs_idx);
   std::free(v->ba_obs_xy);
   std::free(v->ba_scratch);
+  std::free(v->ba_plane_idx);
+  std::free(v->ba_plane_nd);
   std::free(v->blurred);
   std::free(v->blur_tmp);
   std::free(v->q_desc);
@@ -1791,6 +1936,8 @@ void vo_reset(Vo* v) {
   v->last_loop_us = 0;
   v->has_loop = false;
   v->loop_tick = 0;
+  v->scene_depth = 0;
+  v->far_scene = false;
   v->prior_loaded = false;
   v->ever_posed = false;
 }
@@ -2168,9 +2315,11 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
     }
 
     // 5. Mapping (also in a mildly degraded state, so the map keeps growing as old points leave the view).
+    if (posed) update_scene_depth(v, T);
+    const double map_factor = v->far_scene ? kFarLimitedMapFactor : kLimitedMapFactor;
     const bool mappable = posed && (r.state == kVoTracking ||
                                     (r.state == kVoLimited && ref_n_inl >= kLimitedInliers + 2 &&
-                                     ref_rel_std * kAssumedSigmaPx <= kMaxRelStd * kLimitedMapFactor));
+                                     ref_rel_std * kAssumedSigmaPx <= kMaxRelStd * map_factor));
     if (mappable) {
       // 5a. Local bundle adjustment when a new window frame is taken (no marker in view).
       if (vo.ok && !conflict && !reloc && local_ba(v, K, f.ts_us, T, mk)) r.ba = true;
@@ -2185,7 +2334,22 @@ void vo_step(Vo* v, const VoFrame& f, VoResult* out) {
         if (dt < gate_m && dr < 2 * kDeg) mapT = m.T;
       }
       r.new_landmarks = extend_map(v, f, mapT, mapT == m.T);
+      if (floor_seed_ok(v, mapT)) free_slots_for_seeding(v, K, mapT);
       spawn_tracks(v, f, mapT);
+    } else if (posed && v->far_scene) {
+      // Far scene, not mappable (turning round at the end of a street): new tracks keep coming, so there is something
+      // to triangulate once the pose is good again; outdoors, tracks going down to the paving are placed at once.
+      if (floor_seed_ok(v, T)) {
+        free_slots_for_seeding(v, K, T);
+        uint32_t n = 0;
+        for (uint32_t i = 0; i < v->n_tracks; i++)
+          if (v->tracks[i].lm < 0 && seed_on_floor(v, f, T, v->tracks[i], false)) n++;
+        if (n) {
+          r.new_landmarks += n;
+          add_keyframe(v, f.ts_us, T);
+        }
+      }
+      spawn_tracks(v, f, T);
     } else if (!posed) {
       // Lost: tracks keep following the image; unmapped tracks lose their (unknown) birth pose.
       for (uint32_t i = 0; i < v->n_tracks; i++) v->tracks[i].has_birth = false;

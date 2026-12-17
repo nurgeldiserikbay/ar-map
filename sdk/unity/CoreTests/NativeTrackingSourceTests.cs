@@ -428,6 +428,35 @@ namespace ArMap.Sdk.CoreTests
         }
 
         /// <summary>
+        /// Outdoor mode (streets: the marker on the ground) is set when the source is made: it tracks the marker as
+        /// indoors, and its recordings say "outdoor":true so tracker_replay replays them in the same mode.
+        /// </summary>
+        [Test]
+        public void OutdoorModeTracksTheMarkerAndMarksItsRecordings()
+        {
+            Assert.That(NativeTracker.SupportsOutdoor, Is.True);
+            foreach (bool outdoor in new[] { false, true })
+            {
+                var stream = new System.IO.MemoryStream();
+                using var src = new NativeTrackingSource(MarkerId, Size, W, H, outdoor) { Recorder = new ArfrRecorder(stream, "street") };
+                Assert.That(src.Tracker.Outdoor, Is.EqualTo(outdoor));
+                for (int i = 0; i < 10; i++)
+                {
+                    var cam = new V3(0.02 * i, 0.9, 0.55);
+                    src.Step(1000 + i * 50, Render(cam, 0.1, -1.0, true), W, H, K);
+                    Assert.That(src.Last.HasPose, Is.True, $"outdoor {outdoor}, frame {i}");
+                    Assert.That((src.Last.MapFromCamera.T - cam).Length, Is.LessThan(0.03), $"outdoor {outdoor}, frame {i}");
+                }
+                var b = stream.ToArray();
+                string head = System.Text.Encoding.UTF8.GetString(b, 10, BitConverter.ToInt32(b, 6));
+                using var doc = System.Text.Json.JsonDocument.Parse(head);
+                bool has = doc.RootElement.TryGetProperty("outdoor", out var o);
+                Assert.That(has, Is.EqualTo(outdoor), head);
+                if (has) Assert.That(o.GetBoolean(), Is.True);
+            }
+        }
+
+        /// <summary>
         /// A device recording (frames, markers, IMU, answers) read back and pushed through a fresh tracker gives the very
         /// same poses: the file holds everything the tracker got. The file is kept for core/tools/tracker_replay
         /// (printed path) and removed otherwise.

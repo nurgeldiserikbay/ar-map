@@ -54,6 +54,9 @@ namespace ArMap.Sdk
         public const uint CapMapPoints = 0x8;
         public const uint CapMapExport = 0x10;
         public const uint CapPriorMap = 0x20;
+        public const uint CapOutdoor = 0x40;
+        /// <summary>ar_tracker_config_v1.flags: outdoor mode (AR_TRACKER_CONFIG_OUTDOOR).</summary>
+        public const uint ConfigOutdoor = 0x1;
         public const int MaxPriorPoints = 3000;
         public const uint PointAnchored = 0x1;
         public const uint PixelGray8 = 1;
@@ -257,9 +260,15 @@ namespace ArMap.Sdk
 
         /// <param name="markerId">ARUCO_MIP_36h12 id (0..249) of the printed marker that defines the map.</param>
         /// <param name="markerSizeM">Printed side of its black square, metres.</param>
-        public NativeTracker(int markerId, double markerSizeM, int maxWidth, int maxHeight, int maxMarkers = 16)
+        /// <param name="outdoor">
+        /// Outdoor mode (streets, squares: the marker lies on the ground): the ground holds the scale over long walks with
+        /// far points and carries the pose through a turn on the spot. Off indoors (it makes rooms worse). Needs
+        /// <see cref="SupportsOutdoor"/>.
+        /// </param>
+        public NativeTracker(int markerId, double markerSizeM, int maxWidth, int maxHeight, int maxMarkers = 16, bool outdoor = false)
         {
             if (!IsAvailable(out string why)) throw new InvalidOperationException(why);
+            if (outdoor && !SupportsOutdoor) throw new InvalidOperationException("this AR Map library has no outdoor mode");
             var cfg = new NativeTrackerAbi.Config
             {
                 StructSize = (uint)Marshal.SizeOf<NativeTrackerAbi.Config>(),
@@ -269,10 +278,12 @@ namespace ArMap.Sdk
                 MaxHeight = (uint)Math.Max(0, maxHeight),
                 MaxMarkers = (uint)Math.Max(0, maxMarkers),
                 MarkerSizeM = markerSizeM,
+                Flags = outdoor ? NativeTrackerAbi.ConfigOutdoor : 0,
             };
             int s = NativeTrackerAbi.ar_tracker_create(ref cfg, out IntPtr h);
             if (s != NativeTrackerAbi.StatusOk) throw Failure(s, "ar_tracker_create");
             _handle = new TrackerHandle(h);
+            Outdoor = outdoor;
             _maxMarkers = maxMarkers;
             _markers = new NativeTrackerAbi.Marker[Math.Max(1, maxMarkers)];
         }
@@ -512,6 +523,20 @@ namespace ArMap.Sdk
         private NativeTrackerAbi.MapLandmark[] _landmarks;
 
         /// <summary>Whether the loaded library can start a session from a saved map (<see cref="LoadPriorMap"/>).</summary>
+        /// <summary>Whether this tracker runs in outdoor mode (set at creation).</summary>
+        public bool Outdoor { get; }
+
+        /// <summary>Whether the loaded library has the outdoor mode (AR_TRACKER_CAP_OUTDOOR).</summary>
+        public static bool SupportsOutdoor
+        {
+            get
+            {
+                try { return (NativeTrackerAbi.ar_tracker_capabilities() & NativeTrackerAbi.CapOutdoor) != 0; }
+                catch (DllNotFoundException) { return false; }
+                catch (EntryPointNotFoundException) { return false; }
+            }
+        }
+
         public static bool SupportsPriorMap
         {
             get

@@ -83,6 +83,13 @@ jobs:
           (cd prototypes/visual-tracking && npm run -s export-frames -- --scenario twin-walls --gait --seed 3 --out "$GITHUB_WORKSPACE/replay/gait/twin-walls.arfr" --imu)
           build/core/tracker_replay replay/gait/twin-walls.arfr --json | tee replay/gait/twin-walls.gyro.json
           rm replay/gait/twin-walls.arfr
+          # Outdoors (the street walk: points 4-40 m away, a turn on the spot at the end, the walk back). The file says
+          # "outdoor":true, so the tracker runs in outdoor mode, as the app sets it there. Without the far-scene rules
+          # and the floor the pose was lost at the turn for good (seed 1: 54 % posed).
+          mkdir -p replay/street
+          (cd prototypes/visual-tracking && npm run -s export-frames -- --scenario street --seed 1 --out "$GITHUB_WORKSPACE/replay/street/street.arfr" --imu)
+          build/core/tracker_replay replay/street/street.arfr --json | tee replay/street/street.gyro.json
+          rm replay/street/street.arfr
       - name: Check (phase 2 regression gates)
         run: |
           python3 - <<'PY'
@@ -125,6 +132,10 @@ jobs:
           print(f"twin-walls (gait, gyro): native {g['coverage']*100:.0f}% p95 {g['posP95Cm']:.2f} cm")
           if g['coverage'] < 0.95: bad.append(f"twin-walls (gait, gyro): native coverage {g['coverage']*100:.0f}% < 95%")
           if not (g["posP95Cm"] <= 15): bad.append(f"twin-walls (gait, gyro): native p95 {g['posP95Cm']:.1f} cm > 15 cm")
+          g = json.load(open('replay/street/street.gyro.json'))['native']
+          print(f"street (outdoor, gyro): native {g['coverage']*100:.0f}% p95 {g['posP95Cm']:.2f} cm")
+          if g['coverage'] < 0.99: bad.append(f"street (outdoor, gyro): native coverage {g['coverage']*100:.0f}% < 99%")
+          if not (g["posP95Cm"] <= 90): bad.append(f"street (outdoor, gyro): native p95 {g['posP95Cm']:.1f} cm > 90 cm")
           if bad: print('\n'.join(bad)); sys.exit(1)
           PY
       - name: Check (IMU calibration from poses)

@@ -1,10 +1,13 @@
 // Replays a synthetic frame file (ARFR1, prototypes/visual-tracking `npm run export-frames`) through the native
 // tracker and compares it with ground truth and with the TypeScript tracker's answers recorded in the same file.
 //
-//   tracker_replay FILE [--json] [--trace] [--no-imu] [--dump FILE]
+//   tracker_replay FILE [--json] [--trace] [--no-imu] [--outdoor | --indoor] [--dump FILE]
 //
 // ARFR2 files (export-frames --imu) also carry the IMU stream: it is given to the tracker (ar_tracker_set_imu /
 // push_imu) unless --no-imu, so the same file measures the tracker with and without the gyroscope.
+//
+// Outdoor mode (AR_TRACKER_CONFIG_OUTDOOR) is on when the header says "outdoor":true (export-frames writes it for the
+// street scenarios, as the app would set it there) or with --outdoor; --indoor turns it off.
 //
 // Device recordings (sdk/unity ArfrRecorder: the phone's own camera, markers and IMU) carry no ground truth
 // ("groundTruth":false in the header); the reference slot then holds the tracker's answer on the phone, and the
@@ -330,14 +333,17 @@ void print_stats(const char* name, const Stats& s, int frames, bool json, bool l
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: tracker_replay FILE [--json] [--trace] [--no-imu] [--dump FILE]\n");
+    std::fprintf(stderr, "usage: tracker_replay FILE [--json] [--trace] [--no-imu] [--outdoor | --indoor] [--dump FILE]\n");
     return 2;
   }
   bool json = false, trace = false, no_imu = false;
+  int outdoor_opt = -1;  // --outdoor 1, --indoor 0, else from the header
   FILE* dump = nullptr;  // --dump FILE: per frame the native and reference cam_from_map, and the IMU samples (analysis)
   for (int a = 2; a < argc; a++) {
     if (std::string(argv[a]) == "--dump" && a + 1 < argc) dump = std::fopen(argv[++a], "w");
     if (std::string(argv[a]) == "--no-imu") no_imu = true;
+    if (std::string(argv[a]) == "--outdoor") outdoor_opt = 1;
+    if (std::string(argv[a]) == "--indoor") outdoor_opt = 0;
     if (std::string(argv[a]) == "--json") json = true;
     if (std::string(argv[a]) == "--trace") trace = true;  // one line per frame on stderr
   }
@@ -367,6 +373,8 @@ int main(int argc, char** argv) {
   cfg.max_height = H;
   cfg.max_markers = 64;
   cfg.marker_size_m = num(head, "markerSizeM");
+  const bool outdoor = outdoor_opt >= 0 ? outdoor_opt == 1 : head.find("\"outdoor\":true") != std::string::npos;
+  if (outdoor) cfg.flags |= AR_TRACKER_CONFIG_OUTDOOR;
   ar_tracker* t = nullptr;
   if (ar_tracker_create(&cfg, &t) != AR_OK) {
     std::fprintf(stderr, "ar_tracker_create failed\n");

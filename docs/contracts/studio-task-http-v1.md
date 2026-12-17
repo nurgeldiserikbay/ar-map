@@ -8,3 +8,5 @@ All paths under /v1/spaces/{spaceId}/maps/{mapId}/studio. Authenticated Bearer s
 - GET /review-queue: reviewer/owner only; same response shape as GET /tasks, only other employees' quarantined candidates. Does not expose raw manifests or staff identifiers.
 - Status: assigned, cancelled, stale, quarantined, accepted, rejected, published. Candidate ID appears only for candidate states. Existing map review/publish APIs remain authoritative; no automatic approval or calibrated quality claim.
 - 401 missing bearer, 403 denied, 409 conflict, 429 quota/admission, 503 unavailable/integrity. No runtime activation in this PR. SQL read model is provided by #264; client integration must await both and actual deployment.
+
+- GET /workers or /workers?after=<actorId>: owner only. Returns {workers:[{actorId,role}],next:actorId|null}, up to 100 currently eligible assignees belonging to the same project and space. Cursor is exclusive ASCII actor ID. Only active adult actors with write consent and contributor/reviewer/owner membership are returned. No names, contacts or global actor discovery. Assignment rechecks eligibility server-side; the directory is not an authorization grant.

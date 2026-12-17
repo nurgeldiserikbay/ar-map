@@ -39,9 +39,15 @@ END $$;
 RESET ROLE;
 GRANT EXECUTE ON FUNCTION studio_review_payload(text,text,text,text) TO ar_map_api;
 GRANT EXECUTE ON FUNCTION studio_list_tasks(text,text,text,text) TO ar_map_api;
+GRANT EXECUTE ON FUNCTION studio_list_workers(text,text,text,text,integer) TO ar_map_api;
 SET LOCAL ROLE ar_map_api;
 DO $$
 BEGIN
+ IF (SELECT array_agg(actor_id||':'||role ORDER BY actor_id COLLATE "C") FROM studio_list_workers(repeat('a',64),'read-space','map',NULL,1)) IS DISTINCT FROM ARRAY['owner:owner','peer:contributor'] THEN RAISE EXCEPTION 'workers first page'; END IF;
+ IF (SELECT array_agg(actor_id ORDER BY actor_id COLLATE "C") FROM studio_list_workers(repeat('a',64),'read-space','map','peer',100)) IS DISTINCT FROM ARRAY['reviewer','worker'] THEN RAISE EXCEPTION 'workers cursor'; END IF;
+ BEGIN PERFORM studio_list_workers(repeat('c',64),'read-space','map',NULL,100); RAISE EXCEPTION 'reviewer workers'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM studio_list_workers(repeat('e',64),'read-space','map',NULL,100); RAISE EXCEPTION 'foreign workers'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM studio_list_workers(repeat('a',64),'read-space','missing',NULL,100); RAISE EXCEPTION 'missing map workers'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  IF (SELECT array_agg(task_id||':'||status ORDER BY task_id) FROM studio_list_tasks(repeat('b',64),'read-space','map','mine')) IS DISTINCT FROM ARRAY['cancel:cancelled','t:quarantined'] THEN RAISE EXCEPTION 'worker scope/state'; END IF;
  IF (SELECT array_agg(task_id) FROM studio_list_tasks(repeat('d',64),'read-space','map','mine')) IS DISTINCT FROM ARRAY['open'] THEN RAISE EXCEPTION 'peer scope'; END IF;
  IF (SELECT array_agg(task_id||':'||assignee_id ORDER BY task_id) FROM studio_list_tasks(repeat('a',64),'read-space','map','owner')) IS DISTINCT FROM ARRAY['cancel:worker','open:peer','t:worker'] THEN RAISE EXCEPTION 'owner assignment scope'; END IF;

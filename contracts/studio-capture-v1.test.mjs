@@ -1,0 +1,11 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
+import {validateStudioCapture,verifyStudioCaptureBinding} from './studio-capture-v1.mjs';
+const map={schema:1,producer:'device',spaceId:'room',mapId:'floor',frameId:'frame',baseRevision:null,landmarks:[{id:'a'}]};
+const bytes=Buffer.from(JSON.stringify(map));
+const context={taskId:'task',spaceId:'room',mapId:'floor',frameId:'frame',baseRevision:null,generation:0};
+const sample=()=>({schema:1,captureId:'scan',...context,mapSha256:createHash('sha256').update(bytes).digest('hex'),platform:'android',provider:'native-vo',buildId:'build1',durationMs:1000,quality:{frames:30,trackingFrames:25,landmarks:1,coverage:null,positionSigmaM:null,calibrated:false}});
+test('valid manifest stays unverified and requires review',()=>{const m=sample();assert.equal(validateStudioCapture(m),m);assert.deepEqual(verifyStudioCaptureBinding(m,map,bytes,context),{captureId:'scan',mapSha256:m.mapSha256,reviewRequired:true,qualityVerified:false})});
+test('reject unsupported, malformed, privacy and inconsistent claims',()=>{for(const patch of [{rawFrames:'secret'},{platform:'ios',provider:'arcore'},{generation:-1},{captureId:'scan\n'},{mapSha256:'0'.repeat(63)},{durationMs:Infinity}])assert.throws(()=>validateStudioCapture({...sample(),...patch}));for(const patch of [{trackingFrames:31},{coverage:1.1},{positionSigmaM:NaN},{calibrated:true},{landmarks:0},{deviceSerial:'private'}]){const m=sample();Object.assign(m.quality,patch);assert.throws(()=>validateStudioCapture(m))}});
+test('bind to exact bytes and trusted task context',()=>{for(const key of Object.keys(context)){const c={...context,[key]:'wrong'};assert.throws(()=>verifyStudioCaptureBinding(sample(),map,bytes,c))}assert.throws(()=>verifyStudioCaptureBinding(sample(),map,Buffer.concat([bytes,Buffer.from(' ')]),context));const m=sample();m.quality.landmarks=2;assert.throws(()=>verifyStudioCaptureBinding(m,map,bytes,context))});

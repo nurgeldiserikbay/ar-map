@@ -11,8 +11,9 @@ const api='postgresql://map_api_login:test-only@db.example.com/armap_staging';
 const identity='postgresql://map_exchange_login:other-test@db.example.com/armap_staging';
 const {publicKey}=generateKeyPairSync('ed25519');
 const issuers=JSON.stringify([{projectId:'game-staging',issuer:'backend',kid:'key1',publicKeyPem:publicKey.export({type:'spki',format:'pem'})}]);
-function config(cache){
+function config(cache,studio){
  const env={PATH:process.env.PATH,HOME:process.env.HOME,COMPOSE_DISABLE_ENV_FILE:'1',AR_MAP_ENV:'staging',AR_MAP_IMAGE:image,API_LOOPBACK_PORT:'18080',IDENTITY_LOOPBACK_PORT:'18081',DATABASE_URL:api,IDENTITY_DATABASE_URL:identity,IDENTITY_ISSUERS_JSON:issuers,MAP_BLOB_CACHE_DIR:cache,MAP_CORS_ORIGINS:'https://game.example.com',MAP_TRUSTED_PROXIES:'172.20.0.1',IDENTITY_TRUSTED_PROXIES:'172.21.0.1'};
+ if(studio!==undefined)env.MAP_STUDIO_ENABLED=studio;
  validateEnvironment(env);
  return JSON.parse(execFileSync('docker',['compose','--project-name','armap-staging','-f',compose,'config','--format','json'],{env,encoding:'utf8',timeout:15000}));
 }
@@ -32,6 +33,8 @@ for(const cache of ['', '/run/armap-cache'])test('real Compose render, cache '+(
  assert.equal(i.environment.IDENTITY_DATABASE_URL,identity);assert.equal(i.environment.DATABASE_URL,undefined);
  assert.equal(i.environment.IDENTITY_ISSUERS_JSON,issuers);assert.equal(a.environment.IDENTITY_ISSUERS_JSON,undefined);
  assert.equal(a.environment.MAP_FORBID_DIRECT_ISSUANCE,'1');
+ assert.equal(a.environment.MAP_STUDIO_ENABLED,'0');
+ assert.equal(i.environment.MAP_STUDIO_ENABLED,undefined);
  assert.equal(a.environment.MAP_CORS_ORIGINS,'https://game.example.com');
  assert.equal(a.environment.MAP_TRUSTED_PROXIES,'172.20.0.1');
  assert.equal(i.environment.IDENTITY_TRUSTED_PROXIES,'172.21.0.1');
@@ -42,4 +45,8 @@ for(const cache of ['', '/run/armap-cache'])test('real Compose render, cache '+(
  const [mount,options]=a.tmpfs[0].split(':');assert.equal(mount,'/run/armap-cache');
  for(const option of ['rw','noexec','nosuid','nodev','size=80m','mode=0700','uid=1000','gid=1000'])assert.ok(options.split(',').includes(option),option);
  assert.equal(i.tmpfs?.length??0,0);
+});
+
+test('explicit Studio opt-in reaches API only',()=>{
+ const c=config('','1');assert.equal(c.services.api.environment.MAP_STUDIO_ENABLED,'1');assert.equal(c.services.identity.environment.MAP_STUDIO_ENABLED,undefined);
 });

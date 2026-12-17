@@ -35,7 +35,7 @@ SET LOCAL ROLE ar_map_api;
 DO $$ BEGIN
  BEGIN PERFORM studio_list_tasks(repeat('b',64),'read-space','map','mine'); RAISE EXCEPTION 'premature grant'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN PERFORM studio_review_payload(repeat('c',64),'read-space','map','candidate'); RAISE EXCEPTION 'premature payload grant'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
-END $;
+END $$;
 RESET ROLE;
 GRANT EXECUTE ON FUNCTION studio_review_payload(text,text,text,text) TO ar_map_api;
 GRANT EXECUTE ON FUNCTION studio_list_tasks(text,text,text,text) TO ar_map_api;

@@ -21,6 +21,8 @@ WORKDIR /app/server
 COPY --from=deps /app/server/node_modules ./node_modules
 COPY server/package.json ./
 COPY server/src ./src
+# Runtime only; do not ship test fixtures, migration rehearsal or preview UI.
+COPY server/studio/runtime.mjs server/studio/runtime-preflight.mjs server/studio/task-api.mjs server/studio/upload.mjs server/studio/review-payload.mjs server/studio/review-quality.mjs ./studio/
 COPY contracts /app/contracts
 ENV NODE_ENV=production
 USER node

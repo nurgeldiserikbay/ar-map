@@ -38,7 +38,7 @@ async function req(actor,path,status,{method='GET',json,binary}={}){
  const text=await r.text();
  assert.equal(r.status,status,method+' '+path+' '+text);
  assert.equal(r.headers.get('cache-control'),'no-store');
- return {data:text?JSON.parse(text):null,headers:r.headers};
+ return {data:text?JSON.parse(text):null,headers:r.headers,raw:text};
 }
 const checkGrants=async expected=>{
  for(const sig of signatures){
@@ -97,7 +97,7 @@ try{
  assert.deepEqual((await req('owner',root+'/review-queue',200)).data.tasks,[]);
  assert.equal((await mine('worker')).find(t=>t.taskId===taskId).status,'published');
  const head=await req('peer',mapPath+'/head',200);
- assert.deepEqual(head.data,draft);assert.equal(head.headers.get('x-map-sha256'),hash(body));
+ assert.deepEqual(head.data,draft);assert.equal(head.raw,body.toString('utf8'));assert.equal(head.headers.get('x-map-sha256'),hash(body));
  assert.equal(head.headers.get('x-map-revision'),published.revisionId);
  await client.query('RESET ROLE');
  const stored=await client.query('SELECT count(*)::int AS n FROM ar_map.studio_receipts WHERE space_id=$1',[spaceId]);

@@ -16,6 +16,8 @@ async function start(){
  if(process.env.MAP_FORBID_DIRECT_ISSUANCE==='1')await verifyNoDirectIssuance(pool);
  else if(process.env.MAP_FORBID_DIRECT_ISSUANCE!==undefined)throw Error('INVALID_MAP_FORBID_DIRECT_ISSUANCE');
  readiness=createReadiness({db:pool});if(!await readiness.check())throw Error('SCHEMA_NOT_READY');
+ const {studioAdapters}=await import('../studio/runtime.mjs');
+ const studio=await studioAdapters({db:pool,enabled:process.env.MAP_STUDIO_ENABLED,signedPolicy:process.env.MAP_FORBID_DIRECT_ISSUANCE});
  const bucket=process.env.MAP_S3_BUCKET,dir=process.env.MAP_BLOB_CACHE_DIR;
  if(bucket&&dir)throw Error('MULTIPLE_BLOB_CACHES');
  if(!bucket&&(process.env.MAP_S3_REGION||process.env.MAP_S3_ENDPOINT||process.env.MAP_S3_TIMEOUT_MS))throw Error('INCOMPLETE_S3_CONFIG');
@@ -30,7 +32,7 @@ async function start(){
  const int=(name,fallback,min,max)=>{const v=process.env[name]===undefined?fallback:Number(process.env[name]);if(!Number.isInteger(v)||v<min||v>max)throw Error('INVALID_'+name);return v};
  const trustedProxies=parseTrustedProxies(process.env.MAP_TRUSTED_PROXIES),corsOrigins=parseCorsOrigins(process.env.MAP_CORS_ORIGINS);
  const streamOptions={maxStreams:int('MAP_MAX_STREAMS',8,1,64),maxPerToken:int('MAP_MAX_STREAMS_PER_TOKEN',2,1,64),...(process.env.MAP_MAX_STREAMS_PER_ACTOR===undefined?{}:{maxPerActor:int('MAP_MAX_STREAMS_PER_ACTOR',4,1,64)})};
- server=createMapServer({db,blobCache,requestGuard,metrics,readiness,trustedProxies,corsOrigins,streamOptions,maxUploads:int('MAP_MAX_UPLOADS',4,1,16)});
+ server=createMapServer({...studio,db,blobCache,requestGuard,metrics,readiness,trustedProxies,corsOrigins,streamOptions,maxUploads:int('MAP_MAX_UPLOADS',4,1,16)});
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(port,host,resolve)});
  console.log('AR_MAP_LISTENING');
 }

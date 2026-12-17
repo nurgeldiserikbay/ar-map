@@ -25,7 +25,4 @@ for i in {1..60}; do
 done
 [[ "$ready" == 1 ]] || { echo 'Preview database did not become ready' >&2; exit 1; }
 bash server/deploy/migrate.sh
-for f in 022_studio_foundation studio_task_operations studio_task_read studio_review_payload studio_workers; do
- psql -X -w -v ON_ERROR_STOP=1 -f "server/studio/db/$f.sql"
-done
 AR_MAP_LOCAL_PREVIEW=1 node server/studio/preview/local-preview.mjs

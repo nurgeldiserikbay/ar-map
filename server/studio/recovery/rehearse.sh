@@ -10,9 +10,6 @@ umask 077
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 bash server/deploy/migrate.sh
-for f in 022_studio_foundation studio_task_operations studio_task_read studio_review_payload studio_workers; do
- psql -X -v ON_ERROR_STOP=1 -f "server/studio/db/$f.sql"
-done
 psql -X -v ON_ERROR_STOP=1 -f server/studio/recovery/seed.sql
 fingerprint() {
  psql -X -qAt -v ON_ERROR_STOP=1 -c "SELECT encode(sha256(convert_to(jsonb_build_array((SELECT jsonb_agg(to_jsonb(t) ORDER BY task_id) FROM ar_map.studio_tasks t WHERE space_id='retained-space'),(SELECT jsonb_agg(to_jsonb(r) ORDER BY task_id) FROM ar_map.studio_receipts r WHERE space_id='retained-space'),(SELECT jsonb_agg(to_jsonb(p) ORDER BY candidate_id) FROM ar_map.candidate_payloads p WHERE space_id='retained-space'))::text,'UTF8')),'hex')"

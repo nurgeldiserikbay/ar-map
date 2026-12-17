@@ -18,11 +18,11 @@ const fail=(status,code)=>{throw new IngestionError(status,code)};
 const digest=x=>createHash('sha256').update(x).digest('hex');
 const tokenOf=x=>typeof x==='string'&&/^Bearer [A-Za-z0-9_-]{43,128}$/.test(x)?x.slice(7):null;
 const json=(res,status,value)=>{const b=Buffer.from(JSON.stringify(value));res.writeHead(status,{'content-type':'application/json; charset=utf-8','content-length':b.length,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(b)};
-async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
+async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES,binary=false){
  const length=req.headers['content-length'];
  if(length!==undefined&&(!/^\d+$/.test(length)||Number(length)>maxBytes))fail(413,'BODY_SIZE');
  if(req.headers['content-encoding']&&req.headers['content-encoding']!=='identity')fail(415,'ENCODING');
- if(!/^application\/json(?:;\s*charset=utf-8)?$/i.test(req.headers['content-type']??''))fail(415,'CONTENT_TYPE');
+ if(!(binary?/^application\/octet-stream$/i:/^application\/json(?:;\s*charset=utf-8)?$/i).test(req.headers['content-type']??''))fail(415,'CONTENT_TYPE');
  const chunks=[];let total=0;
  // Destroy stalled requests rather than leaving sockets occupied indefinitely.
  const timer=setTimeout(()=>req.destroy(),deadlineMs);
@@ -30,8 +30,10 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000,trustedProxies=new Set(),corsOrigins=new Set()}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000,trustedProxies=new Set(),corsOrigins=new Set(),studioSubmit=undefined}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
+ // Deliberately not wired in main.mjs: activation requires DB migration and grants.
+ if(studioSubmit!==undefined&&(typeof studioSubmit!=='function'||typeof requestGuard?.actor!=='function'||typeof requestGuard?.peer!=='function'))throw new TypeError('studio requires guarded submit adapter');
  if(!Number.isInteger(maxUploads)||maxUploads<1||maxUploads>maxConcurrent)throw new TypeError('invalid upload limit');
  // Map drafts are up to MAX_MAP_BYTES each and are held as bytes, decoded text and
  // parsed objects at once. Bound concurrent large bodies separately so uploads can
@@ -81,6 +83,17 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     if(requestGuard)await requestGuard.actor(digest(token),'write');
     const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
     json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
+   }
+   const studio=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/tasks\/([A-Za-z0-9_-]{1,80})\/capture$/.exec(req.url??'');
+   if(studio){
+    if(!studioSubmit)fail(404,'NOT_FOUND');
+    if(req.method!=='POST')fail(405,'METHOD');
+    const [,spaceId,mapId,taskId]=studio;
+    const authorization=req.headers.authorization,token=tokenOf(authorization);
+    if(!token)fail(401,'AUTH_REQUIRED');
+    await requestGuard.actor(digest(token),'upload');
+    const result=await upload(async()=>studioSubmit({db,authorization,spaceId,mapId,taskId,bytes:await bodyOf(req,bodyTimeoutMs,4+8192+MAX_MAP_BYTES,true)}));
+    json(res,result.replayed?200:202,result);return;
    }
    const route=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/(drafts|head|review|publish|rollback|anchors|changes|merges)(?:\/([A-Za-z0-9_-]{1,80}))?(?:\?([^#]{0,256}))?$/.exec(req.url??'');
    if(!route)fail(404,'NOT_FOUND');

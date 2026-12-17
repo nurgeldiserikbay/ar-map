@@ -5,6 +5,13 @@
 !server/src/
 !server/src/**
 !server/Dockerfile
+!server/studio/
+!server/studio/runtime.mjs
+!server/studio/runtime-preflight.mjs
+!server/studio/task-api.mjs
+!server/studio/upload.mjs
+!server/studio/review-payload.mjs
+!server/studio/review-quality.mjs
 !contracts/
 !contracts/**
 **/*.test.mjs

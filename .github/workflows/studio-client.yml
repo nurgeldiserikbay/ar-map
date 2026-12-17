@@ -34,10 +34,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: bash server/deploy/migrate.sh
-      - run: |
-          for f in 022_studio_foundation studio_task_operations studio_task_read studio_review_payload; do
-            psql -X -v ON_ERROR_STOP=1 -f "server/studio/db/$f.sql"
-          done
       - uses: actions/setup-node@v7
         with:
           node-version: '26'

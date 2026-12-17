@@ -43,3 +43,4 @@ jobs:
       - run: node server/studio/test/concurrent-submit.mjs
       - run: node --test server/studio/*.test.mjs
       - run: node server/studio/test/upload-postgres.mjs
+      - run: node server/studio/test/http-postgres.mjs

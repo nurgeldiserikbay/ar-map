@@ -32,3 +32,5 @@ jobs:
       - run: bash server/deploy/migrate.sh
       - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/022_studio_foundation.sql
       - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/test_studio_foundation.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/studio_task_operations.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/test_studio_task_operations.sql

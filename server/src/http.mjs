@@ -30,9 +30,10 @@ async function bodyOf(req,deadlineMs,maxBytes=MAX_MAP_BYTES,binary=false){
  finally{clearTimeout(timer)}
  return Buffer.concat(chunks,total);
 }
-export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000,trustedProxies=new Set(),corsOrigins=new Set(),studioSubmit=undefined,studioTasks=undefined}){
+export function createMapServer({db,blobCache=undefined,requestGuard=undefined,streamOptions=undefined,metrics=undefined,readiness=undefined,maxConcurrent=16,maxUploads=4,bodyTimeoutMs=10000,trustedProxies=new Set(),corsOrigins=new Set(),studioSubmit=undefined,studioTasks=undefined,studioDirectory=undefined}){
  if(!db||typeof db.query!=='function')throw new TypeError('db adapter required');
  // Deliberately not wired in main.mjs: activation requires DB migration and grants.
+ if(studioDirectory!==undefined&&(typeof studioDirectory!=='function'||typeof requestGuard?.actor!=='function'||typeof requestGuard?.peer!=='function'))throw new TypeError('studio requires guarded directory adapter');
  if(studioTasks!==undefined&&(typeof studioTasks!=='function'||typeof requestGuard?.actor!=='function'||typeof requestGuard?.peer!=='function'))throw new TypeError('studio requires guarded task adapter');
  if(studioSubmit!==undefined&&(typeof studioSubmit!=='function'||typeof requestGuard?.actor!=='function'||typeof requestGuard?.peer!=='function'))throw new TypeError('studio requires guarded submit adapter');
  if(!Number.isInteger(maxUploads)||maxUploads<1||maxUploads>maxConcurrent)throw new TypeError('invalid upload limit');
@@ -84,6 +85,15 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     if(requestGuard)await requestGuard.actor(digest(token),'write');
     const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
     json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
+   }
+   const directoryRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/owner-directory(?:\?after=([A-Za-z0-9_-]{1,80}))?$/.exec(req.url??'');
+   if(directoryRoute){
+    if(!studioDirectory)fail(404,'NOT_FOUND');
+    if(req.method!=='GET')fail(405,'METHOD');
+    const [,spaceId,mapId,after]=directoryRoute;
+    const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
+    await requestGuard.actor(digest(token),'read');
+    json(res,200,await studioDirectory({db,digest:digest(token),spaceId,mapId,after:after??null}));return;
    }
    const taskRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/(tasks(?:\/([A-Za-z0-9_-]{1,80}))?|review-queue)$/.exec(req.url??'');
    if(taskRoute){

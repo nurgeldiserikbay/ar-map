@@ -44,6 +44,12 @@ DO $$
 BEGIN
  IF (SELECT array_agg(task_id||':'||status ORDER BY task_id) FROM studio_list_tasks(repeat('b',64),'read-space','map','mine')) IS DISTINCT FROM ARRAY['cancel:cancelled','t:quarantined'] THEN RAISE EXCEPTION 'worker scope/state'; END IF;
  IF (SELECT array_agg(task_id) FROM studio_list_tasks(repeat('d',64),'read-space','map','mine')) IS DISTINCT FROM ARRAY['open'] THEN RAISE EXCEPTION 'peer scope'; END IF;
+ IF (SELECT array_agg(task_id||':'||assignee_id ORDER BY task_id) FROM studio_list_tasks(repeat('a',64),'read-space','map','owner')) IS DISTINCT FROM ARRAY['cancel:worker','open:peer','t:worker'] THEN RAISE EXCEPTION 'owner assignment scope'; END IF;
+ IF EXISTS(SELECT 1 FROM studio_list_tasks(repeat('b',64),'read-space','map','mine') WHERE assignee_id IS NOT NULL) THEN RAISE EXCEPTION 'worker assignee disclosure'; END IF;
+ IF EXISTS(SELECT 1 FROM studio_list_tasks(repeat('c',64),'read-space','map','review') WHERE assignee_id IS NOT NULL) THEN RAISE EXCEPTION 'review assignee disclosure'; END IF;
+ BEGIN PERFORM studio_list_tasks(repeat('c',64),'read-space','map','owner'); RAISE EXCEPTION 'reviewer owner list'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM studio_list_tasks(repeat('d',64),'read-space','map','owner'); RAISE EXCEPTION 'contributor owner list'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+ BEGIN PERFORM studio_list_tasks(repeat('e',64),'read-space','map','owner'); RAISE EXCEPTION 'foreign owner list'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  IF EXISTS(SELECT 1 FROM studio_list_tasks(repeat('b',64),'read-space','map','review')) THEN RAISE EXCEPTION 'own review'; END IF;
  IF (SELECT array_agg(candidate_id) FROM studio_list_tasks(repeat('c',64),'read-space','map','review')) IS DISTINCT FROM ARRAY['candidate'] THEN RAISE EXCEPTION 'review scope'; END IF;
  BEGIN PERFORM studio_list_tasks(repeat('d',64),'read-space','map','review'); RAISE EXCEPTION 'contributor review'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;

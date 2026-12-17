@@ -17,7 +17,7 @@ export async function studioTaskApi({db,digest,spaceId,mapId,action,taskId,bytes
  }else if(action==='cancel'){
   if(!id(taskId)||bytes!==undefined)fail(400,'REQUEST');
   sql='SELECT ar_map.studio_cancel($1,$2,$3,$4) AS cancelled';args=[digest,spaceId,mapId,taskId];
- }else if(action==='mine'||action==='review'){
+ }else if(action==='mine'||action==='review'||action==='owner'){
   if(taskId!==undefined||bytes!==undefined)fail(400,'REQUEST');
   sql='SELECT * FROM ar_map.studio_list_tasks($1,$2,$3,$4)';args=[digest,spaceId,mapId,action];
  }else fail(404,'NOT_FOUND');
@@ -37,9 +37,9 @@ export async function studioTaskApi({db,digest,spaceId,mapId,action,taskId,bytes
   const tasks=rows.map(r=>{
    const gen=typeof r.generation==='string'&&/^\d{1,16}$/.test(r.generation)?Number(r.generation):r.generation;
    const submitted=['quarantined','accepted','rejected','published'].includes(r.status);
-   if(!id(r.task_id)||seen.has(r.task_id)||!id(r.frame_id)||!(r.base_revision===null||id(r.base_revision))||!generation(gen)||!states.has(r.status)||(submitted?!id(r.candidate_id):r.candidate_id!==null)||(action==='review'&&r.status!=='quarantined'))fail(503,'INTEGRITY');
+   if(!id(r.task_id)||seen.has(r.task_id)||!id(r.frame_id)||!(r.base_revision===null||id(r.base_revision))||!generation(gen)||!states.has(r.status)||(submitted?!id(r.candidate_id):r.candidate_id!==null)||(action==='review'&&r.status!=='quarantined')||(action==='owner'&&!id(r.assignee_id)))fail(503,'INTEGRITY');
    seen.add(r.task_id);
-   return {taskId:r.task_id,spaceId,mapId,frameId:r.frame_id,baseRevision:r.base_revision,generation:gen,status:r.status,candidateId:r.candidate_id};
+   return {taskId:r.task_id,spaceId,mapId,frameId:r.frame_id,baseRevision:r.base_revision,generation:gen,status:r.status,candidateId:r.candidate_id,...(action==='owner'?{assigneeId:r.assignee_id}:{})};
   });
   return {tasks};
  }catch(e){

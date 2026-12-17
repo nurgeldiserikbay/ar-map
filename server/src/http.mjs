@@ -96,7 +96,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     const r=await studioReview({db,digest:digest(token),spaceId,mapId,candidateId});
     res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':r.body.length,'x-map-sha256':r.digest,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(r.body);return;
    }
-   const taskRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/(tasks(?:\/([A-Za-z0-9_-]{1,80}))?|review-queue)$/.exec(req.url??'');
+   const taskRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/(tasks(?:\/([A-Za-z0-9_-]{1,80}))?|review-queue|assignments)$/.exec(req.url??'');
    if(taskRoute){
     if(!studioTasks)fail(404,'NOT_FOUND');
     const [,spaceId,mapId,resource,taskId]=taskRoute;
@@ -105,6 +105,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     if(resource==='tasks'&&req.method==='POST')action='assign';
     if(taskId&&req.method==='DELETE')action='cancel';
     if(resource==='review-queue'&&req.method==='GET')action='review';
+    if(resource==='assignments'&&req.method==='GET')action='owner';
     if(!action)fail(405,'METHOD');
     const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
     await requestGuard.actor(digest(token),req.method==='GET'?'read':'write');

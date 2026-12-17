@@ -1,9 +1,17 @@
 // Pure task policy; inputs task/principal/head/receipt must come from trusted server state.
+import {createHash} from 'node:crypto';
 import {validateStudioCapture} from './studio-capture-v1.mjs';
 const id=v=>typeof v==='string'&&v.length>=1&&v.length<=80&&!/[^A-Za-z0-9_-]/.test(v);
 const same=(a,b,keys)=>keys.every(k=>a[k]===b[k]);
 const scope=['projectId','spaceId','mapId','frameId','baseRevision','generation'];
 const contextKeys=['taskId','spaceId','mapId','frameId','baseRevision','generation'];
+// Canonical semantic identity: fixed field order, not caller object insertion order.
+export function studioManifestDigest(m){
+ validateStudioCapture(m);
+ const q=m.quality;
+ const values=[m.schema,m.captureId,m.taskId,m.spaceId,m.mapId,m.frameId,m.baseRevision,m.generation,m.mapSha256,m.platform,m.provider,m.buildId,m.durationMs,q.frames,q.trackingFrames,q.landmarks,q.coverage,q.positionSigmaM,q.calibrated];
+ return createHash('sha256').update(JSON.stringify(values),'utf8').digest('hex');
+}
 const fail=code=>Object.freeze({ok:false,code});
 export function authorizeStudioSubmission({task,principal,head,manifest,receipt=null}){
  // Authenticated identity must be current even on exact retries.
@@ -14,7 +22,7 @@ export function authorizeStudioSubmission({task,principal,head,manifest,receipt=
  // Receipt only comes from persisted server state after prior atomic commit.
  if(receipt){
   if(receipt.taskId!==task.taskId||receipt.projectId!==task.projectId||receipt.actorId!==principal.actorId)return fail('FORBIDDEN');
-  if(receipt.captureId!==manifest.captureId||receipt.mapSha256!==manifest.mapSha256)return fail('IDEMPOTENCY_CONFLICT');
+  if(receipt.captureId!==manifest.captureId||receipt.mapSha256!==manifest.mapSha256||receipt.manifestSha256!==studioManifestDigest(manifest))return fail('IDEMPOTENCY_CONFLICT');
   if(!id(receipt.candidateId))return fail('INVALID_STATE');
   return Object.freeze({ok:true,action:'replay',candidateId:receipt.candidateId});
  }

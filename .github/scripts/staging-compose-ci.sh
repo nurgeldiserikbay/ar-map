@@ -2,7 +2,7 @@
 set -euo pipefail
 # Disposable GitHub-hosted runner only. Never run against an existing host.
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
-export AR_MAP_ENV=staging COMPOSE_DISABLE_ENV_FILE=1
+export AR_MAP_ENV=staging COMPOSE_DISABLE_ENV_FILE=1 MAP_STUDIO_ENABLED=0
 unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$root"
@@ -82,6 +82,25 @@ done
 compose restart api identity
 compose up -d --wait --wait-timeout 90
 bash infra/staging/smoke.sh
+# Exercise the actual immutable container and TLS database, not only a preview process.
+studio_url="http://127.0.0.1:$API_LOOPBACK_PORT/v1/spaces/studio-ci/maps/map/studio/tasks"
+studio_status(){ curl --noproxy '*' -sS --connect-timeout 2 --max-time 5 -o /dev/null -w '%{http_code}' "$studio_url"; }
+[[ "$(studio_status)" == 404 ]]
+# Drain before changing the policy; no real traffic on this disposable runner.
+compose stop api
+psql -X -v ON_ERROR_STOP=1 -f server/deploy/install-studio-policy.sql
+export MAP_STUDIO_ENABLED=1
+node infra/staging/check.mjs
+compose up -d --wait --wait-timeout 90 api
+bash infra/staging/smoke.sh
+[[ "$(studio_status)" == 401 ]]
+compose stop api
+export MAP_STUDIO_ENABLED=0
+psql -X -v ON_ERROR_STOP=1 -f server/deploy/disable-studio-policy.sql
+compose up -d --wait --wait-timeout 90 api
+bash infra/staging/smoke.sh
+[[ "$(studio_status)" == 404 ]]
+echo COMPOSE_STUDIO_OPT_IN_ROLLBACK_OK
 echo COMPOSE_TLS_RUNTIME_OK
 bash .github/scripts/staging-gateway-ci.sh
 

@@ -26,3 +26,8 @@ test('optional staging cache is restricted to the dedicated volatile mount',()=>
  for(const value of ['', '/run/armap-cache'])assert.doesNotThrow(()=>validateEnvironment({...env,MAP_BLOB_CACHE_DIR:value}));
  for(const value of ['/tmp','/data/cache','/run/armap-cache/../other','relative','/run/armap-cache/'])assert.throws(()=>validateEnvironment({...env,MAP_BLOB_CACHE_DIR:value}),/INVALID_MAP_BLOB_CACHE_DIR/);
 });
+
+test('Studio flag is explicit and strict',()=>{
+ for(const value of [undefined,'0','1'])assert.doesNotThrow(()=>validateEnvironment({...env,MAP_STUDIO_ENABLED:value}));
+ for(const value of ['', 'true','2',' 1','1 '])assert.throws(()=>validateEnvironment({...env,MAP_STUDIO_ENABLED:value}),/INVALID_MAP_STUDIO_ENABLED/);
+});

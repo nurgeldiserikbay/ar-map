@@ -27,6 +27,7 @@ services:
       PORT: "8080"
       TRUST_TLS_PROXY: "1"
       MAP_FORBID_DIRECT_ISSUANCE: "1"
+      MAP_STUDIO_ENABLED: "${MAP_STUDIO_ENABLED-0}"
       DATABASE_URL: "${DATABASE_URL:?restricted API database URL required}"
       MAP_PEER_LIMIT: "${MAP_PEER_LIMIT:-600}"
       MAP_TRUSTED_PROXIES: "${MAP_TRUSTED_PROXIES:-}"

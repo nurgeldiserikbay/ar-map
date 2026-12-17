@@ -86,14 +86,15 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     const bytes=req.method==='DELETE'?undefined:await bodyOf(req,bodyTimeoutMs,4096);
     json(res,['create','map'].includes(action)?201:200,await administerSpace({db,digest:digest(token),action,spaceId,targetId,bytes}));return;
    }
-   const reviewRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/review-queue\/([A-Za-z0-9_-]{1,80})\/payload$/.exec(req.url??'');
+   const reviewRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/review-queue\/([A-Za-z0-9_-]{1,80})\/(payload|quality)$/.exec(req.url??'');
    if(reviewRoute){
     if(!studioReview)fail(404,'NOT_FOUND');
     if(req.method!=='GET')fail(405,'METHOD');
-    const [,spaceId,mapId,candidateId]=reviewRoute;
+    const [,spaceId,mapId,candidateId,kind]=reviewRoute;
     const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
     await requestGuard.actor(digest(token),'read');
-    const r=await studioReview({db,digest:digest(token),spaceId,mapId,candidateId});
+    const r=await studioReview({db,digest:digest(token),spaceId,mapId,candidateId,kind});
+    if(kind==='quality'){json(res,200,r);return;}
     res.writeHead(200,{'content-type':'application/json; charset=utf-8','content-length':r.body.length,'x-map-sha256':r.digest,'cache-control':'no-store','x-content-type-options':'nosniff'});res.end(r.body);return;
    }
    const workersRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/workers(?:\?after=([A-Za-z0-9_-]{1,80}))?$/.exec(req.url??'');

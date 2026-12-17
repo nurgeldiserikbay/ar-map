@@ -26,6 +26,8 @@ namespace ArMap.Sdk
         public double DurationS;
         /// <summary>Share of frames with a pose, 0..1.</summary>
         public double PosedFraction;
+        /// <summary>Tracker answers seen, and those with a pose (studio-capture-v1 quality.frames / trackingFrames).</summary>
+        public int Frames, PosedFrames;
         /// <summary>Camera path while posed, metres.</summary>
         public double PathM;
         /// <summary>Map points that would go into a draft (seen ≥ MinSeen).</summary>
@@ -123,6 +125,8 @@ namespace ArMap.Sdk
             {
                 DurationS = double.IsNaN(_t0) ? 0 : (_tLast - _t0) / 1000,
                 PosedFraction = _frames == 0 ? 0 : (double)_posed / _frames,
+                Frames = _frames,
+                PosedFrames = _posed,
                 PathM = _path,
                 KeptPoints = _points.Count,
             };

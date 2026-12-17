@@ -92,6 +92,7 @@ namespace ArMap.Sdk.CoreTests
             lost.SetMap(Room());
             Assert.That(lost.Quality().Issues & RoomCaptureIssue.OftenLost, Is.EqualTo(RoomCaptureIssue.OftenLost));
             Assert.That(lost.Quality().PosedFraction, Is.EqualTo(0.5));
+            Assert.That((lost.Quality().Frames, lost.Quality().PosedFrames), Is.EqualTo((1200, 600)));
             // Too few points.
             var few = new RoomCapture();
             Walk(few, 0, 600, markerFirst: true);

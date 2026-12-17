@@ -1,10 +1,10 @@
 name: SDK platform wrappers (web + Unity core)
 on:
   pull_request:
-    paths: ['sdk/**', 'core/**', 'prototypes/marker-core/src/**', 'tests/contracts/**', '.github/workflows/sdk.yml']
+    paths: ['sdk/**', 'core/**', 'prototypes/marker-core/src/**', 'tests/contracts/**', 'server/studio/**', 'server/src/ingestion.mjs', 'contracts/studio-*', 'contracts/map-v1.mjs', '.github/workflows/sdk.yml']
   push:
     branches: [main]
-    paths: ['sdk/**', 'core/**', 'prototypes/marker-core/src/**', 'tests/contracts/**', '.github/workflows/sdk.yml']
+    paths: ['sdk/**', 'core/**', 'prototypes/marker-core/src/**', 'tests/contracts/**', 'server/studio/**', 'server/src/ingestion.mjs', 'contracts/studio-*', 'contracts/map-v1.mjs', '.github/workflows/sdk.yml']
 permissions:
   contents: read
 jobs:
@@ -40,3 +40,5 @@ jobs:
           AR_MAP_CORE_LIB: ${{ github.workspace }}/build/core-shared/libar_map_core.so
           AR_MAP_REQUIRE_NATIVE: '1'
         run: dotnet test --nologo
+      - name: Unity Studio upload decoded by the server's own decoder (studio-upload-v1)
+        run: node --test sdk/vectors/studio-upload.test.mjs

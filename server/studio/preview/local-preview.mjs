@@ -40,19 +40,29 @@ try{
  await admin.query("SELECT ar_map.set_space_member($1,$2,'worker','contributor')",[hash(tokens.owner),space]);
  await admin.query("SELECT ar_map.set_space_member($1,$2,'reviewer','reviewer')",[hash(tokens.owner),space]);
  await admin.query('COMMIT');
- // After fixture issuance, enforce the same signed-session policy as staging.
+ // Exercise the exact operator scripts against the disposable tracked migration.
+ const install=await readFile(new URL('../../deploy/install-studio-policy.sql',import.meta.url),'utf8');
+ const disable=await readFile(new URL('../../deploy/disable-studio-policy.sql',import.meta.url),'utf8');
+ await assert.rejects(admin.query(install),/signed session policy required/);
+ await admin.query('ROLLBACK');
  await admin.query(await readFile(new URL('../../deploy/install-signed-session-policy.sql',import.meta.url),'utf8'));
  pool=createDbPool('postgresql://studio_preview_api:'+pw+'@127.0.0.1:'+env.PGPORT+'/studio_preview');
- // Prove the guard rejects missing, incomplete and excess routine grants.
  await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
  for(const sig of studioSignatures.slice(0,-1))await admin.query('GRANT EXECUTE ON FUNCTION '+sig+' TO ar_map_api');
  await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
- await admin.query('GRANT EXECUTE ON FUNCTION '+studioSignatures.at(-1)+' TO ar_map_api');
- await verifyStudioRuntime(pool);
+ // Excess rights must block install atomically, rather than silently remove them.
  await admin.query('GRANT EXECUTE ON FUNCTION '+studioSignatures[0]+' TO ar_map_control');
- await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
+ await assert.rejects(admin.query(install),/unexpected Studio routine ACL/);
+ await admin.query('ROLLBACK');
+ assert.equal((await admin.query("SELECT has_function_privilege('ar_map_api',$1,'EXECUTE') AS allowed",[studioSignatures.at(-1)])).rows[0].allowed,false);
  await admin.query('REVOKE EXECUTE ON FUNCTION '+studioSignatures[0]+' FROM ar_map_control');
- await verifyStudioRuntime(pool);await admin.end();
+ await admin.query(install);await verifyStudioRuntime(pool);
+ await admin.query(install);await verifyStudioRuntime(pool);
+ await admin.query(disable);await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
+ await admin.query(disable);await assert.rejects(verifyStudioRuntime(pool),/STUDIO_RUNTIME_NOT_READY/);
+ await admin.query(install);await verifyStudioRuntime(pool);
+ await admin.end();
+ console.log('STUDIO_OPERATOR_POLICY_OK');
  const studio=await studioAdapters({db:pool,enabled:'1',signedPolicy:'1'});
  console.log('STUDIO_RUNTIME_PREFLIGHT_OK');
  readiness=createReadiness({db:pool});assert.equal(await readiness.check(),true);

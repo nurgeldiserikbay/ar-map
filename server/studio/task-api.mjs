@@ -4,9 +4,21 @@ const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.te
 const generation=x=>Number.isSafeInteger(x)&&x>=0;
 const shape=(x,keys)=>x!==null&&typeof x==='object'&&!Array.isArray(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const states=new Set(['assigned','cancelled','stale','quarantined','accepted','rejected','published']);
-export async function studioTaskApi({db,digest,spaceId,mapId,action,taskId,bytes}){
+export async function studioTaskApi({db,digest,spaceId,mapId,action,taskId,bytes,after=null}){
  if(!id(spaceId)||!id(mapId)||typeof digest!=='string'||!/^[0-9a-f]{64}$/.test(digest))fail(400,'REQUEST');
  let sql,args;
+ if(action==='workers'){
+  if(taskId!==undefined||bytes!==undefined||(after!==null&&!id(after)))fail(400,'REQUEST');
+  try{
+   const {rows}=await db.query('SELECT * FROM ar_map.studio_list_workers($1,$2,$3,$4,$5)',[digest,spaceId,mapId,after,100]);
+   if(!Array.isArray(rows)||rows.length>101)fail(503,'INTEGRITY');
+   let previous=after;
+   for(const r of rows){if(!id(r.actor_id)||!['contributor','reviewer','owner'].includes(r.role)||(previous!==null&&r.actor_id<=previous))fail(503,'INTEGRITY');previous=r.actor_id}
+   const items=rows.slice(0,100).map(r=>({actorId:r.actor_id,role:r.role}));
+   return {workers:items,next:rows.length===101?items.at(-1).actorId:null};
+  }catch(e){if(e instanceof IngestionError)throw e;if(e.code==='42501')fail(403,'ACCESS_DENIED');if(e.code==='22023')fail(400,'REQUEST');fail(503,'UNAVAILABLE')}
+ }
+ if(after!==null)fail(400,'REQUEST');
  if(action==='assign'){
   if(taskId!==undefined||!Buffer.isBuffer(bytes)||bytes.length>4096)fail(400,'REQUEST');
   const d=parseStrictJson(bytes);

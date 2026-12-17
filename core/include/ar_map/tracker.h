@@ -161,6 +161,7 @@ uint32_t ar_tracker_abi_version(void);
 #define AR_TRACKER_CAP_VISUAL_ODOMETRY 0x2u /* pose from the tracked map without the marker (phase 2) */
 #define AR_TRACKER_CAP_GYRO 0x4u /* ar_tracker_set_imu / ar_tracker_push_imu (gyroscope-aided prediction) */
 #define AR_TRACKER_CAP_MAP_POINTS 0x8u /* ar_tracker_map_points (sparse map read-out) */
+#define AR_TRACKER_CAP_MAP_EXPORT 0x10u /* ar_tracker_map_export (map points with brief256-v1 descriptors) */
 uint32_t ar_tracker_capabilities(void);
 
 ar_status ar_tracker_create(const ar_tracker_config_v1* config, ar_tracker** out);
@@ -247,6 +248,28 @@ typedef struct {
 } ar_tracker_map_point_v1;
 
 ar_status ar_tracker_map_points(const ar_tracker* tracker, ar_tracker_map_point_v1* out, uint32_t capacity,
+                                uint32_t* count);
+
+/* ---- Map export (AR_TRACKER_CAP_MAP_EXPORT), additive to ABI 1 -----------
+
+   As ar_tracker_map_points, with each point's brief256-v1 descriptor (taken
+   when the point was made; docs/map-building.md): what a map draft
+   (map-draft-v1, descriptorAlgorithm "brief256-v1") needs, so another device
+   can find itself in this map. Descriptor words are as in the draft's wire
+   encoding: bit i of the descriptor is bit (i mod 32) of word i / 32. Same
+   rules as ar_tracker_map_points: snapshot between push_frame calls, never
+   allocates, *count = points in the map, min(capacity, *count) written in the
+   same order as ar_tracker_map_points. Proposed in issue #251; not yet
+   agreed with the contract owner. */
+
+typedef struct {
+  double position[3];    /* map frame, metres */
+  uint32_t seen;         /* frames the point was used in */
+  uint32_t flags;        /* AR_TRACKER_POINT_* */
+  uint32_t descriptor[8];
+} ar_tracker_map_landmark_v1;
+
+ar_status ar_tracker_map_export(const ar_tracker* tracker, ar_tracker_map_landmark_v1* out, uint32_t capacity,
                                 uint32_t* count);
 #ifdef __cplusplus
 }

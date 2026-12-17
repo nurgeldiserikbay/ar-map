@@ -1694,6 +1694,7 @@ bool vo_landmark(const Vo* v, uint32_t slot, VoMapPoint* out) {
   out->X[2] = l.X[2];
   out->seen = l.seen;
   out->anchored = l.anchored;
+  std::memcpy(out->desc, l.desc, sizeof out->desc);
   return true;
 }
 

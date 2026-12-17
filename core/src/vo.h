@@ -68,6 +68,7 @@ struct VoMapPoint {
   double X[3];
   int32_t seen;
   bool anchored;
+  uint32_t desc[8];  // brief256-v1 at creation
 };
 // Landmark slots in use (high-water mark) and one slot: false when the slot holds no live landmark.
 uint32_t vo_landmark_slots(const Vo* vo);

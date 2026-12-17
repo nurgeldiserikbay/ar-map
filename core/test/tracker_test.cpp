@@ -148,8 +148,9 @@ const Cam kCam{{0.3, 1.2, 0.9}, 0.25, -0.9};
 
 void lifecycle() {
   check(ar_tracker_abi_version() == AR_TRACKER_ABI_VERSION, "abi version");
-  check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS),
-        "capabilities: marker pose + visual odometry + gyroscope + map points");
+  check(ar_tracker_capabilities() == (AR_TRACKER_CAP_MARKER_POSE | AR_TRACKER_CAP_VISUAL_ODOMETRY | AR_TRACKER_CAP_GYRO | AR_TRACKER_CAP_MAP_POINTS |
+                                      AR_TRACKER_CAP_MAP_EXPORT),
+        "capabilities: marker pose + visual odometry + gyroscope + map points + map export");
   ar_tracker* t = reinterpret_cast<ar_tracker*>(0x1);
   auto c = config();
   check(ar_tracker_create(nullptr, &t) == AR_INVALID && t == reinterpret_cast<ar_tracker*>(0x1), "null config, out unchanged");
@@ -498,6 +499,47 @@ void map_points(ar_tracker* t) {
   check(ar_tracker_capabilities() & AR_TRACKER_CAP_MAP_POINTS, "map points: capability");
 }
 
+// Map export: the same points in the same order as map_points, with a descriptor each; no allocation; refusals.
+void map_export(ar_tracker* t) {
+  uint32_t n = 0;
+  check(ar_tracker_map_points(t, nullptr, 0, &n) == AR_OK && n > 50, "map export: count");
+  std::vector<ar_tracker_map_point_v1> pts(n);
+  std::vector<ar_tracker_map_landmark_v1> lms(n + 1);
+  ar_tracker_map_landmark_v1 guard{};
+  guard.seen = 4242;
+  lms[n] = guard;
+  uint32_t n1 = 0, n2 = 0;
+  check(ar_tracker_map_points(t, pts.data(), n, &n1) == AR_OK && n1 == n, "map export: points");
+#ifdef AR_COUNT_ALLOCS
+  g_allocs = 0;
+  g_counting = true;
+#endif
+  const ar_status s = ar_tracker_map_export(t, lms.data(), n, &n2);
+#ifdef AR_COUNT_ALLOCS
+  g_counting = false;
+  check(g_allocs == 0, "map export: allocated memory");
+#endif
+  check(s == AR_OK && n2 == n && lms[n].seen == 4242, "map export: copy");
+  int nonzero = 0, distinct = 0;
+  for (uint32_t i = 0; i < n; i++) {
+    check(std::memcmp(lms[i].position, pts[i].position, sizeof pts[i].position) == 0 && lms[i].seen == pts[i].seen &&
+              lms[i].flags == pts[i].flags,
+          "map export: same points, same order as map_points");
+    bool any = false;
+    for (uint32_t w : lms[i].descriptor) any = any || w != 0;
+    if (any) nonzero++;
+    if (i > 0 && std::memcmp(lms[i].descriptor, lms[i - 1].descriptor, sizeof lms[i].descriptor) != 0) distinct++;
+  }
+  std::cout << "tracker: map export " << n << " points, descriptors set " << nonzero << ", differing from the previous " << distinct << "\n";
+  check(nonzero == static_cast<int>(n), "map export: every point has a descriptor");
+  check(distinct >= static_cast<int>(n * 9 / 10), "map export: descriptors differ between points");
+  uint32_t keep = 99;
+  check(ar_tracker_map_export(nullptr, lms.data(), 1, &keep) == AR_INVALID && keep == 99, "map export: null tracker");
+  check(ar_tracker_map_export(t, lms.data(), 1, nullptr) == AR_INVALID, "map export: null count");
+  check(ar_tracker_map_export(t, nullptr, 1, &keep) == AR_INVALID && keep == 99, "map export: null out");
+  check(ar_tracker_map_export(t, nullptr, 0, &keep) == AR_OK && keep == n, "map export: count only");
+}
+
 void visual_odometry() {
   auto c = config();
   ar_tracker* t = nullptr;
@@ -541,6 +583,7 @@ void visual_odometry() {
   }
   check(allocs == 0, "vo: push_frame allocated memory");
   map_points(t);
+  map_export(t);
   // Reset forgets the map: no pose until the marker is seen again.
   check(ar_tracker_reset(t) == AR_OK, "vo reset");
   Frame fr(1);

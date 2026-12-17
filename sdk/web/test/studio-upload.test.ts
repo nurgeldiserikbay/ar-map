@@ -89,7 +89,7 @@ describe('studio upload (web)', () => {
     expect((seen!.init.headers as Record<string, string>)['content-type']).toBe('application/octet-stream');
     expect((seen!.init.headers as Record<string, string>).authorization).toBe('Bearer ' + token);
     expect(seen!.init.redirect).toBe('manual');
-    for (const [st, code, retry] of [[401, 'unauthorized', true], [403, 'forbidden', false], [404, 'not-found', true], [409, 'conflict', false],
+    for (const [st, code, retry] of [[401, 'unauthorized', true], [403, 'forbidden', true], [404, 'not-found', true], [409, 'conflict', false],
       [413, 'invalid', false], [422, 'invalid', false], [429, 'rate-limited', true], [503, 'network', true]] as const) {
       status = st;
       const e = await submitStudioCapture(o, 'space-1', 'room-1', 'task-1', golden).catch((x) => x);

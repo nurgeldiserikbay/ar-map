@@ -27,9 +27,16 @@ export interface StudioCaptureInfo {
   calibrated: boolean;
 }
 
+export type StudioErrorCode = 'invalid' | 'unauthorized' | 'forbidden' | 'not-found' | 'conflict' | 'rate-limited' | 'network' | 'bad-response';
+
+// Plain fields, no parameter properties: the file also runs under Node's type stripping (studio client e2e).
 export class StudioError extends Error {
-  constructor(readonly code: 'invalid' | 'unauthorized' | 'forbidden' | 'not-found' | 'conflict' | 'rate-limited' | 'network' | 'bad-response', readonly retryable: boolean, message?: string) {
+  readonly code: StudioErrorCode;
+  readonly retryable: boolean;
+  constructor(code: StudioErrorCode, retryable: boolean, message?: string) {
     super(message ?? 'studio: ' + code);
+    this.code = code;
+    this.retryable = retryable;
   }
 }
 
@@ -119,12 +126,13 @@ export function frameStudioUpload(manifest: Uint8Array, map: Uint8Array): Uint8A
 export interface StudioSubmitReceipt { candidateId: string; replayed: boolean }
 
 /**
- * studio-upload-v1 statuses. Retry later with the same bytes: 401 (sign in again), 404 (route not enabled yet), 429,
- * 5xx, redirects. Final: 403, 409 (task changed or another capture went in: needs a new assignment), 400/413/422.
+ * studio-upload-v1 statuses. Retry later with the same bytes: 401 (sign in again), 403 (the server also answers 403
+ * for an expired or unknown session, so a capture is not dropped for it), 404 (route not enabled yet), 429, 5xx,
+ * redirects. Final: 409 (task changed or another capture went in: needs a new assignment), 400/413/422.
  */
 export function studioErrorForStatus(st: number): StudioError {
   if (st === 401) return new StudioError('unauthorized', true);
-  if (st === 403) return new StudioError('forbidden', false);
+  if (st === 403) return new StudioError('forbidden', true);
   if (st === 404) return new StudioError('not-found', true);
   if (st === 409) return new StudioError('conflict', false);
   if (st === 429) return new StudioError('rate-limited', true);
@@ -206,7 +214,8 @@ export type StudioSubmit = (spaceId: string, mapId: string, taskId: string, body
 
 /** Offline queue: a capture keeps its exact bytes until the server takes it or refuses it for good. */
 export class StudioOutbox {
-  constructor(private readonly store: StudioOutboxStore) {}
+  private readonly store: StudioOutboxStore;
+  constructor(store: StudioOutboxStore) { this.store = store; }
 
   /** Checks the capture now (manifest), so a bad one fails here, not later. */
   async add(info: StudioCaptureInfo, map: Uint8Array): Promise<StudioOutboxItem> {

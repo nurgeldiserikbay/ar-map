@@ -249,7 +249,7 @@ namespace ArMap.Sdk.CoreTests
                 Assert.That(h.LastBody, Is.EqualTo(body));
 
                 foreach (var (st, code, retry) in new[] {
-                    (401, SdkErrorCode.Unauthorized, true), (403, SdkErrorCode.PermissionDenied, false), (404, SdkErrorCode.NotFound, true),
+                    (401, SdkErrorCode.Unauthorized, true), (403, SdkErrorCode.PermissionDenied, true), (404, SdkErrorCode.NotFound, true),
                     (409, SdkErrorCode.Conflict, false), (413, SdkErrorCode.InvalidArgument, false), (422, SdkErrorCode.InvalidArgument, false),
                     (429, SdkErrorCode.RateLimited, true), (503, SdkErrorCode.Network, true), (307, SdkErrorCode.Network, true) })
                 {

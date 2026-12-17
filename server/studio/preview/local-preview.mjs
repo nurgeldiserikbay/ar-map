@@ -2,6 +2,8 @@
 import assert from 'node:assert/strict';
 import {randomBytes,createHash} from 'node:crypto';
 import {createServer} from 'node:http';
+import {spawn} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {createDbPool,verifyDbRole} from '../../src/postgres.mjs';
@@ -64,7 +66,13 @@ try{
  const m=Buffer.from(JSON.stringify(manifest)),h=Buffer.alloc(4);h.writeUInt32BE(m.length);
  const receipt=await request('worker','/studio/tasks/demo-task/capture','POST',Buffer.concat([h,m,body]),'application/octet-stream');
  assert.equal(receipt.qualityVerified,false);
- if(env.AR_MAP_PREVIEW_SMOKE==='1'){
+ if(env.AR_MAP_PREVIEW_BROWSER==='1'){
+  const child=spawn('python3',[fileURLToPath(new URL('./browser-smoke.py',import.meta.url))],{stdio:['pipe','inherit','inherit'],timeout:120000,env:{PATH:env.PATH,HOME:env.HOME,...(env.PLAYWRIGHT_BROWSERS_PATH?{PLAYWRIGHT_BROWSERS_PATH:env.PLAYWRIGHT_BROWSERS_PATH}:{})}});
+  await new Promise((resolve,reject)=>{child.once('error',reject);child.once('close',code=>code===0?resolve():reject(Error('BROWSER_FAILED')));child.stdin.on('error',reject);child.stdin.end(JSON.stringify({ui:uiOrigin,origin,space,map,tokens,candidate:receipt.candidateId}))});
+  const published=await fetch(origin+root+'/head',{headers:{authorization:'Bearer '+tokens.owner},signal:AbortSignal.timeout(10000)});
+  assert.equal(published.status,200);assert.equal(hash(Buffer.from(await published.arrayBuffer())),hash(body));
+  console.log('STUDIO_BROWSER_PUBLISHED_DIGEST_OK');await stop();
+ }else if(env.AR_MAP_PREVIEW_SMOKE==='1'){
   const candidate=receipt.candidateId,headers={authorization:'Bearer '+tokens.reviewer};
   const get=async(path,status,auth=headers)=>{const r=await fetch(origin+root+path,{headers:auth,signal:AbortSignal.timeout(10000)});assert.equal(r.status,status,path);return r};
   const directory=await get('/studio/workers',200,{authorization:'Bearer '+tokens.owner});assert.equal((await directory.json()).workers.length,3);

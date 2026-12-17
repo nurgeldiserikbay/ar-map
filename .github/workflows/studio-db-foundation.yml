@@ -36,6 +36,8 @@ jobs:
       - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/test_studio_task_operations.sql
       - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/studio_task_read.sql
       - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/test_studio_task_read.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/studio_owner_directory.sql
+      - run: psql -X -v ON_ERROR_STOP=1 -f server/studio/db/test_studio_owner_directory.sql
       - uses: actions/setup-node@v7
         with:
           node-version: '26'

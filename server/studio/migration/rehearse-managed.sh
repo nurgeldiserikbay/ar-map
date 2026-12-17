@@ -29,11 +29,10 @@ SELECT ar_map.manage_publish(repeat('a',64),'upgrade-space','map','candidate',NU
 COMMIT;
 SQL
 ledger() { psql -X -At -v ON_ERROR_STOP=1 -c "SELECT md5(string_agg(version||sha256||applied_at::text,',' ORDER BY version)) FROM ar_map_deploy.migrations $1"; }
-map_digest() { psql -X -At -v ON_ERROR_STOP=1 -c "SET ROLE ar_map_owner; SELECT md5(row_to_json(r)::text) FROM ar_map.read_published_map(repeat('a',64),'upgrade-space','map') r"; }
-# The SET command has a stable command tag; compare the entire output.
+map_digest() { psql -X -qAt -v ON_ERROR_STOP=1 -c "SET ROLE ar_map_owner; SELECT md5(row_to_json(r)::text) FROM ar_map.read_published_map(repeat('a',64),'upgrade-space','map') r"; }
 old_ledger="$(ledger "WHERE version < '022'")"
 old_map="$(map_digest)"
-[[ -n "$old_map" ]]
+[[ "$old_map" =~ ^[0-9a-f]{32}$ ]]
 candidate="$tmp/db/022_studio_candidate.sql"
 bash server/studio/migration/build-candidate.sh "$candidate"
 bash "$tmp/deploy/migrate.sh"

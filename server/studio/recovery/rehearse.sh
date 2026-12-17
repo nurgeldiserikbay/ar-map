@@ -3,7 +3,7 @@ set -euo pipefail
 # Hosted disposable service only. Never accept caller-provided DB credentials.
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
 cd "$(dirname "${BASH_SOURCE[0]}")/../../.."
-for name in ${!PG@}; do unset "$name"; done
+for name in ${!PG@}; do [[ "$name" == PG_CLIENT_CONTAINER ]] || unset "$name"; done
 export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=studio_backup PGPASSWORD=ci-studio-backup-only PGDATABASE=studio_source
 unset AR_MAP_MANAGED_PG16
 umask 077

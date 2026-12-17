@@ -224,7 +224,7 @@ namespace ArMap.Sdk.CoreTests
             protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, CancellationToken ct)
             {
                 Last = r;
-                LastBody = await r.Content.ReadAsByteArrayAsync();
+                LastBody = r.Content == null ? null : await r.Content.ReadAsByteArrayAsync();
                 return Respond();
             }
         }
@@ -268,6 +268,46 @@ namespace ArMap.Sdk.CoreTests
             Assert.Throws<SdkException>(() => new HttpStudioCaptureTransport("http://maps.example.test/", _ => Task.FromResult(Token)), "plain HTTP only to loopback");
             Assert.Throws<SdkException>(() => new HttpStudioCaptureTransport("https://maps.example.test/api", _ => Task.FromResult(Token)));
             new HttpStudioCaptureTransport("http://127.0.0.1:8080/", _ => Task.FromResult(Token)).Dispose();
+        }
+        [Test]
+        public async Task HttpTransportListsTheWorkersTasksAndRefusesBadLists()
+        {
+            var h = new Handler();
+            using (var t = new HttpStudioCaptureTransport("https://maps.example.test/", _ => Task.FromResult(Token), h))
+            {
+                h.Respond = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent("{\"tasks\":["
+                    + "{\"taskId\":\"task-1\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"frame-1\",\"baseRevision\":null,\"generation\":0,\"status\":\"assigned\",\"candidateId\":null},"
+                    + "{\"taskId\":\"task-0\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"frame-1\",\"baseRevision\":\"rev-2\",\"generation\":5,\"status\":\"quarantined\",\"candidateId\":\"cand-3\"}]}") };
+                var tasks = await t.ListTasksAsync("space-1", "room-1", CancellationToken.None);
+                Assert.That(h.Last.Method, Is.EqualTo(HttpMethod.Get));
+                Assert.That(h.Last.RequestUri.ToString(), Is.EqualTo("https://maps.example.test/v1/spaces/space-1/maps/room-1/studio/tasks"));
+                Assert.That(h.Last.Content, Is.Null);
+                Assert.That(tasks.ConvertAll(x => (x.TaskId, x.Status, x.Generation, x.BaseRevision, x.CandidateId, x.CanCapture)), Is.EqualTo(new[] {
+                    ("task-1", "assigned", 0L, (string)null, (string)null, true), ("task-0", "quarantined", 5L, "rev-2", "cand-3", false) }));
+
+                // The task's own fields go into the capture: a draft of that task passes the manifest checks.
+                var info = tasks[0].NewCapture();
+                info.BuildId = "b1"; info.DurationMs = 1000; info.Frames = 10; info.TrackingFrames = 9;
+                Assert.That(Ids.Valid(info.CaptureId) && info.TaskId == "task-1", Is.True);
+                Assert.DoesNotThrow(() => StudioUpload.Manifest(info, Draft()));
+
+                foreach (var bad in new[] {
+                    "{\"tasks\":[{\"taskId\":\"t\",\"spaceId\":\"other\",\"mapId\":\"room-1\",\"frameId\":\"f\",\"baseRevision\":null,\"generation\":0,\"status\":\"assigned\",\"candidateId\":null}]}",
+                    "{\"tasks\":[{\"taskId\":\"t\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"f\",\"baseRevision\":null,\"generation\":0,\"status\":\"assigned\",\"candidateId\":\"c\"}]}",
+                    "{\"tasks\":[{\"taskId\":\"t\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"f\",\"baseRevision\":null,\"generation\":0,\"status\":\"published\",\"candidateId\":null}]}",
+                    "{\"tasks\":[{\"taskId\":\"t\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"f\",\"baseRevision\":null,\"generation\":-1,\"status\":\"assigned\",\"candidateId\":null}]}",
+                    "{\"tasks\":[{\"taskId\":\"t\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"f\",\"baseRevision\":null,\"generation\":0,\"status\":\"done\",\"candidateId\":null}]}",
+                    "{\"tasks\":[{\"taskId\":\"t\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"f\",\"baseRevision\":null,\"generation\":0,\"status\":\"assigned\",\"candidateId\":null},"
+                    + "{\"taskId\":\"t\",\"spaceId\":\"space-1\",\"mapId\":\"room-1\",\"frameId\":\"f\",\"baseRevision\":null,\"generation\":0,\"status\":\"assigned\",\"candidateId\":null}]}",
+                    "{\"tasks\":{}}", "{\"tasks\":[],\"more\":1}", "[]" })
+                {
+                    h.Respond = () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(bad) };
+                    Assert.That(Assert.ThrowsAsync<SdkException>(() => t.ListTasksAsync("space-1", "room-1", CancellationToken.None)).Code, Is.EqualTo(SdkErrorCode.Internal), bad);
+                }
+                h.Respond = () => new HttpResponseMessage(HttpStatusCode.Unauthorized) { Content = new StringContent("{}") };
+                Assert.That(Assert.ThrowsAsync<SdkException>(() => t.ListTasksAsync("space-1", "room-1", CancellationToken.None)).Code, Is.EqualTo(SdkErrorCode.Unauthorized));
+                Assert.ThrowsAsync<SdkException>(() => t.ListTasksAsync("space 1", "room-1", CancellationToken.None));
+            }
         }
     }
 }

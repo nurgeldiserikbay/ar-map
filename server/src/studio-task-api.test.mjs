@@ -21,6 +21,7 @@ test('task HTTP route opt-in and strict adapter',async()=>{
   if(sql.includes('studio_assign'))return {rows:[{task_id:'t'}]};
   if(sql.includes('studio_cancel'))return {rows:[{cancelled:true}]};
   assert.match(sql,/studio_list_tasks/);
+  if(args[3]==='owner')return {rows:[{...row,assignee_id:'worker'}]};
   return {rows:args[3]==='mine'?[row]:[{...row,status:'quarantined',candidate_id:'c'}]};
  }};
  const guard={peer:()=>{},actor:async(d,k)=>{assert.equal(d,digest);admissions.push(k)}};
@@ -31,16 +32,19 @@ test('task HTTP route opt-in and strict adapter',async()=>{
   r=await fetch(base+'/tasks',{method:'POST',headers,body:JSON.stringify(payload)});assert.equal(r.status,201);assert.deepEqual(await r.json(),{taskId:'t',status:'assigned'});
   r=await fetch(base+'/tasks/t',{method:'DELETE',headers});assert.equal(r.status,200);assert.equal((await r.json()).changed,true);
   r=await fetch(base+'/review-queue',{headers});assert.equal(r.status,200);assert.equal((await r.json()).tasks[0].candidateId,'c');
+  r=await fetch(base+'/assignments',{headers});assert.equal(r.status,200);assert.deepEqual((await r.json()).tasks[0],{taskId:'t',spaceId:'s',mapId:'m',frameId:'f',baseRevision:null,generation:0,status:'assigned',candidateId:null,assigneeId:'worker'});
+  assert.equal((await fetch(base+'/assignments',{method:'POST',headers})).status,405);
   assert.equal((await fetch(base+'/tasks')).status,401);
   assert.equal((await fetch(base+'/tasks/t',{headers})).status,405);
   assert.equal((await fetch(base+'/tasks?mode=review',{headers})).status,404);
   assert.equal((await fetch(base+'/tasks',{method:'POST',headers,body:JSON.stringify({...payload,projectId:'other'})})).status,400);
   assert.equal((await fetch(base+'/tasks',{method:'POST',headers,body:'{"taskId":"t","taskId":"other"}'})).status,400);
-  assert.equal(calls.length,4);assert.deepEqual(admissions,['read','write','write','read','write','write']);
+  assert.equal(calls.length,5);assert.deepEqual(admissions,['read','write','write','read','read','write','write']);
   assert.deepEqual(calls[1][1],[digest,'s','m','t','worker','f',null,0]);
  });
 });
 test('task adapter rejects malformed SQL results and maps failures',async()=>{
+ await assert.rejects(studioTaskApi({db:{query:async()=>({rows:[row]})},digest,spaceId:'s',mapId:'m',action:'owner'}),{status:503,code:'INTEGRITY'});
  const invoke=db=>studioTaskApi({db,digest,spaceId:'s',mapId:'m',action:'mine'});
  for(const rows of [[{...row,generation:'9007199254740992'}],[row,row],[{...row,candidate_id:'unexpected'}],Array(257).fill(row)]){
   await assert.rejects(invoke({query:async()=>({rows})}),{status:503,code:'INTEGRITY'});

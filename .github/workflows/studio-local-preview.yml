@@ -21,3 +21,10 @@ jobs:
       - run: bash server/studio/preview/start.sh
         env:
           AR_MAP_PREVIEW_SMOKE: '1'
+      - run: python3 -m venv "$RUNNER_TEMP/studio-browser"
+      - run: |
+          "$RUNNER_TEMP/studio-browser/bin/python3" -m pip install --disable-pip-version-check playwright==1.66.0
+          "$RUNNER_TEMP/studio-browser/bin/python3" -m playwright install --with-deps chromium
+      - run: PATH="$RUNNER_TEMP/studio-browser/bin:$PATH" bash server/studio/preview/start.sh
+        env:
+          AR_MAP_PREVIEW_BROWSER: '1'

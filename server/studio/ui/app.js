@@ -1,9 +1,16 @@
+import {prepareCloud,projectCloud,presets} from './landmark-view.mjs';
 const $=id=>document.getElementById(id);
 const id=x=>typeof x==='string'&&/^[A-Za-z0-9_-]{1,80}$/.test(x);
 const value=k=>$(k).value.trim();
 let scope=null,epoch=0,busy=false,preview=null,controller=null;
+let cloud=null,view={yaw:presets.orbit[0],pitch:presets.orbit[1],zoom:1},drag=null;
+function renderCloud(){if(!cloud)return;const canvas=$('preview'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);ctx.fillStyle='#78928f';ctx.font='12px system-ui';ctx.fillText('Orthographic · Y-up · '+view.zoom.toFixed(2)+'×',12,20);for(const p of projectCloud(cloud,{...view,width:w,height:h})){const hue=190-Math.max(-1,Math.min(1,p.height))*55;ctx.fillStyle='hsl('+hue+' 65% 40%)';ctx.beginPath();ctx.arc(p.x,p.y,2.5,0,Math.PI*2);ctx.fill()}}
+function preset(name){[view.yaw,view.pitch]=presets[name];view.zoom=1;$('zoom').value='1';renderCloud()}
+for(const name of Object.keys(presets))$('view-'+name).onclick=()=>preset(name);
+$('zoom').oninput=()=>{view.zoom=Number($('zoom').value);renderCloud()};
+const surface=$('preview');surface.addEventListener('pointerdown',e=>{if(!cloud||drag||e.button!==0)return;drag={id:e.pointerId,x:e.clientX,y:e.clientY};surface.setPointerCapture(e.pointerId)});surface.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;view.yaw=(view.yaw+(e.clientX-drag.x)*.012)%(Math.PI*2);view.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,view.pitch+(e.clientY-drag.y)*.012));drag.x=e.clientX;drag.y=e.clientY;renderCloud()});for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(event,e=>{if(drag?.id===e.pointerId)drag=null});
 const note=s=>{$('notice').textContent=s};
-function clearPreview(){preview=null;$('preview').hidden=true;$('preview').getContext('2d').clearRect(0,0,800,360);$('stats').textContent='';$('preview-status').textContent='Select a candidate from the review queue.';$('accept').disabled=$('reject').disabled=true}
+function clearPreview(){preview=null;cloud=null;drag=null;$('view-controls').hidden=true;$('preview').hidden=true;$('preview').getContext('2d').clearRect(0,0,800,360);$('stats').textContent='';$('preview-status').textContent='Select a candidate from the review queue.';$('accept').disabled=$('reject').disabled=true}
 function disconnect(){epoch++;controller?.abort();scope=null;busy=false;$('token').value='';$('workspace').hidden=true;$('scope').textContent='Not connected. Token stays in memory.';$('mine-list').replaceChildren();$('queue-list').replaceChildren();$('publish-id').value='';clearPreview();note('Disconnected.')}
 $('disconnect').onclick=disconnect;
 $('connect').onsubmit=e=>{
@@ -28,9 +35,8 @@ async function inspect(t){if(busy||!scope)return;clearPreview();await run(async(
  const raw=await r.arrayBuffer();if(raw.byteLength!==size)throw Error();const actual=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',raw)),b=>b.toString(16).padStart(2,'0')).join('');if(actual!==expected)throw Error();
  const map=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));if(!ok())return;if(map.schema!==1||map.spaceId!==s.space||map.mapId!==s.map||map.frameId!==t.frameId||map.baseRevision!==t.baseRevision||!Array.isArray(map.landmarks)||map.landmarks.length<1||map.landmarks.length>10000)throw Error();
  const points=map.landmarks.map(p=>p.position);if(!points.every(p=>Array.isArray(p)&&p.length===3&&p.every(Number.isFinite)))throw Error();
- const min=[Infinity,Infinity,Infinity],max=[-Infinity,-Infinity,-Infinity];for(const p of points)for(let i=0;i<3;i++){min[i]=Math.min(min[i],p[i]);max[i]=Math.max(max[i],p[i])}
- const canvas=$('preview'),ctx=canvas.getContext('2d'),w=canvas.width,h=canvas.height,scale=Math.min((w-40)/Math.max(max[0]-min[0],.01),(h-40)/Math.max(max[2]-min[2],.01));if(!Number.isFinite(scale)||!max.every((x,i)=>Number.isFinite(x-min[i])))throw Error();
- ctx.clearRect(0,0,w,h);ctx.fillStyle='#116a61';for(const p of points){ctx.beginPath();ctx.arc(20+(p[0]-min[0])*scale,h-20-(p[2]-min[2])*scale,2.5,0,Math.PI*2);ctx.fill()}
+ cloud=prepareCloud(points);preset('orbit');$('view-controls').hidden=false;
+ const canvas=$('preview');
  canvas.hidden=false;preview={candidateId:t.candidateId,baseRevision:t.baseRevision,generation:t.generation};$('preview-status').textContent='Verified bytes · '+t.candidateId;$('stats').textContent=points.length+' landmarks · extents X/Y/Z: '+max.map((x,i)=>(x-min[i]).toFixed(2)+' m').join(' / ');$('accept').disabled=$('reject').disabled=false;note('Map integrity verified; geometric quality still requires independent review.');
 })}
 function decide(accept){if(!preview||busy||!scope)return;const p=preview;if(!confirm((accept?'Accept':'Reject')+' candidate '+p.candidateId+'?'))return;run(async(req,ok)=>{await req('/review','POST',{candidateId:p.candidateId,accept});if(!ok())return;clearPreview();$('queue-list').replaceChildren();if(accept){$('publish-id').value=p.candidateId;$('publish-revision').value=p.baseRevision??'';$('publish-generation').value=p.generation}note(accept?'Accepted, not published. Refresh queue and verify head before publishing.':'Rejected. Refresh queue.')})}

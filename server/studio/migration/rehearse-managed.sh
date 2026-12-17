@@ -23,7 +23,7 @@ SELECT ar_map.issue_session('upgrade-fixture','worker','upgrade-worker',repeat('
 SELECT ar_map.create_space(repeat('a',64),'upgrade-space','home');
 SELECT ar_map.create_empty_map(repeat('a',64),'upgrade-space','map','frame');
 SELECT ar_map.set_space_member(repeat('a',64),'upgrade-space','worker','contributor');
-SELECT ar_map.ingest_candidate(repeat('b',64),'upgrade-space','map','frame',NULL,0,'device','candidate','key',convert_to('{"schema":1,"spaceId":"upgrade-space","mapId":"map","frameId":"frame","baseRevision":null,"convention":"RH_Y_UP","producer":"device","descriptorAlgorithm":null,"landmarks":[{"id":"p","position":[0,0,0],"descriptor":null,"observations":1}]}','UTF8'));
+SELECT ar_map.ingest_candidate(repeat('b',64),'upgrade-space','map','frame',NULL,0,'device','key','candidate',convert_to('{"schema":1,"spaceId":"upgrade-space","mapId":"map","frameId":"frame","baseRevision":null,"convention":"RH_Y_UP","producer":"device","descriptorAlgorithm":null,"landmarks":[{"id":"p","position":[0,0,0],"descriptor":null,"observations":1}]}','UTF8'));
 SELECT ar_map.manage_review(repeat('a',64),'upgrade-space','map','candidate',true);
 SELECT ar_map.manage_publish(repeat('a',64),'upgrade-space','map','candidate',NULL,0,'revision');
 COMMIT;

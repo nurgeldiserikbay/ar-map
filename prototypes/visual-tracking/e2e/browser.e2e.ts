@@ -108,10 +108,13 @@ describe('visual-tracking in Chromium with a fake camera', () => {
       expect(await page.isVisible('#plan')).toBe(true);
       const [download] = await Promise.all([page.waitForEvent('download'), page.click('#report')]);
       const text = await (await download.createReadStream()).toArray().then((c: unknown[]) => Buffer.concat(c as Buffer[]).toString('utf8'));
-      const rep = JSON.parse(text) as { synthetic: boolean; summary: { grabMsP95: number; markers: { configured: number; ids: Record<string, number> } }; room: { tape: string; scans: { summary: { points: { used: number }; floorY: number | null } }[] } | null };
+      const rep = JSON.parse(text) as { synthetic: boolean; summary: { grabMsP95: number; grab: { mode: string; workerReadMsP50: number | null }; markers: { configured: number; ids: Record<string, number> } }; room: { tape: string; scans: { summary: { points: { used: number }; floorY: number | null } }[] } | null };
       expect(rep.synthetic).toBe(false);
       expect(rep.summary.markers.configured).toBeGreaterThan(0);
       expect(rep.summary.grabMsP95).toBeGreaterThan(0);
+      // Default grab: downscaled ImageBitmap read in the worker.
+      expect(rep.summary.grab.mode).toBe('bitmap');
+      expect(rep.summary.grab.workerReadMsP50).not.toBeNull();
       expect(rep.room?.tape).toBe('6.00 × 7.00 × 2.60');
       const scan = rep.room!.scans.at(-1)!.summary;
       expect(scan.points.used).toBeGreaterThan(20);
@@ -132,7 +135,8 @@ describe('visual-tracking in Chromium with a fake camera', () => {
       const errors: string[] = [];
       page.on('pageerror', (e: unknown) => errors.push(String(e)));
       page.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
-      await page.goto(url + 'lab.html');
+      // The old main-thread grab stays available (?grab=canvas) and is covered here.
+      await page.goto(url + 'lab.html?grab=canvas');
       await page.selectOption('#profile', 'desktop');
       const wrongId = (MARKER_ID + 1) % 250;
       await page.fill('#markerId', String(wrongId));
@@ -143,8 +147,9 @@ describe('visual-tracking in Chromium with a fake camera', () => {
       expect(await page.textContent('#hud')).toMatch(/ожидание маркера/);
       const [download] = await Promise.all([page.waitForEvent('download'), page.click('#report')]);
       const text = await (await download.createReadStream()).toArray().then((c: unknown[]) => Buffer.concat(c as Buffer[]).toString('utf8'));
-      const rep = JSON.parse(text) as { summary: { coverage: number; markers: { detectorRuns: number; anyMarker: number; configured: number; ids: Record<string, number> } } };
+      const rep = JSON.parse(text) as { summary: { coverage: number; grab: { mode: string }; markers: { detectorRuns: number; anyMarker: number; configured: number; ids: Record<string, number> } } };
       expect(rep.summary.coverage).toBe(0);
+      expect(rep.summary.grab.mode).toBe('canvas');
       expect(rep.summary.markers.configured).toBe(0);
       expect(rep.summary.markers.anyMarker).toBeGreaterThan(0);
       expect(rep.summary.markers.ids[String(MARKER_ID)]).toBeGreaterThan(0);

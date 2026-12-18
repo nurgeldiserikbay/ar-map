@@ -20,7 +20,36 @@ loadArMapCore()
   })
   .catch((e: unknown) => console.warn('WASM core not loaded, using TS', e));
 
+// Bitmap frames (lab.ts 'bitmap' grab): the page sends a downscaled ImageBitmap, read into RGBA here
+// so the main thread does not wait for the GPU readback. One canvas and one spare buffer are reused.
+let readCtx: OffscreenCanvasRenderingContext2D | null = null;
+
+function readBitmap(m: Extract<ToWorker, { type: 'frame' }>): number {
+  const bmp = m.bitmap!;
+  const t0 = performance.now();
+  if (!readCtx || readCtx.canvas.width !== m.width || readCtx.canvas.height !== m.height)
+    readCtx = new OffscreenCanvas(m.width, m.height).getContext('2d', { willReadFrequently: true })!;
+  readCtx.drawImage(bmp, 0, 0, m.width, m.height);
+  bmp.close();
+  const img = readCtx.getImageData(0, 0, m.width, m.height);
+  if (m.buffer && m.buffer.byteLength === img.data.byteLength) new Uint8ClampedArray(m.buffer).set(img.data);
+  else m.buffer = img.data.buffer as ArrayBuffer;
+  delete m.bitmap;
+  return performance.now() - t0;
+}
+
 scope.onmessage = (ev: MessageEvent<ToWorker>) => {
-  const { reply, transfer } = core.handle(ev.data);
+  const msg = ev.data;
+  let readMs: number | undefined;
+  if (msg.type === 'frame' && msg.bitmap) {
+    try {
+      readMs = readBitmap(msg);
+    } catch (e) {
+      scope.postMessage({ type: 'error', seq: msg.seq, message: `bitmap read failed: ${String(e)}` });
+      return;
+    }
+  }
+  const { reply, transfer } = core.handle(msg);
+  if (reply && reply.type === 'frame' && readMs !== undefined) reply.readMs = +readMs.toFixed(1);
   if (reply) scope.postMessage(reply, transfer);
 };

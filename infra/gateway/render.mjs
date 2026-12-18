@@ -1,5 +1,6 @@
 import {isIP} from 'node:net';
 import {pathToFileURL} from 'node:url';
+import {MAX_STUDIO_UPLOAD_BYTES} from '../../server/studio/upload.mjs';
 const fail=()=>{throw Error('INVALID_GATEWAY_CONFIG')};
 function domain(x){if(typeof x!=='string'||x.length>253||!x.includes('.')||!x.split('.').every(s=>/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s))||/[^a-z0-9.-]/.test(x)||isIP(x)||x.endsWith('.invalid')||x.endsWith('.localhost'))fail();return x}
 function port(x){if(typeof x!=='string'||/[^0-9]/.test(x)||! /^[1-9][0-9]{0,4}$/.test(x)||Number(x)<1||Number(x)>65535)fail();return Number(x)}
@@ -51,7 +52,8 @@ server {
     access_log off;
     error_log stderr crit;
     server_tokens off;
-    client_max_body_size 10m;
+    # Exact Studio framing ceiling; route-specific app limits stay unchanged.
+    client_max_body_size ${MAX_STUDIO_UPLOAD_BYTES};
     client_header_timeout 5s;
     client_body_timeout 10s;
     send_timeout 15s;

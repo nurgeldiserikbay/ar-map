@@ -106,6 +106,7 @@ compose up -d --wait --wait-timeout 90 api
 bash infra/staging/smoke.sh
 [[ "$(studio_status)" == 401 ]]
 node .github/scripts/studio-signed-compose.mjs "$tmp/studio-issuer.pem" "$tmp/studio-evidence.json"
+bash .github/scripts/staging-gateway-ci.sh "$tmp/studio-issuer.pem" "$tmp/studio-gateway-evidence.json"
 rm -f "$tmp/studio-issuer.pem"
 compose stop api
 export MAP_STUDIO_ENABLED=0
@@ -114,12 +115,12 @@ compose up -d --wait --wait-timeout 90 api
 bash infra/staging/smoke.sh
 [[ "$(studio_status)" == 404 ]]
 # Post-disable data persistence: compare the actual published payload against its SHA-256.
-read -r studio_space studio_map studio_digest < <(node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1]));for(const k of ["spaceId","mapId"])if(!/^[a-f0-9-]{36}$/.test(x[k]))process.exit(1);if(!/^[a-f0-9]{64}$/.test(x.digest))process.exit(1);console.log(x.spaceId,x.mapId,x.digest)' "$tmp/studio-evidence.json")
+for evidence in "$tmp/studio-evidence.json" "$tmp/studio-gateway-evidence.json"; do
+read -r studio_space studio_map studio_digest < <(node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1]));for(const k of ["spaceId","mapId"])if(!/^[a-f0-9-]{36}$/.test(x[k]))process.exit(1);if(!/^[a-f0-9]{64}$/.test(x.digest))process.exit(1);console.log(x.spaceId,x.mapId,x.digest)' "$evidence")
 [[ "$(psql -X -Atc "SELECT encode(sha256(p.body),'hex') FROM ar_map.maps m JOIN ar_map.revisions r ON (r.space_id,r.map_id,r.id)=(m.space_id,m.id,m.head_revision) JOIN ar_map.candidate_payloads p ON (p.space_id,p.map_id,p.candidate_id)=(r.space_id,r.map_id,r.candidate_id) WHERE m.space_id='$studio_space' AND m.id='$studio_map'")" == "$studio_digest" ]]
+done
 echo COMPOSE_STUDIO_OPT_IN_ROLLBACK_OK
 echo COMPOSE_TLS_RUNTIME_OK
-bash .github/scripts/staging-gateway-ci.sh
-
 source .github/scripts/staging-monitoring-ci.sh
 
 source .github/scripts/staging-release-ci.sh

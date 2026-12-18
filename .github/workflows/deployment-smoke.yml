@@ -1,9 +1,9 @@
 name: Deployment staging smoke
 on:
   push:
-    paths: ['server/**', 'contracts/**', 'infra/staging/**', 'infra/gateway/**', 'infra/monitoring/**', 'infra/operations/**', '.github/scripts/staging-release-ci.sh', '.github/scripts/staging-monitoring-ci.sh', '.github/scripts/staging-compose-ci.sh', '.github/scripts/staging-gateway-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+    paths: ['server/**', 'contracts/**', 'infra/staging/**', 'infra/gateway/**', 'infra/monitoring/**', 'infra/operations/**', '.github/scripts/staging-release-ci.sh', '.github/scripts/staging-monitoring-ci.sh', '.github/scripts/staging-compose-ci.sh', '.github/scripts/staging-gateway-ci.sh', '.github/scripts/studio-signed-compose.mjs', '.github/scripts/studio-gateway-transport.mjs', '.dockerignore', '.github/workflows/deployment-smoke.yml']
   pull_request:
-    paths: ['server/**', 'contracts/**', 'infra/staging/**', 'infra/gateway/**', 'infra/monitoring/**', 'infra/operations/**', '.github/scripts/staging-release-ci.sh', '.github/scripts/staging-monitoring-ci.sh', '.github/scripts/staging-compose-ci.sh', '.github/scripts/staging-gateway-ci.sh', '.dockerignore', '.github/workflows/deployment-smoke.yml']
+    paths: ['server/**', 'contracts/**', 'infra/staging/**', 'infra/gateway/**', 'infra/monitoring/**', 'infra/operations/**', '.github/scripts/staging-release-ci.sh', '.github/scripts/staging-monitoring-ci.sh', '.github/scripts/staging-compose-ci.sh', '.github/scripts/staging-gateway-ci.sh', '.github/scripts/studio-signed-compose.mjs', '.github/scripts/studio-gateway-transport.mjs', '.dockerignore', '.github/workflows/deployment-smoke.yml']
 jobs:
   smoke:
     runs-on: ubuntu-latest

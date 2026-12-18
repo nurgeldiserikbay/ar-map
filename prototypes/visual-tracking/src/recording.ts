@@ -7,6 +7,8 @@
  * File: "VTREC1\n" + uint32 LE header length + header JSON + frames (w·h bytes each).
  */
 
+import type { ImuSample as TrackerImuSample } from './imu.ts';
+
 export interface ImuSample {
   /** performance.now() of the event, ms. */
   tMs: number;
@@ -37,6 +39,14 @@ export interface RecordingHeader {
   /** Frames the page could not deliver to the worker (busy), with their times. */
   droppedMs: number[];
   imu: ImuSample[];
+  /**
+   * Lab recordings (lab.html) only, optional: the tracker-format IMU samples (imu.ts) the page posted with each
+   * recorded frame, the performance level the worker reported after each frame, and the worker start settings.
+   * Enough for bench/replay-rec.ts to feed the tracker what it saw on the phone.
+   */
+  frameImu?: TrackerImuSample[][];
+  levels?: (number | null)[];
+  start?: Record<string, unknown>;
 }
 
 const MAGIC = 'VTREC1\n';
@@ -70,7 +80,11 @@ export class Recorder {
     return this.frames.reduce((a, f) => a + f.byteLength, 0);
   }
 
-  encode(meta: Omit<RecordingHeader, 'format' | 'version' | 'consented' | 'synthetic' | 'frames' | 'droppedMs' | 'imu'>): Uint8Array[] {
+  /** Lab extras (RecordingHeader.frameImu / levels), one entry per recorded frame. */
+  readonly frameImu: TrackerImuSample[][] = [];
+  readonly levels: (number | null)[] = [];
+
+  encode(meta: Omit<RecordingHeader, 'format' | 'version' | 'consented' | 'synthetic' | 'frames' | 'droppedMs' | 'imu' | 'frameImu' | 'levels'>): Uint8Array[] {
     const header: RecordingHeader = {
       format: 'ar-map/p0-07-recording',
       version: 1,
@@ -80,6 +94,7 @@ export class Recorder {
       frames: this.times.map((tMs) => ({ tMs })),
       droppedMs: this.dropped,
       imu: this.imu,
+      ...(this.frameImu.length ? { frameImu: this.frameImu, levels: this.levels } : {}),
     };
     const json = new TextEncoder().encode(JSON.stringify(header));
     const len = new Uint8Array(4);

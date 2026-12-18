@@ -54,6 +54,13 @@ export interface FrameMsg {
   bitmap?: ImageBitmap;
   /** IMU samples received by the page since the previous frame message (imu.ts conventions). */
   imu?: ImuSample[];
+  /** Do not send the grey copy back for this frame (the page's recording is full). */
+  noGray?: boolean;
+  /**
+   * Replay of a recording (bench/replay-rec.ts): use this performance level (adaptive.ts PERF_LEVELS index) for
+   * this frame instead of the adaptive controller, so a replay sees the knobs the phone used.
+   */
+  forceLevel?: number;
 }
 
 export interface ResetMsg {
@@ -187,6 +194,7 @@ export class WorkerCore {
   private n = 0;
   private adaptive: AdaptiveController | null = null;
   private detectEvery = 1;
+  private forcedLevel: number | null = null;
   wantGray = false;
   private wasmBa: BaSolve | null = null;
   private wasmVision: { make: () => VisionKernels; maxPixels: number } | null = null;
@@ -288,6 +296,7 @@ export class WorkerCore {
     this.K = null;
     this.Ksource = 'calibrating';
     this.firstMs = -1;
+    this.forcedLevel = null;
     this.n = 0;
     this.lastT = null;
     this.builder = new MapBuilder();
@@ -317,6 +326,12 @@ export class WorkerCore {
     if (!this.tracker || !this.start) throw new Error('worker not started');
     for (const x of m.imu ?? []) this.tracker.addImu(x);
     const baRuns0 = this.tracker.baStats.runs;
+    if (m.forceLevel !== undefined && m.forceLevel !== this.forcedLevel && PERF_LEVELS[m.forceLevel]) {
+      this.forcedLevel = m.forceLevel;
+      const l = PERF_LEVELS[m.forceLevel]!;
+      this.tracker.tune(trackerKnobs(l));
+      this.detectEvery = l.detectEvery;
+    }
     // Frames larger than the WASM workspace: TS kernels for the rest of the session (tracks restart once).
     if (this.tracker.visionImpl === 'wasm' && m.width * m.height > (this.wasmVision?.maxPixels ?? 0)) this.tracker.setVision(null);
     const rgba = new Uint8ClampedArray(m.buffer);
@@ -368,7 +383,7 @@ export class WorkerCore {
       buffer: m.buffer,
     };
     const transfer = [m.buffer];
-    if (this.wantGray) {
+    if (this.wantGray && !m.noGray) {
       const g = new Uint8Array(this.gray.d.length);
       for (let i = 0; i < g.length; i++) g[i] = this.gray.d[i]!;
       reply.gray = g;

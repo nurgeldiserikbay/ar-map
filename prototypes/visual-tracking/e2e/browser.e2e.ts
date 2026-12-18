@@ -7,13 +7,14 @@
  * Run: npm run build && npm run e2e   (needs Playwright + Chromium).
  */
 import { execSync } from 'node:child_process';
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { preview, type PreviewServer } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { MARKER_ID, MARKER_SIZE_M } from '../sim/scenarios.ts';
 import { FAKE, writeY4m } from './fake-camera.ts';
+import { decodeRecording } from '../src/recording.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PW = { chromium: { launch(o: { args: string[] }): Promise<any> } };
@@ -153,6 +154,42 @@ describe('visual-tracking in Chromium with a fake camera', () => {
       expect(rep.summary.markers.configured).toBe(0);
       expect(rep.summary.markers.anyMarker).toBeGreaterThan(0);
       expect(rep.summary.markers.ids[String(MARKER_ID)]).toBeGreaterThan(0);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+
+  it('device lab: the grey-frame recording is saved locally and replays through the worker code', async () => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${Y4M}`],
+    });
+    try {
+      const page = await browser.newPage({ viewport: { width: 412, height: 860 }, acceptDownloads: true });
+      const errors: string[] = [];
+      page.on('pageerror', (e: unknown) => errors.push(String(e)));
+      await page.goto(url + 'lab.html');
+      await page.selectOption('#profile', 'desktop');
+      await page.fill('#markerId', String(MARKER_ID));
+      await page.fill('#markerCm', String(MARKER_SIZE_M * 100));
+      await page.fill('#hfov', String(FAKE.hfovDeg));
+      await page.check('#recFrames');
+      await page.click('#start');
+      await page.waitForFunction(() => /трекинг/.test(document.getElementById('hud')?.textContent ?? ''), null, { timeout: 60_000 });
+      await page.waitForTimeout(3000);
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('#stop')]);
+      expect(download.suggestedFilename()).toMatch(/^armap-lab-.*\.vtrec$/);
+      const file = join(OUT, 'lab.vtrec');
+      await download.saveAs(file);
+      const rec = decodeRecording(new Uint8Array(readFileSync(file)));
+      expect(rec.header.frames.length).toBeGreaterThan(20);
+      expect(rec.header.frameImu?.length).toBe(rec.header.frames.length);
+      expect(rec.header.levels?.length).toBe(rec.header.frames.length);
+      expect(rec.header.start?.cfg).toBeTruthy();
+      const out = JSON.parse(execSync(`npx tsx bench/replay.ts ${file} --json`, { cwd: join(import.meta.dirname, '..') }).toString()) as { mode: string; states: { tracking: number } };
+      expect(out.mode).toMatch(/^lab/);
+      expect(out.states.tracking).toBeGreaterThan(10);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

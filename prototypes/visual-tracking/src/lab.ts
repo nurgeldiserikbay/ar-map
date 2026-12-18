@@ -20,6 +20,7 @@ import { FREE, OBSTACLE, type RoomGeometry } from './room-geometry.ts';
 import { roomLine, summarizeRoom, type RoomSummary } from './room-summary.ts';
 import { priorFromDraft, type MapDraftV1 } from './mapping.ts';
 import { MarkerWatch, markerHintRu } from './marker-watch.ts';
+import { Recorder } from './recording.ts';
 
 const VERSION = '1';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -219,6 +220,13 @@ try {
 let t0 = 0;
 let stopTimer: number | null = null;
 let checkpointTimer: number | null = null;
+/** Local grey-frame recording (consent checkbox «Записать серые кадры»); never uploaded. */
+let recorder: Recorder | null = null;
+let recStart: StartMsg | null = null;
+let recFullSaid = false;
+const imuBySeq = new Map<number, ImuSample[]>();
+/** About 100 MB of frames: ~730 frames at 320×426 (≈40 s at 17 fps). */
+const REC_BYTES = 100e6;
 let last: { out: LiteOutput; K: Intrinsics } | null = null;
 let savedMap: { X: [number, number, number]; desc: Uint32Array }[] | null = null;
 let relocStart: number | null = null;
@@ -334,12 +342,16 @@ async function start(): Promise<void> {
     hfovDeg: hfovStr ? parseFloat(hfovStr) : null,
     focalTimeoutMs: 8000,
     detectEvery: 2,
-    recordGray: false,
+    recordGray: $<HTMLInputElement>('recFrames').checked,
     adaptive: variant === 'after' ? { targetFps: profile.targetFps, startLevel: profile.startLevel } : null,
     ba: coreChoice === 'ts' ? 'ts' : 'wasm',
     vision: coreChoice === 'wasm' ? 'wasm' : 'ts',
   };
   post(cfg);
+  recorder = cfg.recordGray ? new Recorder(Math.floor(REC_BYTES / (W * H))) : null;
+  recStart = cfg;
+  recFullSaid = false;
+  imuBySeq.clear();
   running = true;
   t0 = performance.now();
   watch = new MarkerWatch(markerId, t0);
@@ -398,9 +410,11 @@ function sendFrame(t: number, buf: ArrayBuffer, bitmap: ImageBitmap | null): voi
   const imu = pendingImu;
   pendingImu = [];
   sentTimes.set(++seq, t);
+  const recording = !!recorder && !recorder.full;
+  if (recording) imuBySeq.set(seq, imu);
   const transfer: Transferable[] = [buf];
   if (bitmap) transfer.push(bitmap);
-  post({ type: 'frame', seq, tMs: t, width: W, height: H, buffer: buf, imu, ...(bitmap ? { bitmap } : {}) }, transfer);
+  post({ type: 'frame', seq, tMs: t, width: W, height: H, buffer: buf, imu, ...(recording ? {} : { noGray: true }), ...(bitmap ? { bitmap } : {}) }, transfer);
 }
 
 function step(tCapture: number): void {
@@ -551,6 +565,17 @@ function onReply(r: FromWorker): void {
     relocStart = null;
   }
   watch?.add(o.tMs, r.seen);
+  if (recorder && r.gray) {
+    if (recorder.addFrame(o.tMs, r.gray)) {
+      recorder.frameImu.push(imuBySeq.get(r.seq) ?? []);
+      recorder.levels.push(r.perf?.level ?? null);
+    }
+    if (recorder.full && !recFullSaid) {
+      recFullSaid = true;
+      log(`запись заполнена: ${recorder.frames.length} кадров; тест продолжается без записи`);
+    }
+  }
+  imuBySeq.delete(r.seq);
   if (posed) everPosed = true;
   last = { out: o, K: r.K };
   draw(r.perf);
@@ -844,6 +869,7 @@ function stop(): void {
     const rep = lastReport;
     void upload(rep).then((ok) => ok && localStorage.removeItem(PENDING_KEY));
   }
+  if (recorder?.frames.length) saveRecording();
   try {
     logSummary();
   } catch (e) {
@@ -869,6 +895,30 @@ function logSummary(): void {
   );
 }
 let lastReport: ReturnType<typeof report> | null = null;
+
+/** Saves the grey-frame recording to the phone's downloads (VTREC1, recording.ts). Not uploaded. */
+function saveRecording(): void {
+  const rec = recorder;
+  if (!rec || !rec.frames.length) return;
+  const parts = rec.encode({
+    createdAt: new Date().toISOString(),
+    width: W,
+    height: H,
+    K: last ? { fx: last.K.fx, fy: last.K.fy, cx: last.K.cx, cy: last.K.cy, width: last.K.width, height: last.K.height } : null,
+    intrinsicsSource: intrinsics?.source ?? 'calibrating',
+    marker: { id: watch?.markerId ?? 0, sizeM: markerCm / 100 },
+    orientation: screen.orientation?.type ?? 'unknown',
+    userAgent: navigator.userAgent,
+    start: { ...(recStart ?? {}) } as Record<string, unknown>,
+  });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(parts as BlobPart[], { type: 'application/octet-stream' }));
+  a.download = `armap-lab-${profile.id}-${test.id}-${new Date().toISOString().replace(/[:.]/g, '-')}.vtrec`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+  log(`запись сохранена в «Загрузки»: ${rec.frames.length} кадров, ${(rec.bytes() / 2 ** 20).toFixed(0)} МБ. Она только на телефоне; пришлите файл, если хотите.`);
+  recorder = null;
+}
 
 function markerLine(m: ReturnType<typeof summary>['markers']): string {
   if (!m || !m.detectorRuns) return 'не искалась';

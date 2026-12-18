@@ -72,6 +72,8 @@ jobs:
           HFOV: '65'
         run: |
           npm install --no-save ../../sdk/web/release/ar-map-sdk-web.tgz
+          # Compile a fixed legacy consumer against the installed package, before publishing.
+          ../../sdk/web/node_modules/.bin/tsc --strict --noUncheckedIndexedAccess --skipLibCheck --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM compat-v1.ts
           node e2e.mjs
       - uses: actions/upload-artifact@v7
         with:

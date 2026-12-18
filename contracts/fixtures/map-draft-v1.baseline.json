@@ -1,0 +1,136 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AR Map draft v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "spaceId",
+    "mapId",
+    "baseRevision",
+    "frameId",
+    "convention",
+    "producer",
+    "descriptorAlgorithm",
+    "landmarks"
+  ],
+  "properties": {
+    "schema": {
+      "const": 1
+    },
+    "spaceId": {
+      "$ref": "#/$defs/id"
+    },
+    "mapId": {
+      "$ref": "#/$defs/id"
+    },
+    "baseRevision": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/id"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "frameId": {
+      "$ref": "#/$defs/id"
+    },
+    "convention": {
+      "const": "RH_Y_UP"
+    },
+    "producer": {
+      "enum": [
+        "device",
+        "synthetic"
+      ]
+    },
+    "descriptorAlgorithm": {
+      "enum": [
+        null,
+        "brief256-v1"
+      ]
+    },
+    "landmarks": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 10000,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "position",
+          "descriptor",
+          "observations"
+        ],
+        "properties": {
+          "id": {
+            "$ref": "#/$defs/id"
+          },
+          "position": {
+            "type": "array",
+            "minItems": 3,
+            "maxItems": 3,
+            "items": {
+              "type": "number",
+              "minimum": -1000,
+              "maximum": 1000
+            }
+          },
+          "descriptor": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{64}(?![\\s\\S])",
+                "minLength": 64,
+                "maxLength": 64
+              }
+            ]
+          },
+          "observations": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9_-]+(?![\\s\\S])"
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "descriptorAlgorithm": {
+            "type": "null"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "landmarks": {
+            "items": {
+              "properties": {
+                "descriptor": {
+                  "type": "null"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

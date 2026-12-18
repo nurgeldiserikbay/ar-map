@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -64,6 +65,37 @@ namespace ArMap.Sdk.Unity
             var pts = new List<Vector3>(p.Points.Count);
             foreach (var q in p.Points) pts.Add(new Vector3((float)q.X, y, (float)-q.Z));
             return pts;
+        }
+        /// <summary>
+        /// Arrange items in the real room (RoomArrange) with poses in Unity axes. keepReachable: Unity positions (y
+        /// ignored) that must stay connected by a walkway, e.g. the player and the door. Hints may come from an AI
+        /// model: RoomArrange.Prompt(g, items, style) → the game's LLM call → RoomArrange.ParseHints(answer, items, g).
+        /// </summary>
+        public static RoomArrange.Result Arrange(RoomGeometry g, IReadOnlyList<RoomArrange.Item> items, RoomArrange.Options options = null, IEnumerable<Vector3> keepReachable = null)
+        {
+            options = options ?? new RoomArrange.Options();
+            options.Handedness = Handedness.Left;
+            if (keepReachable != null)
+                foreach (var p in keepReachable) options.KeepReachable.Add((p.x, -p.z));
+            return RoomArrange.Arrange(g, items, options);
+        }
+
+        /// <summary>
+        /// Instantiate the arranged items under parent (the same parent as the room colliders). make(id) returns a new
+        /// GameObject for an item (pivot at the bottom centre, front = +Z), or null to leave it out. Returns the objects.
+        /// </summary>
+        public static List<GameObject> PlaceArranged(Transform parent, RoomArrange.Result arranged, Func<string, GameObject> make)
+        {
+            var made = new List<GameObject>();
+            foreach (var p in arranged.Placed)
+            {
+                var go = make(p.Id);
+                if (go == null) continue;
+                go.transform.SetParent(parent, false);
+                go.transform.SetLocalPositionAndRotation(UnityConvert.ToVector3(p.Position), UnityConvert.ToQuaternion(p.Rotation));
+                made.Add(go);
+            }
+            return made;
         }
     }
 }

@@ -102,5 +102,38 @@ namespace ArMap.Sdk.Tests.Editor
                 for (int s = 0; s <= 20; s++)
                     Assert.That(ArMapRoomObjects.CanStand(nav, Vector3.Lerp(path[i - 1], path[i], s / 20f)), Is.True, "every step on walkable floor");
         }
+        [Test]
+        public void ArrangedItemsStandInTheRoomInUnityAxes()
+        {
+            // Room x −2..2, z −2.5..2.5 (ar-map), four walls, 0.1 m cells, all floor seen.
+            var cells = new System.Text.StringBuilder();
+            for (int j = 0; j < 54; j++)
+                for (int i = 0; i < 44; i++)
+                {
+                    double x = -2.2 + (i + 0.5) * 0.1, z = -2.7 + (j + 0.5) * 0.1;
+                    if (cells.Length > 0) cells.Append(',');
+                    cells.Append(System.Math.Abs(x) > 2 || System.Math.Abs(z) > 2.5 ? 3 : 1);
+                }
+            var json = "{\"version\":\"room-geometry-v0\",\"floor\":{\"y\":0},\"ceiling\":null,\"walls\":[" +
+                "{\"normal\":[1,0],\"d\":-2,\"from\":[-2,-2.5],\"to\":[-2,2.5]},{\"normal\":[-1,0],\"d\":-2,\"from\":[2,-2.5],\"to\":[2,2.5]}," +
+                "{\"normal\":[0,1],\"d\":-2.5,\"from\":[-2,-2.5],\"to\":[2,-2.5]},{\"normal\":[0,-1],\"d\":-2.5,\"from\":[-2,2.5],\"to\":[2,2.5]}],\"obstacles\":[]," +
+                "\"grid\":{\"cellM\":0.1,\"x0\":-2.2,\"z0\":-2.7,\"cols\":44,\"rows\":54,\"cells\":[" + cells + "]}}";
+            var g = RoomGeometry.FromJson(json);
+            var items = new List<RoomArrange.Item>
+            {
+                new RoomArrange.Item { Id = "wardrobe", Width = 1.2, Height = 2, Depth = 0.6, Kind = RoomArrange.Kind.Wall },
+                new RoomArrange.Item { Id = "table", Width = 0.8, Height = 0.75, Depth = 0.8, Kind = RoomArrange.Kind.Center },
+            };
+            var options = new RoomArrange.Options { Hints = new List<RoomArrange.Hint> { new RoomArrange.Hint { Id = "wardrobe", Wall = 3 } } };
+            var r = ArMapRoomObjects.Arrange(g, items, options, new[] { new Vector3(0, 0, 2.2f), new Vector3(0, 0, -2.2f) });
+            Assert.That(r.Skipped, Is.Empty);
+            var objs = ArMapRoomObjects.PlaceArranged(_root.transform, r, id => id == "table" ? null : new GameObject(id));
+            Assert.That(objs.Count, Is.EqualTo(1), "null from make() leaves the item out");
+            var w = objs[0].transform;
+            Assert.That(w.parent, Is.EqualTo(_root.transform));
+            // Wall 3 is ar-map z = 2.5 → Unity z = −2.5: the wardrobe's back is there, its front (+Z) faces into the room.
+            Assert.That(w.localPosition.z, Is.EqualTo(-2.5f + 0.02f + 0.3f).Within(1e-4f));
+            Assert.That(Vector3.Dot(w.forward, Vector3.forward), Is.EqualTo(1f).Within(1e-4f));
+        }
     }
 }

@@ -3,7 +3,7 @@ BEGIN;
 -- Run only on an accepted isolated/staging database, with writers drained.
 DO $$
 BEGIN
- IF NOT EXISTS(SELECT 1 FROM ar_map_deploy.migrations WHERE version='022_studio.sql') THEN
+ IF (SELECT count(*) FROM ar_map_deploy.migrations WHERE version IN ('022_studio.sql','023_studio_revision_history.sql'))<>2 THEN
   RAISE EXCEPTION 'tracked Studio migration missing';
  END IF;
 END $$;
@@ -28,7 +28,7 @@ BEGIN
    IF has_table_privilege(r,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') OR has_any_column_privilege(r,c.oid,'SELECT,INSERT,UPDATE,REFERENCES') THEN RAISE EXCEPTION 'unexpected effective Studio table access'; END IF;
   END LOOP;
  END LOOP;
- FOREACH f IN ARRAY ARRAY['studio_assign(text,text,text,text,text,text,text,bigint)','studio_cancel(text,text,text,text)','studio_submit(text,text,text,text,text,text,jsonb,text,bytea)','studio_list_tasks(text,text,text,text)','studio_review_payload(text,text,text,text)','studio_list_workers(text,text,text,text,integer)'] LOOP
+ FOREACH f IN ARRAY ARRAY['studio_assign(text,text,text,text,text,text,text,bigint)','studio_cancel(text,text,text,text)','studio_submit(text,text,text,text,text,text,jsonb,text,bytea)','studio_list_tasks(text,text,text,text)','studio_review_payload(text,text,text,text)','studio_list_workers(text,text,text,text,integer)','studio_revision_history(text,text,text)'] LOOP
   SELECT q.* INTO p FROM pg_proc q WHERE q.oid=to_regprocedure('ar_map.'||f);
   IF NOT FOUND OR p.proowner<>owner_id OR NOT p.prosecdef OR NOT coalesce(p.proconfig @> ARRAY['search_path=pg_catalog, ar_map, pg_temp'],false)
    OR EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a WHERE a.privilege_type='EXECUTE' AND (a.grantee NOT IN (owner_id,api_id) OR (a.grantee=api_id AND a.is_grantable)))
@@ -41,13 +41,14 @@ GRANT EXECUTE ON FUNCTION
  ar_map.studio_submit(text,text,text,text,text,text,jsonb,text,bytea),
  ar_map.studio_list_tasks(text,text,text,text),
  ar_map.studio_review_payload(text,text,text,text),
- ar_map.studio_list_workers(text,text,text,text,integer)
+ ar_map.studio_list_workers(text,text,text,text,integer),
+ ar_map.studio_revision_history(text,text,text)
  TO ar_map_api;
 -- Also check effective rights (including inherited roles), after the grant.
 DO $$
 DECLARE f text; r text;
 BEGIN
- FOREACH f IN ARRAY ARRAY['studio_assign(text,text,text,text,text,text,text,bigint)','studio_cancel(text,text,text,text)','studio_submit(text,text,text,text,text,text,jsonb,text,bytea)','studio_list_tasks(text,text,text,text)','studio_review_payload(text,text,text,text)','studio_list_workers(text,text,text,text,integer)'] LOOP
+ FOREACH f IN ARRAY ARRAY['studio_assign(text,text,text,text,text,text,text,bigint)','studio_cancel(text,text,text,text)','studio_submit(text,text,text,text,text,text,jsonb,text,bytea)','studio_list_tasks(text,text,text,text)','studio_review_payload(text,text,text,text)','studio_list_workers(text,text,text,text,integer)','studio_revision_history(text,text,text)'] LOOP
   IF NOT has_function_privilege('ar_map_api','ar_map.'||f,'EXECUTE') THEN RAISE EXCEPTION 'Studio grant missing'; END IF;
   FOREACH r IN ARRAY ARRAY['ar_map_identity','ar_map_exchange','ar_map_control'] LOOP
    IF has_function_privilege(r,'ar_map.'||f,'EXECUTE') THEN RAISE EXCEPTION 'unexpected inherited Studio grant'; END IF;

@@ -39,6 +39,7 @@ test('Studio metrics use bounded operation labels, including rejected and malfor
   ['tasks','POST','studio_tasks',201],
   ['tasks/PRIVATE_TASK','DELETE','studio_tasks',200],
   ['assignments','GET','studio_assignments',403],
+  ['revisions','GET','studio_revisions',200],
   ['workers','GET','studio_workers',200],
   ['workers?after=PRIVATE_ACTOR','GET','studio_workers',200],
   ['tasks/PRIVATE_TASK/capture','POST','studio_capture',503],
@@ -61,7 +62,7 @@ test('Studio metrics use bounded operation labels, including rejected and malfor
  assert.match(out,/armap_http_requests_total\{route="other",method="GET",outcome="4xx"\} 8\n/);
  assert.match(out,/armap_http_requests_total\{route="studio_capture",method="other",outcome="4xx"\} 1\n/);
  const routeMethods=[...out.matchAll(/armap_http_duration_seconds_count\{route="([^"]+)",method="([^"]+)"\}/g)];
- assert.equal(routeMethods.length,11);
+ assert.equal(routeMethods.length,12);
  assert.doesNotMatch(out,/PRIVATE|token=|after=|extra=|%2F/);
 });
 
@@ -69,7 +70,7 @@ test('live HTTP handler counts every Studio operation, even when disabled or una
  const operations=[
   ['tasks','GET','studio_tasks'],['tasks','POST','studio_tasks'],
   ['tasks/secret_task','DELETE','studio_tasks'],
-  ['assignments','GET','studio_assignments'],['workers?after=secret_worker','GET','studio_workers'],
+  ['revisions','GET','studio_revisions'],['assignments','GET','studio_assignments'],['workers?after=secret_worker','GET','studio_workers'],
   ['tasks/secret_task/capture','POST','studio_capture'],
   ['review-queue','GET','studio_review_queue'],
   ['review-queue/secret_candidate/payload','GET','studio_review_payload'],

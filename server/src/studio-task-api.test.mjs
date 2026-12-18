@@ -69,3 +69,25 @@ test('worker directory HTTP pagination and response validation',async()=>{
  await assert.rejects(studioTaskApi({...args,db:{query:async()=>({rows:[{actor_id:'x',role:'reader'}]})}}),{status:503,code:'INTEGRITY'});
  await assert.rejects(studioTaskApi({...args,db:{query:async()=>{throw Object.assign(Error('private'),{code:'42501'})}}}),{status:403,code:'ACCESS_DENIED'});
 });
+
+test('revision history route requires opt-in, guarded read and strict metadata',async()=>{
+ const history={headRevision:'r2',generation:'2',revisions:[{revisionId:'r2',parentRevision:'r1',publishedAt:'2026-12-18T01:00:00.000Z',mapSha256:'a'.repeat(64)},{revisionId:'r1',parentRevision:null,publishedAt:'2026-12-18T00:00:00.000Z',mapSha256:'b'.repeat(64)}],truncated:false};
+ const calls=[],admissions=[];
+ let answer={rows:[{history}]};
+ const db={query:async(sql,args)=>{calls.push(args);assert.match(sql,/studio_revision_history/);if(answer instanceof Error)throw answer;return answer}};
+ const guard={peer(){},actor:async(d,k)=>{assert.equal(d,digest);admissions.push(k)}};
+ await run({db},async base=>assert.equal((await fetch(base+'/revisions',{headers})).status,404));
+ await run({db,studioTasks:studioTaskApi,requestGuard:guard},async base=>{
+  let r=await fetch(base+'/revisions',{headers});assert.equal(r.status,200);assert.deepEqual(await r.json(),history);
+  assert.equal((await fetch(base+'/revisions')).status,401);
+  assert.equal((await fetch(base+'/revisions?map=private',{headers})).status,404);
+  assert.equal((await fetch(base+'/revisions/other',{headers})).status,404);
+  assert.equal((await fetch(base+'/revisions',{method:'POST',headers})).status,405);
+  for(const invalid of [{rows:[]},{rows:[{history:{...history,body:'PRIVATE'}}]},{rows:[{history:{...history,generation:'0'}}]}]){
+   answer=invalid;r=await fetch(base+'/revisions',{headers});assert.equal(r.status,503);assert.deepEqual(await r.json(),{code:'INTEGRITY'});
+  }
+  answer=Object.assign(Error('PRIVATE'),{code:'42501'});r=await fetch(base+'/revisions',{headers});assert.equal(r.status,403);assert.deepEqual(await r.json(),{code:'ACCESS_DENIED'});
+  for(const args of calls)assert.deepEqual(args,[digest,'s','m']);
+  assert.deepEqual(admissions,Array(5).fill('read'));assert.equal(calls.length,5);
+ });
+});

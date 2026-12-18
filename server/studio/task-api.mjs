@@ -1,4 +1,5 @@
 import {IngestionError,parseStrictJson,conflict} from '../src/ingestion.mjs';
+import {revisionHistory} from './ui/history-model.mjs';
 const fail=(status,code)=>{throw new IngestionError(status,code)};
 const id=x=>typeof x==='string'&&x.length>=1&&x.length<=80&&!/[^A-Za-z0-9_-]/.test(x);
 const generation=x=>Number.isSafeInteger(x)&&x>=0;
@@ -7,6 +8,14 @@ const states=new Set(['assigned','cancelled','stale','quarantined','accepted','r
 export async function studioTaskApi({db,digest,spaceId,mapId,action,taskId,bytes,after=null}){
  if(!id(spaceId)||!id(mapId)||typeof digest!=='string'||!/^[0-9a-f]{64}$/.test(digest))fail(400,'REQUEST');
  let sql,args;
+ if(action==='history'){
+  if(taskId!==undefined||bytes!==undefined||after!==null)fail(400,'REQUEST');
+  try{
+   const {rows}=await db.query('SELECT ar_map.studio_revision_history($1,$2,$3) AS history',[digest,spaceId,mapId]);
+   if(!Array.isArray(rows)||rows.length!==1)fail(503,'INTEGRITY');
+   try{return revisionHistory(rows[0].history)}catch{fail(503,'INTEGRITY')}
+  }catch(e){if(e instanceof IngestionError)throw e;if(e.code==='42501')fail(403,'ACCESS_DENIED');fail(503,'UNAVAILABLE')}
+ }
  if(action==='workers'){
   if(taskId!==undefined||bytes!==undefined||(after!==null&&!id(after)))fail(400,'REQUEST');
   try{

@@ -44,6 +44,13 @@ bash "$tmp/server/deploy/migrate.sh"
 [[ "$(map_digest)" == "$old_map" ]]
 [[ "$(psql -X -Atc "SELECT count(*) FROM ar_map_deploy.migrations WHERE version='022_studio.sql'")" == 1 ]]
 [[ "$(psql -X -Atc "SELECT sha256 FROM ar_map_deploy.migrations WHERE version='022_studio.sql'")" == "$(sha256sum "$candidate" | cut -d' ' -f1)" ]]
+history="$tmp/server/db/023_studio_revision_history.sql"
+old_022="$(ledger "WHERE version < '023'")"
+cp server/db/023_studio_revision_history.sql "$history"
+bash "$tmp/server/deploy/migrate.sh"
+[[ "$(ledger "WHERE version < '023'")" == "$old_022" ]]
+[[ "$(map_digest)" == "$old_map" ]]
+[[ "$(psql -X -Atc "SELECT sha256 FROM ar_map_deploy.migrations WHERE version='023_studio_revision_history.sql'")" == "$(sha256sum "$history" | cut -d' ' -f1)" ]]
 psql -X -v ON_ERROR_STOP=1 -f server/studio/migration/assert-disabled.sql
 before="$(ledger '')"
 bash "$tmp/server/deploy/migrate.sh"

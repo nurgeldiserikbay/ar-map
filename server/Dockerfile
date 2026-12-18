@@ -23,6 +23,8 @@ COPY server/package.json ./
 COPY server/src ./src
 # Runtime only; do not ship test fixtures, migration rehearsal or preview UI.
 COPY server/studio/runtime.mjs server/studio/runtime-preflight.mjs server/studio/task-api.mjs server/studio/upload.mjs server/studio/review-payload.mjs server/studio/review-quality.mjs ./studio/
+# Pure wire model shared with the operator UI (no static UI or preview fixtures).
+COPY server/studio/ui/history-model.mjs ./studio/ui/
 COPY contracts /app/contracts
 ENV NODE_ENV=production
 USER node

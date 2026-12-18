@@ -82,7 +82,7 @@ try{
  const studio=await studioAdapters({db:pool,enabled:'1',signedPolicy:'1'});
  console.log('STUDIO_RUNTIME_PREFLIGHT_OK');
  readiness=createReadiness({db:pool});assert.equal(await readiness.check(),true);
- const assets=new Map([['/','index.html'],['/index.html','index.html'],['/style.css','style.css'],['/app.js','app.js'],['/landmark-view.mjs','landmark-view.mjs'],['/review-model.mjs','review-model.mjs']]);
+ const assets=new Map([['/','index.html'],['/index.html','index.html'],['/style.css','style.css'],['/app.js','app.js'],['/landmark-view.mjs','landmark-view.mjs'],['/review-model.mjs','review-model.mjs'],['/history-model.mjs','history-model.mjs']]);
  ui=createServer(async(req,res)=>{
   const file=assets.get(req.url);
   if(req.method!=='GET'||!file){res.writeHead(404);res.end();return}

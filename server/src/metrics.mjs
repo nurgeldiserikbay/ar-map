@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {performance,monitorEventLoopDelay} from 'node:perf_hooks';
-const routes=['health','session','spaces','maps','members','drafts','head','review','publish','rollback','anchors','changes','stream','merges','exchange','studio_tasks','studio_assignments','studio_workers','studio_capture','studio_review_queue','studio_review_payload','studio_review_quality','other'];
+const routes=['health','session','spaces','maps','members','drafts','head','review','publish','rollback','anchors','changes','stream','merges','exchange','studio_tasks','studio_assignments','studio_workers','studio_capture','studio_review_queue','studio_review_payload','studio_review_quality','studio_revisions','other'];
 const methods=['GET','POST','PUT','PATCH','DELETE','other'];
 const outcomes=['2xx','3xx','4xx','5xx','aborted','other'];
 const terminal=['ACCESS_DENIED','RATE_LIMITED','UNAVAILABLE','INTEGRITY','REQUEST','NOT_FOUND','other'];
@@ -22,6 +22,7 @@ function classify(url){
   if(/^tasks\/[A-Za-z0-9_-]{1,80}\/capture$/.test(tail))return 'studio_capture';
   if(/^tasks(?:\/[A-Za-z0-9_-]{1,80})?$/.test(tail))return 'studio_tasks';
   if(tail==='assignments')return 'studio_assignments';
+  if(tail==='revisions')return 'studio_revisions';
   if(/^workers(?:\?after=[A-Za-z0-9_-]{1,80})?$/.test(tail))return 'studio_workers';
   if(tail==='review-queue')return 'studio_review_queue';
   if(/^review-queue\/[A-Za-z0-9_-]{1,80}\/payload$/.test(tail))return 'studio_review_payload';

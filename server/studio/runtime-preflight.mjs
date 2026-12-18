@@ -7,7 +7,8 @@ export const studioSignatures=Object.freeze([
  'studio_list_tasks(text,text,text,text)',
  'studio_submit(text,text,text,text,text,text,jsonb,text,bytea)',
  'studio_review_payload(text,text,text,text)',
- 'studio_list_workers(text,text,text,text,integer)'
+ 'studio_list_workers(text,text,text,text,integer)',
+ 'studio_revision_history(text,text,text)'
 ].map(x=>'ar_map.'+x));
 export async function verifyStudioRuntime(db){
  await verifyDbRole(db,'ar_map_api');
@@ -33,7 +34,7 @@ export async function verifyStudioRuntime(db){
   WHERE n.nspname='ar_map' AND c.relname IN ('studio_tasks','studio_receipts') AND c.relkind='r'
  )
  SELECT ar_map.runtime_schema_version()=$2 AS ready,
-  (SELECT count(*)=6 AND bool_and(ok IS TRUE) FROM checked) AS routines,
+  (SELECT count(*)=cardinality($1::text[]) AND bool_and(ok IS TRUE) FROM checked) AS routines,
   (SELECT count(*)=2 AND bool_and(t.relowner=roles.owner_id AND NOT EXISTS(
     SELECT 1 FROM pg_roles x WHERE x.rolname IN ('ar_map_api','ar_map_identity','ar_map_exchange','ar_map_control')
     AND (has_table_privilege(x.oid,t.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

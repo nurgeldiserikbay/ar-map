@@ -6,6 +6,9 @@ import {
   AR_MAP_WEB_BUNDLE,
   MarkerSpatialSession,
   RenderPoseFilter,
+  WorldTrackingMonitor,
+  profileById,
+  voWorldTracking,
   markerSvg,
   qRotate,
   startVoTracking,
@@ -21,7 +24,7 @@ const canvas = document.getElementById('overlay');
 const ctx = canvas.getContext('2d');
 
 // What a test (or a curious developer) can read: window.armap.
-const status = (window.armap = { bundle: AR_MAP_WEB_BUNDLE, frames: 0, state: 'idle', source: null, drawn: 0, errors: [] });
+const status = (window.armap = { bundle: AR_MAP_WEB_BUNDLE, frames: 0, state: 'idle', freshState: 'initializing', source: null, drawn: 0, errors: [] });
 
 document.getElementById('print').onclick = () => {
   const w = window.open('', '_blank');
@@ -42,11 +45,24 @@ async function start() {
   const session = new MarkerSpatialSession({ mapId: 'example', mapRevision: '1', worldTracking: true });
   session.subscribeState((s) => (status.state = s));
   const filter = new RenderPoseFilter();
+  // Arrival time on one monotonic clock, independent of the camera's capture clock.
+  const freshness = new WorldTrackingMonitor(performance.now(), { maxSampleAgeMs: 700 });
   let K = null;
+  let frameDetails = '';
+  const showStatus = () => {
+    ui.textContent = status.freshState === 'lost'
+      ? 'Трекинг потерян. Наведите камеру на метку.'
+      : `состояние: ${status.state}, кадры: ${status.freshState}\n${frameDetails}`;
+  };
   try {
     // Field of view: estimated from the marker unless given (?hfov=, degrees; phones: a per-model table helps).
     const hfovDeg = q.has('hfov') ? Number(q.get('hfov')) : null;
-    tracking = await startVoTracking({ video, marker: MARKER, width: 640, hfovDeg });
+    // Optional starting profile, not a device capability or accuracy guarantee.
+    const profile = q.has('profile') ? profileById(q.get('profile')) : null;
+    tracking = await startVoTracking({
+      video, marker: MARKER, width: profile?.width ?? 640, hfovDeg,
+      ...(profile ? { adaptive: { targetFps: profile.targetFps, startLevel: profile.startLevel } } : {}),
+    });
   } catch (e) {
     status.errors.push(String(e));
     ui.textContent = 'Камера недоступна: ' + e;
@@ -59,19 +75,30 @@ async function start() {
     status.source = f.out.source;
     K = f.K;
     session.push(voFrameSample(f.out)); // the game's single tracking state: tracking / limited / lost
-    filter.push(f.out.tMs, voCameraPose(f.out), performance.now());
-    ui.textContent =
-      `состояние: ${status.state}, поза: ${f.out.source ?? 'нет'}, точек в кадре ${f.out.stats.inliers}\n` +
+    const now = performance.now();
+    freshness.update(now, voWorldTracking(f.out.state));
+    filter.push(f.out.tMs, voCameraPose(f.out), now);
+    frameDetails = `поза: ${f.out.source ?? 'нет'}, точек в кадре ${f.out.stats.inliers}\n` +
       `кадр трекера ${f.workerMs.toFixed(1)} мс, ядро ${f.core.vision}`;
+    showStatus();
   });
   const draw = () => {
     requestAnimationFrame(draw);
+    // Poll even when no worker frame arrives (camera pause, stalled worker, etc.).
+    const now = performance.now();
+    const freshState = freshness.state(now);
+    if (status.freshState !== freshState) {
+      status.freshState = freshState;
+      if (freshState === 'lost' || freshState === 'initializing') filter.reset();
+      showStatus();
+    }
     if (!K) return;
     if (canvas.width !== K.width) [canvas.width, canvas.height] = [K.width, K.height];
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     // Content is shown only while the session tracks (never world-locked content while lost).
     if (status.state !== 'tracking' && status.state !== 'limited') return;
-    const pose = filter.at(performance.now()); // map ← camera, graphics axes (camera looks along −Z)
+    if (freshState !== 'tracking' && freshState !== 'limited') return;
+    const pose = filter.at(now); // map ← camera, graphics axes (camera looks along −Z)
     if (!pose) return;
     drawCube(pose, K, MARKER.sizeM);
     status.drawn++;

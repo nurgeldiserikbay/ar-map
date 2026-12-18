@@ -7,7 +7,7 @@
  * memory only when the user explicitly enabled recording (see recording.ts).
  */
 import { MarkerDetector } from '../../marker-core/src/detector.ts';
-import { FocalEstimator, intrinsicsFromHfov } from '../../marker-core/src/intrinsics.ts';
+import { FocalEstimator, intrinsicsFromHfov, priorIntrinsics } from '../../marker-core/src/intrinsics.ts';
 import type { Intrinsics } from './camera.ts';
 import { rgbaToGray, type Gray } from './image.ts';
 import { meanSidePx } from './marker.ts';
@@ -307,7 +307,7 @@ export class WorkerCore {
     }
     if (this.firstMs >= 0 && tMs - this.firstMs > s.focalTimeoutMs) {
       this.Ksource = 'prior';
-      return (this.K = intrinsicsFromHfov(w, h));
+      return (this.K = priorIntrinsics(w, h));
     }
     return null;
   }
@@ -340,7 +340,7 @@ export class WorkerCore {
     const K = this.intrinsics(m.width, m.height, m.tMs);
     let out: FrameOutput;
     if (!K) {
-      out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K: intrinsicsFromHfov(m.width, m.height), markers: null });
+      out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K: priorIntrinsics(m.width, m.height), markers: null });
       out = { ...out, state: 'initializing', reasons: ['calibrating-focal'] };
     } else out = this.tracker.process({ tMs: m.tMs, gray: this.gray, K, markers });
     const { camFromMap: _c, ...lite } = out;
@@ -356,7 +356,7 @@ export class WorkerCore {
       type: 'frame',
       seq: m.seq,
       out: lite,
-      K: K ?? intrinsicsFromHfov(m.width, m.height),
+      K: K ?? priorIntrinsics(m.width, m.height),
       intrinsics: K ? this.Ksource : 'calibrating',
       detectorRan: runDet,
       detectMs,

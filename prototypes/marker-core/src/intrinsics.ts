@@ -28,6 +28,17 @@ export function intrinsicsFromHfov(width: number, height: number, hfovDeg = PRIO
   return { fx: f, fy: f, cx: width / 2, cy: height / 2, width, height };
 }
 
+/**
+ * Prior intrinsics when nothing is known about the camera. PRIOR_HFOV_DEG is the FOV across the LONG
+ * side of the sensor (a landscape 4:3 stream). A portrait stream (height > width, e.g. 960×1280 from a
+ * phone held upright) has the narrow side horizontal: applying 65° to its width would make f ~34 % too
+ * short. The 2026-12-18 portrait runs on A51 / Note 13 Pro fell back to exactly that.
+ */
+export function priorIntrinsics(width: number, height: number): Intrinsics {
+  const f = Math.max(width, height) / 2 / Math.tan((PRIOR_HFOV_DEG * Math.PI) / 360);
+  return { fx: f, fy: f, cx: width / 2, cy: height / 2, width, height };
+}
+
 /** Horizontal FOV, degrees, of intrinsics. */
 export const hfovDeg = (K: Intrinsics) => (2 * Math.atan(K.width / 2 / K.fx) * 180) / Math.PI;
 

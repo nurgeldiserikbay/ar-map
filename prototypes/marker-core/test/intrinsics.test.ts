@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { FocalEstimator, focalEquations, hfovDeg, intrinsicsFromHfov } from '../src/intrinsics.ts';
+import { FocalEstimator, focalEquations, hfovDeg, intrinsicsFromHfov, PRIOR_HFOV_DEG, priorIntrinsics } from '../src/intrinsics.ts';
 import { cornersPx, lookAt, markerOnPlane } from './helpers.ts';
 import { rng } from '../../../bench/src/synthetic.ts';
 import type { Intrinsics } from '../src/pose.ts';
@@ -20,6 +20,20 @@ function view(tiltDeg: number, az: number, dist: number) {
 describe('intrinsicsFromHfov', () => {
   it('round-trips the field of view', () => {
     expect(hfovDeg(intrinsicsFromHfov(1280, 720, 70))).toBeCloseTo(70, 9);
+  });
+});
+
+describe('priorIntrinsics', () => {
+  it('puts the prior FOV on the long side, so landscape and portrait of one camera share f', () => {
+    const land = priorIntrinsics(426, 320);
+    const port = priorIntrinsics(320, 426);
+    expect(hfovDeg(land)).toBeCloseTo(PRIOR_HFOV_DEG, 6);
+    expect(port.fx).toBeCloseTo(land.fx, 9);
+    // Portrait: the horizontal (short) side sees a narrower angle, about 51° for a 4:3 sensor.
+    expect(hfovDeg(port)).toBeGreaterThan(49);
+    expect(hfovDeg(port)).toBeLessThan(53);
+    expect(port.cx).toBe(160);
+    expect(port.cy).toBe(213);
   });
 });
 

@@ -13,6 +13,8 @@
     <Compile Include="*.cs" />
     <!-- Engine-free tests that also run inside Unity (package Tests/Editor/Core). -->
     <Compile Include="../com.armap.sdk/Tests/Editor/Core/*.cs" />
+    <!-- The demo game of the sample app is engine-free too: its rules are checked here. -->
+    <Compile Include="../../../examples/unity-sample/Assets/ArMapSample/FireflyGame.cs" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />

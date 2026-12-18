@@ -18,6 +18,12 @@
  * the key stays in this tab), and drawn in the picture (hidden by the real room)
  * and on the plan.
  *
+ * «Игра: светлячки»: a small game on the room AR Map found (room-game.ts). A
+ * pet runs on the real floor around real furniture and the arranged items
+ * (navigation), fireflies hover clear of real furniture (colliders), and
+ * everything virtual is hidden behind the real room (occlusion). Tap the plan
+ * or the camera picture to send the pet.
+ *
  * SYNTHETIC only: nothing here proves anything on a phone.
  */
 import { MarkerDetector } from '../../marker-core/src/detector.ts';
@@ -32,6 +38,7 @@ import { buildRoomGeometry, type RoomGeometry } from './room-geometry.ts';
 import { buildNavGrid, findPath, type NavPath } from './room-nav.ts';
 import { arrangeRoom, type ArrangeHint, type ArrangeItem, type ArrangePlacement, type ArrangeResult } from './room-arrange.ts';
 import { claudeArrangeHints } from './arrange-claude.ts';
+import { FireflyGame, type GameSolid } from './room-game.ts';
 import { VisualTracker, type MarkerInput } from './tracker.ts';
 import { floorMarker, grayToRgba, movingBox, renderGray, room } from '../sim/scene.ts';
 import { MARKER_ID, MARKER_SIZE_M, scenario } from '../sim/scenarios.ts';
@@ -82,6 +89,8 @@ let seed = 1;
 let arranged: ArrangeResult | null = null;
 let last: { img: Uint8ClampedArray; T: Rt | null; gt: Rt } | null = null;
 let lastStatus = '';
+/** The camera picture with the room's virtual content, before the game's sprites. */
+let baseImage: ImageData | null = null;
 
 // ---------------------------------------------------------------- arranging the player's items
 
@@ -126,6 +135,7 @@ function arrange(): void {
   // The marker spot and the gift stay reachable.
   const withGift = roomWithGift(geometry);
   arranged = arrangeRoom(withGift, ITEMS, { hints: STYLES[style] ?? [], keepReachable: [[0, 0], [(GIFT_MIN[0] + GIFT_MAX[0]) / 2, GIFT_MAX[2] + 0.35]] });
+  game?.setRoom(geometry, gameSolids());
 }
 
 const itemOf = (p: ArrangePlacement) => ITEMS.find((i) => i.id === p.id)!;
@@ -156,6 +166,7 @@ function reset(): void {
   geomAtFrame = -100;
   path = null;
   arranged = null;
+  game = null;
   trail = [];
   errs = [];
 }
@@ -270,6 +281,7 @@ function step(): void {
     const nav = geometry ? buildNavGrid(geometry) : null;
     const me = trail[trail.length - 1];
     path = nav && me ? findPath(nav, me, [(GIFT_MIN[0] + GIFT_MAX[0]) / 2, GIFT_MAX[2] + 0.35], 0.6) : null;
+    if (geometry) game?.setRoom(geometry, gameSolids());
   }
   last = { img, T, gt };
   drawCamera(img, T);
@@ -284,7 +296,7 @@ function step(): void {
     `\nТочек карты ${tracker.mapPoints().length} · стен ${geometry?.walls.length ?? 0} · мебели ${geometry?.obstacles.length ?? 0}` +
     ` · свет ${(e.intensity * 100).toFixed(0)} %, тень ${ss.directional ? 'от источника' : 'мягкая, вниз'}` +
     (path ? ` · путь до подарка ${path.lengthM.toFixed(1)} м` : '');
-  statusEl.textContent = lastStatus + arrangedText();
+  statusEl.textContent = lastStatus + arrangedText() + gameText();
   frame++;
 }
 
@@ -372,6 +384,8 @@ function drawCamera(img: Uint8ClampedArray, T: Rt | null): void {
       }
   }
   cctx.putImageData(id, 0, 0);
+  baseImage = id;
+  if (T) drawGameCamera(T);
   if (T && ($('showPts') as HTMLInputElement).checked) {
     cctx.fillStyle = '#22d3ee';
     for (const p of tracker.mapPoints()) {
@@ -391,6 +405,7 @@ function drawPlan(gt: Rt): void {
   const s = Math.min(PW / 7, PH / 8);
   const X = (x: number) => PW / 2 + x * s;
   const Z = (z: number) => PH / 2 + (z + 0.5) * s;
+  planScale = s;
   pctx.fillStyle = '#0b1020';
   pctx.fillRect(0, 0, PW, PH);
   const g = geometry;
@@ -446,8 +461,9 @@ function drawPlan(gt: Rt): void {
     pctx.fillStyle = '#fff';
     pctx.fillText(it.name, X(p.position[0]) - 14, Z(p.position[2]) + 4);
   }
+  drawGamePlan(X, Z, s);
   // Route.
-  if (path) {
+  if (path && !game) {
     pctx.strokeStyle = '#facc15';
     pctx.lineWidth = 2;
     pctx.beginPath();
@@ -484,6 +500,240 @@ function arrangedText(): string {
   return `\nРасставлено: ${placed}` + (left ? ` · не поставлены: ${left}` : '') + ` · свободного для прохода пола ${arranged.walkableM2.after.toFixed(1)} из ${arranged.walkableM2.before.toFixed(1)} м²` + ai;
 }
 
+// ---------------------------------------------------------------- the game «Светлячки»
+
+let game: FireflyGame | null = null;
+let gameSeed = 1;
+let gameMsg = '';
+let gameMsgUntil = 0;
+let planScale = 1;
+
+/** What the pet walks around besides the real room: the gift and the arranged items. */
+function gameSolids(): GameSolid[] {
+  const gift: GameSolid = { footprint: [[GIFT_MIN[0], GIFT_MIN[2]], [GIFT_MAX[0], GIFT_MIN[2]], [GIFT_MAX[0], GIFT_MAX[2]], [GIFT_MIN[0], GIFT_MAX[2]]], height: GIFT_MAX[1] };
+  return [gift, ...(arranged?.placed ?? []).map((p) => ({ footprint: p.footprint, height: itemOf(p).size[1] }))];
+}
+
+function startGame(): void {
+  if (!geometry) {
+    gameMsg = 'Сначала запустите демо: игре нужна найденная комната (стены и мебель).';
+    gameMsgUntil = performance.now() + 4000;
+    statusEl.textContent = lastStatus + arrangedText() + gameText();
+    return;
+  }
+  const me = trail[trail.length - 1];
+  game = new FireflyGame(geometry, gameSolids(), { seed: gameSeed++, start: me ?? [0, 0] });
+  gameMsg = 'Нажимайте на план или на картинку камеры: питомец побежит туда по полу.';
+  gameMsgUntil = performance.now() + 5000;
+  ($('game') as HTMLButtonElement).textContent = 'Новая игра';
+  gameLoop();
+}
+
+function gameText(): string {
+  if (!game) return gameMsg && performance.now() < gameMsgUntil ? `\n${gameMsg}` : '';
+  const s = game.state();
+  const head =
+    s.status === 'won' ? `Победа! Все ${s.total} светлячков пойманы, осталось ${s.timeLeftS.toFixed(0)} с.` :
+    s.status === 'lost' ? `Игра окончена: ${s.lives <= 0 ? 'робот-пылесос забрал все жизни' : 'время вышло'}. Поймано ${s.score} из ${s.total}.` :
+    `Светлячки: ${s.score} из ${s.total} · жизни ${'♥'.repeat(Math.max(0, s.lives))} · осталось ${s.timeLeftS.toFixed(0)} с` + (s.robot?.chasing ? ' · робот гонится!' : '');
+  return `\n${head}` + (gameMsg && performance.now() < gameMsgUntil ? ` · ${gameMsg}` : '');
+}
+
+let gameLast = 0;
+function gameLoop(): void {
+  gameLast = performance.now();
+  const tick = () => {
+    if (!game) return;
+    const now = performance.now();
+    const dt = (now - gameLast) / 1000;
+    gameLast = now;
+    for (const e of game.step(dt)) {
+      gameMsg = e.type === 'caught' ? 'Пойман!' : e.type === 'fled' ? 'Светлячок испугался и улетел' : e.type === 'bump' ? 'Робот-пылесос толкнул питомца, минус жизнь' : '';
+      gameMsgUntil = now + 1500;
+    }
+    if (!running && last) {
+      // The scan is paused or over: only the game moves.
+      if (baseImage) cctx.putImageData(baseImage, 0, 0);
+      if (last.T) drawGameCamera(last.T);
+      drawPlan(last.gt);
+      statusEl.textContent = lastStatus + arrangedText() + gameText();
+    }
+    if (game.state().status === 'playing') requestAnimationFrame(tick);
+    else if (!running) statusEl.textContent = lastStatus + arrangedText() + gameText();
+  };
+  requestAnimationFrame(tick);
+}
+
+/** Is the map point p hidden from the camera at o by the real room, the gift or an arranged item? */
+function occluded(o: Vec3, p: Vec3): boolean {
+  const v = vsub(p, o);
+  const dist = vnorm(v);
+  const d: Vec3 = [v[0] / dist, v[1] / dist, v[2] / dist];
+  const near = dist - 0.03;
+  if (geometry && roomHit(geometry, o, d) < near) return true;
+  const gh = rayBox(o, d, GIFT_MIN, GIFT_MAX);
+  if (gh && gh.t < near) return true;
+  for (const q of arranged?.placed ?? []) {
+    const h = rayItem(o, d, q);
+    if (h && h.t < near) return true;
+  }
+  return false;
+}
+
+/** A round sprite at map point p (radius r m), cut where the room is in front of it. */
+function sprite(T: Rt, p: Vec3, r: number, draw: (u: number, v: number, rp: number) => void): void {
+  const c = rtApply(T, p);
+  if (c[2] < 0.15) return;
+  const u = (Kfull.fx * c[0]) / c[2] + Kfull.cx;
+  const v = (Kfull.fy * c[1]) / c[2] + Kfull.cy;
+  const rp = (Kfull.fx * r) / c[2];
+  if (u + rp < 0 || v + rp < 0 || u - rp > W || v - rp > H) return;
+  const o = cameraCenter(T);
+  const Rwc = mT(T.R);
+  const N = 6;
+  const cell = (2 * rp) / N;
+  cctx.save();
+  cctx.beginPath();
+  let any = false;
+  for (let j = 0; j < N; j++)
+    for (let i = 0; i < N; i++) {
+      const x = u - rp + (i + 0.5) * cell;
+      const y = v - rp + (j + 0.5) * cell;
+      // The ray through this pixel, at the sprite's depth.
+      const dc = mvec(Rwc, [(x - Kfull.cx) / Kfull.fx, (y - Kfull.cy) / Kfull.fy, 1]);
+      const q: Vec3 = [o[0] + dc[0] * c[2], o[1] + dc[1] * c[2], o[2] + dc[2] * c[2]];
+      if (occluded(o, q)) continue;
+      cctx.rect(x - cell / 2 - 0.5, y - cell / 2 - 0.5, cell + 1, cell + 1);
+      any = true;
+    }
+  if (any) {
+    cctx.clip();
+    draw(u, v, rp);
+  }
+  cctx.restore();
+}
+
+function drawGameCamera(T: Rt): void {
+  if (!game) return;
+  const s = game.state();
+  const blink = performance.now() / 1000;
+  for (const f of s.fireflies) {
+    if (f.caught) continue;
+    sprite(T, f.position, 0.12, (u, v, rp) => {
+      const a = 0.75 + 0.25 * Math.sin(blink * 6 + f.id);
+      const gr = cctx.createRadialGradient(u, v, 0, u, v, rp);
+      gr.addColorStop(0, `rgba(255,255,200,${a})`);
+      gr.addColorStop(0.25, `rgba(220,255,90,${a})`);
+      gr.addColorStop(1, 'rgba(160,255,60,0)');
+      cctx.fillStyle = gr;
+      cctx.fillRect(u - rp, v - rp, 2 * rp, 2 * rp);
+    });
+  }
+  if (s.robot) {
+    const rb = s.robot;
+    sprite(T, [rb.position[0], 0.06, rb.position[2]], 0.17, (u, v, rp) => {
+      cctx.fillStyle = '#374151';
+      cctx.beginPath();
+      cctx.ellipse(u, v, rp, rp * 0.55, 0, 0, 2 * Math.PI);
+      cctx.fill();
+      cctx.strokeStyle = '#9ca3af';
+      cctx.lineWidth = Math.max(1, rp * 0.1);
+      cctx.stroke();
+      cctx.fillStyle = rb.chasing ? '#ef4444' : '#22c55e';
+      cctx.beginPath();
+      cctx.arc(u, v - rp * 0.2, Math.max(1.5, rp * 0.12), 0, 2 * Math.PI);
+      cctx.fill();
+    });
+  }
+  const pet = s.pet;
+  sprite(T, [pet.position[0], 0.16, pet.position[2]], 0.16, (u, v, rp) => {
+    cctx.globalAlpha = pet.stunnedS > 0 && Math.sin(blink * 20) > 0 ? 0.4 : 1;
+    cctx.fillStyle = '#f97316';
+    cctx.beginPath();
+    cctx.moveTo(u - rp * 0.8, v - rp * 0.4);
+    cctx.lineTo(u - rp * 0.55, v - rp * 1.05);
+    cctx.lineTo(u - rp * 0.15, v - rp * 0.6);
+    cctx.moveTo(u + rp * 0.8, v - rp * 0.4);
+    cctx.lineTo(u + rp * 0.55, v - rp * 1.05);
+    cctx.lineTo(u + rp * 0.15, v - rp * 0.6);
+    cctx.fill();
+    cctx.beginPath();
+    cctx.arc(u, v, rp * 0.75, 0, 2 * Math.PI);
+    cctx.fill();
+    cctx.fillStyle = '#111';
+    cctx.beginPath();
+    cctx.arc(u - rp * 0.28, v - rp * 0.1, rp * 0.09, 0, 2 * Math.PI);
+    cctx.arc(u + rp * 0.28, v - rp * 0.1, rp * 0.09, 0, 2 * Math.PI);
+    cctx.fill();
+  });
+}
+
+function drawGamePlan(X: (x: number) => number, Z: (z: number) => number, s: number): void {
+  if (!game) return;
+  const st = game.state();
+  if (st.pet.path.length > 1) {
+    pctx.strokeStyle = '#f97316';
+    pctx.setLineDash([5, 4]);
+    pctx.lineWidth = 2;
+    pctx.beginPath();
+    st.pet.path.forEach((p, i) => (i ? pctx.lineTo(X(p[0]), Z(p[1])) : pctx.moveTo(X(p[0]), Z(p[1]))));
+    pctx.stroke();
+    pctx.setLineDash([]);
+  }
+  for (const f of st.fireflies) {
+    if (f.caught) continue;
+    pctx.fillStyle = 'rgba(190,255,80,0.25)';
+    pctx.beginPath();
+    pctx.arc(X(f.position[0]), Z(f.position[2]), 0.18 * s, 0, 2 * Math.PI);
+    pctx.fill();
+    pctx.fillStyle = '#ecfccb';
+    pctx.beginPath();
+    pctx.arc(X(f.position[0]), Z(f.position[2]), 3, 0, 2 * Math.PI);
+    pctx.fill();
+  }
+  if (st.robot) {
+    pctx.fillStyle = st.robot.chasing ? '#ef4444' : '#9ca3af';
+    pctx.beginPath();
+    pctx.arc(X(st.robot.position[0]), Z(st.robot.position[2]), 0.17 * s, 0, 2 * Math.PI);
+    pctx.fill();
+  }
+  pctx.fillStyle = '#f97316';
+  pctx.beginPath();
+  pctx.arc(X(st.pet.position[0]), Z(st.pet.position[2]), 0.15 * s, 0, 2 * Math.PI);
+  pctx.fill();
+}
+
+/** Canvas pixel of a mouse/touch event. */
+function canvasPx(cv: HTMLCanvasElement, e: MouseEvent): [number, number] {
+  const r = cv.getBoundingClientRect();
+  return [((e.clientX - r.left) / r.width) * cv.width, ((e.clientY - r.top) / r.height) * cv.height];
+}
+
+function sendPet(x: number, z: number): void {
+  if (!game || game.state().status !== 'playing') return;
+  if (!game.goTo(x, z)) {
+    gameMsg = 'Туда не пройти';
+    gameMsgUntil = performance.now() + 1200;
+  }
+}
+
+planCanvas.addEventListener('click', (e) => {
+  const [px, py] = canvasPx(planCanvas, e);
+  sendPet((px - planCanvas.width / 2) / planScale, (py - planCanvas.height / 2) / planScale - 0.5);
+});
+camCanvas.addEventListener('click', (e) => {
+  // A tap on the picture: the ray through that pixel down to the floor (y = 0), as on the phone.
+  const T = last?.T;
+  if (!T) return;
+  const [x, y] = canvasPx(camCanvas, e);
+  const d = mvec(mT(T.R), [(x - Kfull.cx) / Kfull.fx, (y - Kfull.cy) / Kfull.fy, 1]);
+  const o = cameraCenter(T);
+  if (d[1] >= -1e-6) return;
+  const t = -o[1] / d[1];
+  sendPet(o[0] + t * d[0], o[2] + t * d[2]);
+});
+$('game').addEventListener('click', startGame);
+
 function loop(): void {
   if (!running) return;
   const t0 = performance.now();
@@ -514,7 +764,7 @@ $('arrange').addEventListener('click', () => {
     // Paused or finished: redraw the last picture with the items.
     drawCamera(last.img, last.T);
     drawPlan(last.gt);
-    statusEl.textContent = lastStatus + arrangedText();
+    statusEl.textContent = lastStatus + arrangedText() + gameText();
   }
   ($('arrange') as HTMLButtonElement).textContent = 'Расставить заново';
 });

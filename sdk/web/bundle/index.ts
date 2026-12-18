@@ -66,6 +66,8 @@ export {
   type PrintRelocOptions,
 } from '../../../prototypes/visual-tracking/src/place-print.ts';
 export { MOVER_LABELS, moverClasses, moverMask, dilateMask, onMover, stripMovers, type MoverMask } from '../../../prototypes/visual-tracking/src/movers.ts';
+// Starting profiles only; not measured device capability or accuracy guarantees.
+export { DEVICE_PROFILES, profileById, type DeviceProfile } from '../../../prototypes/visual-tracking/src/adaptive.ts';
 export type { FrameLoopStats } from '../../../prototypes/visual-tracking/src/frame-loop.ts';
 export { markerSvg } from '../../../prototypes/marker-core/src/detector.ts';
 export { LightEstimator, type LightEstimate, type LightEstimateOptions } from '../../../prototypes/visual-tracking/src/light-estimate.ts';

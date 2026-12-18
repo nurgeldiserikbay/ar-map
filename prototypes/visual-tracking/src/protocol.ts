@@ -135,6 +135,8 @@ export interface GeometryReply {
   geometry: RoomGeometry | null;
   /** Time to build it in the worker, ms. */
   ms: number;
+  /** Correlated computation failure (optional, independent of frame errors). */
+  error?: string;
 }
 
 export interface CoverageReply {
@@ -144,6 +146,8 @@ export interface CoverageReply {
   coverage: ScanCoverage | null;
   /** Null without a pose in the last frame. */
   hint: ScanHint | null;
+  /** Correlated computation failure (optional, independent of frame errors). */
+  error?: string;
 }
 
 export interface DraftReply {
@@ -220,17 +224,25 @@ export class WorkerCore {
       return { reply: { type: 'snapshot', landmarks: lm }, transfer: [] };
     }
     if (msg.type === 'geometry') {
-      const t0 = this.now();
-      const pts = this.tracker?.mapPoints() ?? [];
-      const geometry = pts.length ? buildRoomGeometry(pts, { floorY: msg.floorY === undefined ? 0 : msg.floorY }) : null;
-      const transfer = geometry?.grid ? [geometry.grid.cells.buffer as ArrayBuffer] : [];
-      return { reply: { type: 'geometry', id: msg.id, geometry, ms: this.now() - t0 }, transfer };
+      try {
+        const t0 = this.now();
+        const pts = this.tracker?.mapPoints() ?? [];
+        const geometry = pts.length ? buildRoomGeometry(pts, { floorY: msg.floorY === undefined ? 0 : msg.floorY }) : null;
+        const transfer = geometry?.grid ? [geometry.grid.cells.buffer as ArrayBuffer] : [];
+        return { reply: { type: 'geometry', id: msg.id, geometry, ms: this.now() - t0 }, transfer };
+      } catch {
+        return { reply: { type: 'geometry', id: msg.id, geometry: null, ms: 0, error: 'room geometry computation failed' }, transfer: [] };
+      }
     }
     if (msg.type === 'coverage') {
-      const pts = this.tracker?.mapPoints() ?? [];
-      const coverage = pts.length && this.tracker ? scanCoverage(this.tracker.keyframePoses(), pts.map((p) => p.X)) : null;
-      const hint = coverage && this.lastT ? scanHint(coverage, this.lastT) : null;
-      return { reply: { type: 'coverage', id: msg.id, coverage, hint }, transfer: [] };
+      try {
+        const pts = this.tracker?.mapPoints() ?? [];
+        const coverage = pts.length && this.tracker ? scanCoverage(this.tracker.keyframePoses(), pts.map((p) => p.X)) : null;
+        const hint = coverage && this.lastT ? scanHint(coverage, this.lastT) : null;
+        return { reply: { type: 'coverage', id: msg.id, coverage, hint }, transfer: [] };
+      } catch {
+        return { reply: { type: 'coverage', id: msg.id, coverage: null, hint: null, error: 'scan coverage computation failed' }, transfer: [] };
+      }
     }
     if (msg.type === 'draft') {
       if (this.tracker) this.builder.observe(this.tracker);

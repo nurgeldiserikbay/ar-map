@@ -20,6 +20,9 @@ import type { RoomGeometry } from './room-geometry.ts';
 import type { ScanCoverage, ScanHint } from './scan-coverage.ts';
 import { startImu, type ImuSource } from './sensors.ts';
 import { FrameLoop, type FrameLoopStats } from './frame-loop.ts';
+import { PendingVoRequests } from './runtime-requests.ts';
+
+const WORKER_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface VoTrackingOptions {
   /** Element that shows the camera picture; the runtime sets its srcObject unless `stream` is given and already attached. */
@@ -83,7 +86,7 @@ export interface VoTracking {
    * Room geometry from the current map (room-geometry.ts): floor, walls,
    * obstacles, free floor, in the map frame (marker frame, floor y = 0 with
    * the marker on the floor). Built in the worker (tens of ms on a laptop,
-   * more on a phone: ask every few seconds, not every frame). Null before a map.
+   * more on a phone: ask every few seconds, not every frame). Null before a map, on error/timeout, or after reset/stop.
    */
   roomGeometry(o?: { floorY?: number | null }): Promise<RoomGeometry | null>;
   /**
@@ -91,9 +94,10 @@ export interface VoTracking {
    * scan-coverage.ts) and what to ask the user next from the current pose
    * ('turn-left' / 'turn-right' / 'step-back' / 'step-closer' / 'keep-looking' / 'done').
    * For the first scan of a room, so the room is found again from any side. Cheap; ask about once a second.
+   * Null on error/timeout or after reset/stop.
    */
   scanCoverage(): Promise<{ coverage: ScanCoverage | null; hint: ScanHint | null } | null>;
-  /** Worker errors (the loop keeps running). */
+  /** Frame/query errors and fatal worker errors. Queries settle null on error/timeout; fatal errors stop the runtime. */
   onError(cb: (message: string) => void): () => void;
   /** Frame timing and drop counters since start. */
   stats(): FrameLoopStats;
@@ -151,146 +155,185 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
     throw e;
   }
   const video = o.video;
-  if (video.srcObject !== stream) video.srcObject = stream;
-  video.muted = true;
-  video.playsInline = true;
-  await video.play();
-  if (!video.videoWidth) await new Promise<void>((r) => video.addEventListener('loadedmetadata', () => r(), { once: true }));
-  const W = Math.round(o.width ?? 480);
-  const H = Math.round((W * video.videoHeight) / video.videoWidth / 2) * 2;
-  const st = stream.getVideoTracks()[0]?.getSettings();
-
-  const worker = o.createWorker ? o.createWorker() : new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ar-map-vo' });
-  const frames = new Set<(f: VoFrame) => void>();
-  const errors = new Set<(m: string) => void>();
-  const grab: OffscreenCanvas | HTMLCanvasElement =
-    typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
-  const g = grab.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
-  let spare: ArrayBuffer | null = null;
-  const geoWaiting = new Map<number, (g: RoomGeometry | null) => void>();
-  const covWaiting = new Map<number, (c: { coverage: ScanCoverage | null; hint: ScanHint | null } | null) => void>();
-  let geoId = 0;
-  let seq = 0;
-  const post = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
-
-  const loop = new FrameLoop((t) => {
-    g.drawImage(video, 0, 0, W, H);
-    const img = g.getImageData(0, 0, W, H);
-    let buf = img.data.buffer as ArrayBuffer;
-    if (spare && spare.byteLength === buf.byteLength) {
-      new Uint8ClampedArray(spare).set(img.data);
-      buf = spare;
-      spare = null;
+  let activeWorker: Worker | null = null;
+  const releaseResources = () => {
+    // The camera passed in by the caller remains caller-owned.
+    try { activeWorker?.terminate(); } catch { /* continue cleaning up */ }
+    activeWorker = null;
+    try { imu?.stop(); } catch { /* continue cleaning up */ }
+    if (ownStream) {
+      for (const track of stream.getTracks()) {
+        try { track.stop(); } catch { /* try every owned track */ }
+      }
+      try { if (video.srcObject === stream) video.srcObject = null; } catch { /* camera tracks already stopped */ }
     }
-    const batch = pendingImu;
-    pendingImu = [];
-    post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf, imu: batch }, [buf]);
-  });
+  };
+  try {
+    if (video.srcObject !== stream) video.srcObject = stream;
+    video.muted = true;
+    video.playsInline = true;
+    await video.play();
+    if (!video.videoWidth) await new Promise<void>((r) => video.addEventListener('loadedmetadata', () => r(), { once: true }));
+    const W = Math.round(o.width ?? 480);
+    const H = Math.round((W * video.videoHeight) / video.videoWidth / 2) * 2;
+    const st = stream.getVideoTracks()[0]?.getSettings();
 
-  worker.onmessage = (ev: MessageEvent<FromWorker>) => {
-    const r = ev.data;
-    if (r.type === 'snapshot') return;
-    if (r.type === 'coverage') {
-      const p = covWaiting.get(r.id);
-      covWaiting.delete(r.id);
-      p?.({ coverage: r.coverage, hint: r.hint });
-      return;
-    }
-    if (r.type === 'geometry') {
-      const p = geoWaiting.get(r.id);
-      geoWaiting.delete(r.id);
-      p?.(r.geometry);
-      return;
-    }
-    if (r.type === 'draft') return;  // not requested by the runtime
-    if (r.buffer) spare = r.buffer;
-    if (r.type === 'error') {
-      loop.done(null);
-      for (const cb of errors) cb(r.message);
-      return;
-    }
-    loop.done(r.workerMs);
-    imuOffsetMs = r.out.imu?.offsetMs ?? imuOffsetMs;
-    gyroBias = r.out.imu?.gyroBias ?? gyroBias;
-    const f: VoFrame = { out: r.out, K: r.K, intrinsics: r.intrinsics, workerMs: r.workerMs, perf: r.perf, core: { ba: r.ba.impl, vision: r.vision.impl } };
-    for (const cb of frames) cb(f);
-  };
-  worker.onerror = (ev) => {
-    for (const cb of errors) cb(ev.message || 'worker error');
-  };
-  const start: StartMsg = {
-    type: 'start',
-    cfg: { markerId: id, markerSizeM: sizeM, imu: !!imu && imu.info.api !== 'none', screenAngleDeg: screen.orientation?.angle ?? 0, outdoor: !!o.outdoor },
-    hfovDeg: o.hfovDeg ?? null,
-    focalTimeoutMs: 8000,
-    detectEvery: Math.max(1, Math.round(o.detectEvery ?? 1)),
-    recordGray: false,
-    adaptive: o.adaptive === undefined ? { targetFps: 24, startLevel: 1 } : o.adaptive,
-    ba: o.core === 'ts' ? 'ts' : 'wasm',
-    vision: o.core === 'ts' ? 'ts' : 'wasm',
-  };
-  post(start);
+    const worker = o.createWorker ? o.createWorker() : new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'ar-map-vo' });
+    activeWorker = worker;
+    const frames = new Set<(f: VoFrame) => void>();
+    const errors = new Set<(m: string) => void>();
+    const grab: OffscreenCanvas | HTMLCanvasElement =
+      typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
+    const g = grab.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
+    if (!g) throw new Error('camera capture canvas unavailable');
+    let spare: ArrayBuffer | null = null;
+    const notify = (message: string, recipients = [...errors]) => {
+      for (const cb of recipients) {
+        try { cb(message); } catch { /* an observer cannot prevent other subscribers from receiving the error */ }
+      }
+    };
+    const geoWaiting = new PendingVoRequests<RoomGeometry>(WORKER_REQUEST_TIMEOUT_MS, notify);
+    const covWaiting = new PendingVoRequests<{ coverage: ScanCoverage | null; hint: ScanHint | null }>(WORKER_REQUEST_TIMEOUT_MS, notify);
+    let geoId = 0;
+    let seq = 0;
+    const post = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
 
-  let running = true;
-  const schedule = () => {
-    if (!running) return;
-    const v = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number }) => void) => number };
-    if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((now, meta) => tick(meta?.captureTime ?? now));
-    else requestAnimationFrame(() => tick(performance.now()));
-  };
-  const tick = (tCapture: number) => {
-    if (!running) return;
-    const now = performance.now();
-    loop.offer(tCapture > 0 && tCapture <= now + 1 ? tCapture : now);
-    schedule();
-  };
-  schedule();
+    const loop = new FrameLoop((t) => {
+      g.drawImage(video, 0, 0, W, H);
+      const img = g.getImageData(0, 0, W, H);
+      let buf = img.data.buffer as ArrayBuffer;
+      if (spare && spare.byteLength === buf.byteLength) {
+        new Uint8ClampedArray(spare).set(img.data);
+        buf = spare;
+        spare = null;
+      }
+      const batch = pendingImu;
+      pendingImu = [];
+      post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf, imu: batch }, [buf]);
+    });
 
-  return {
-    info: { width: W, height: H, camera: { width: video.videoWidth, height: video.videoHeight, fps: st?.frameRate ?? null }, imu: imu?.info.api ?? 'none' },
-    onFrame(cb) {
-      frames.add(cb);
-      return () => frames.delete(cb);
-    },
-    roomGeometry(go) {
-      if (!running) return Promise.resolve(null);
-      const id = ++geoId;
-      return new Promise((resolve) => {
-        geoWaiting.set(id, resolve);
-        post({ type: 'geometry', id, ...(go && 'floorY' in go ? { floorY: go.floorY } : {}) });
-      });
-    },
-    scanCoverage() {
-      if (!running) return Promise.resolve(null);
-      const id = ++geoId;
-      return new Promise((resolve) => {
-        covWaiting.set(id, resolve);
-        post({ type: 'coverage', id });
-      });
-    },
-    onGyro(cb) {
-      gyros.add(cb);
-      return () => gyros.delete(cb);
-    },
-    onError(cb) {
-      errors.add(cb);
-      return () => errors.delete(cb);
-    },
-    stats: () => loop.stats(),
-    reset: () => post({ type: 'reset' }),
-    stop() {
+    let running = true;
+    let cancelScheduled: (() => void) | null = null;
+    const stopRuntime = () => {
       if (!running) return;
       running = false;
+      try { cancelScheduled?.(); } catch { /* continue cleaning up */ }
+      cancelScheduled = null;
       frames.clear();
       gyros.clear();
-      for (const r of geoWaiting.values()) r(null);
-      geoWaiting.clear();
-      for (const r of covWaiting.values()) r(null);
-      covWaiting.clear();
+      geoWaiting.cancelAll();
+      covWaiting.cancelAll();
       errors.clear();
-      worker.terminate();
-      imu?.stop();
-      if (ownStream) stream.getTracks().forEach((t) => t.stop());
-    },
-  };
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
+      releaseResources();
+    };
+    const failRuntime = (message: string) => {
+      if (!running) return;
+      const recipients = [...errors];
+      stopRuntime();
+      notify(message, recipients);
+    };
+
+    worker.onmessage = (ev: MessageEvent<FromWorker>) => {
+      if (!running) return;
+      const r = ev.data;
+      if (r.type === 'snapshot') return;
+      if (r.type === 'coverage') {
+        covWaiting.complete(r.id, { coverage: r.coverage, hint: r.hint }, r.error);
+        return;
+      }
+      if (r.type === 'geometry') {
+        geoWaiting.complete(r.id, r.geometry, r.error);
+        return;
+      }
+      if (r.type === 'draft') return;  // not requested by the runtime
+      if (r.buffer) spare = r.buffer;
+      if (r.type === 'error') {
+        loop.done(null);
+        notify(r.message);
+        return;
+      }
+      loop.done(r.workerMs);
+      imuOffsetMs = r.out.imu?.offsetMs ?? imuOffsetMs;
+      gyroBias = r.out.imu?.gyroBias ?? gyroBias;
+      const f: VoFrame = { out: r.out, K: r.K, intrinsics: r.intrinsics, workerMs: r.workerMs, perf: r.perf, core: { ba: r.ba.impl, vision: r.vision.impl } };
+      for (const cb of frames) cb(f);
+    };
+    worker.onerror = (ev) => { failRuntime(ev.message || 'worker error'); };
+    worker.onmessageerror = () => { failRuntime('worker message could not be decoded'); };
+    const start: StartMsg = {
+      type: 'start',
+      cfg: { markerId: id, markerSizeM: sizeM, imu: !!imu && imu.info.api !== 'none', screenAngleDeg: screen.orientation?.angle ?? 0, outdoor: !!o.outdoor },
+      hfovDeg: o.hfovDeg ?? null,
+      focalTimeoutMs: 8000,
+      detectEvery: Math.max(1, Math.round(o.detectEvery ?? 1)),
+      recordGray: false,
+      adaptive: o.adaptive === undefined ? { targetFps: 24, startLevel: 1 } : o.adaptive,
+      ba: o.core === 'ts' ? 'ts' : 'wasm',
+      vision: o.core === 'ts' ? 'ts' : 'wasm',
+    };
+    post(start);
+
+    const schedule = () => {
+      if (!running) return;
+      const v = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number }) => void) => number };
+      if (v.requestVideoFrameCallback) {
+        const handle = v.requestVideoFrameCallback((now, meta) => tick(meta?.captureTime ?? now));
+        cancelScheduled = () => v.cancelVideoFrameCallback?.(handle);
+      } else {
+        const handle = requestAnimationFrame(() => tick(performance.now()));
+        cancelScheduled = () => cancelAnimationFrame(handle);
+      }
+    };
+    const tick = (tCapture: number) => {
+      cancelScheduled = null;
+      if (!running) return;
+      const now = performance.now();
+      try {
+        loop.offer(tCapture > 0 && tCapture <= now + 1 ? tCapture : now);
+        schedule();
+      } catch { failRuntime('camera frame could not be sent'); }
+    };
+    schedule();
+
+    return {
+      info: { width: W, height: H, camera: { width: video.videoWidth, height: video.videoHeight, fps: st?.frameRate ?? null }, imu: imu?.info.api ?? 'none' },
+      onFrame(cb) {
+        if (running) frames.add(cb);
+        return () => frames.delete(cb);
+      },
+      roomGeometry(go) {
+        if (!running) return Promise.resolve(null);
+        const id = ++geoId;
+        return geoWaiting.request(id, () => post({ type: 'geometry', id, ...(go && 'floorY' in go ? { floorY: go.floorY } : {}) }));
+      },
+      scanCoverage() {
+        if (!running) return Promise.resolve(null);
+        const id = ++geoId;
+        return covWaiting.request(id, () => post({ type: 'coverage', id }));
+      },
+      onGyro(cb) {
+        if (running) gyros.add(cb);
+        return () => gyros.delete(cb);
+      },
+      onError(cb) {
+        if (running) errors.add(cb);
+        return () => errors.delete(cb);
+      },
+      stats: () => loop.stats(),
+      reset: () => {
+        if (!running) return;
+        geoWaiting.cancelAll();
+        covWaiting.cancelAll();
+        try { post({ type: 'reset' }); }
+        catch { failRuntime('tracking reset could not be sent'); }
+      },
+      stop: stopRuntime,
+    };
+  } catch (e) {
+    releaseResources();
+    throw e;
+  }
 }

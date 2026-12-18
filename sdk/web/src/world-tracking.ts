@@ -42,6 +42,8 @@ export interface WorldTrackingMonitorOptions {
   downgradeMs?: number;
   /** A better raw state must last this long before it is reported, ms. Default 150. */
   upgradeMs?: number;
+  /** Optional maximum age of a sample (ms). At this deadline hide stale tracking immediately; default disabled. */
+  maxSampleAgeMs?: number;
 }
 
 const RANK: Record<WorldTrackingState, number> = { initializing: 0, lost: 0, limited: 1, tracking: 2 };
@@ -53,15 +55,22 @@ export class WorldTrackingMonitor {
   private raw: WorldTrackingState = 'initializing';
   private rawSince: number;
   private everTracked = false;
+  private lastSampleMs: number | null = null;
 
   constructor(startMs: number, o: WorldTrackingMonitorOptions = {}) {
-    this.o = { downgradeMs: 400, upgradeMs: 150, ...o };
+    const maxSampleAgeMs = o.maxSampleAgeMs ?? Infinity;
+    if (!(maxSampleAgeMs > 0)) throw new RangeError('maxSampleAgeMs must be positive');
+    this.o = { downgradeMs: 400, upgradeMs: 150, ...o, maxSampleAgeMs };
     this.shownSince = this.rawSince = startMs;
   }
 
   /** A reading of the tracker at `tMs`. 'none' (no world tracking at all) counts as lost. */
   update(tMs: number, world: WorldTracking): void {
     if (!Number.isFinite(tMs)) return;
+    if (this.o.maxSampleAgeMs !== Infinity && this.lastSampleMs !== null && tMs <= this.lastSampleMs) return;
+    // Expire the previous reading even if nobody polled state during a camera/worker stall.
+    this.expire(tMs);
+    this.lastSampleMs = tMs;
     const s: WorldTrackingState = world === 'tracking' ? 'tracking' : world === 'limited' ? 'limited' : this.everTracked ? 'lost' : 'initializing';
     if (s !== this.raw) {
       this.raw = s;
@@ -72,13 +81,13 @@ export class WorldTrackingMonitor {
 
   /** The state to show at `nowMs`. */
   state(nowMs: number): WorldTrackingState {
-    this.settle(nowMs);
+    if (!this.expire(nowMs)) this.settle(nowMs);
     return this.shown;
   }
 
   /** How long the shown state has lasted at `nowMs`, ms. */
   sinceMs(nowMs: number): number {
-    this.settle(nowMs);
+    if (!this.expire(nowMs)) this.settle(nowMs);
     return Math.max(0, nowMs - this.shownSince);
   }
 
@@ -87,6 +96,17 @@ export class WorldTrackingMonitor {
     this.shown = this.raw = 'initializing';
     this.shownSince = this.rawSince = nowMs;
     this.everTracked = false;
+    this.lastSampleMs = null;
+  }
+
+  private expire(nowMs: number): boolean {
+    if (this.lastSampleMs === null || this.o.maxSampleAgeMs === Infinity || !Number.isFinite(nowMs)) return false;
+    const deadline = this.lastSampleMs + this.o.maxSampleAgeMs;
+    if (nowMs < deadline) return false;
+    const next = this.everTracked ? 'lost' : 'initializing';
+    if (this.raw !== next) { this.raw = next; this.rawSince = deadline; }
+    if (this.shown !== next) { this.shown = next; this.shownSince = deadline; }
+    return true;
   }
 
   private settle(nowMs: number): void {

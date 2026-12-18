@@ -46,3 +46,54 @@ describe('WorldTrackingMonitor', () => {
     expect(m.state(2000)).toBe('initializing');
   });
 });
+
+describe('WorldTrackingMonitor sample freshness (opt-in)', () => {
+  it('expires a stale good sample at the deadline and requires a fresh upgrade', () => {
+    const m = new WorldTrackingMonitor(0, { maxSampleAgeMs: 700 });
+    m.update(10, 'tracking');
+    m.update(200, 'tracking');
+    expect(m.state(899)).toBe('tracking');
+    expect(m.state(900)).toBe('lost');
+    expect(m.sinceMs(1000)).toBe(100);
+    m.update(1010, 'tracking');
+    expect(m.state(1100)).toBe('lost');
+    expect(m.state(1160)).toBe('tracking');
+  });
+
+  it('does not promote an expired initial reading after a stall', () => {
+    const m = new WorldTrackingMonitor(0, { maxSampleAgeMs: 100, upgradeMs: 150 });
+    m.update(1, 'tracking');
+    expect(m.state(1000)).toBe('initializing');
+    m.update(1010, 'tracking');
+    m.update(1060, 'tracking');
+    m.update(1110, 'tracking');
+    m.update(1160, 'tracking');
+    expect(m.state(1160)).toBe('tracking');
+  });
+
+  it('does not refresh with duplicate/older samples and expires on a new sample even without polling', () => {
+    const m = new WorldTrackingMonitor(0, { maxSampleAgeMs: 700, upgradeMs: 0 });
+    m.update(10, 'tracking');
+    m.update(10, 'tracking');
+    m.update(5, 'limited');
+    expect(m.state(700)).toBe('tracking');
+    expect(m.state(710)).toBe('lost');
+    const n = new WorldTrackingMonitor(0, { maxSampleAgeMs: 700, upgradeMs: 150 });
+    n.update(10, 'tracking');
+    expect(n.state(160)).toBe('tracking');
+    n.update(800, 'tracking');
+    expect(n.state(800)).toBe('lost');
+    expect(n.state(950)).toBe('tracking');
+  });
+
+  it('keeps legacy behavior by default and clears freshness on reset', () => {
+    const legacy = new WorldTrackingMonitor(0);
+    legacy.update(1, 'tracking');
+    expect(legacy.state(10000)).toBe('tracking');
+    const m = new WorldTrackingMonitor(0, { maxSampleAgeMs: 700 });
+    m.update(10, 'tracking');
+    expect(m.state(200)).toBe('tracking');
+    m.reset(1000);
+    expect(m.state(2000)).toBe('initializing');
+  });
+});

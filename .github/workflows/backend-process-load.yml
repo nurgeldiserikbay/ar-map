@@ -77,6 +77,7 @@ jobs:
       - run: npm ci --prefix server --ignore-scripts --no-audit --no-fund
       - run: psql -v ON_ERROR_STOP=1 -f server/db/e2e_fixture.sql
       - run: psql -v ON_ERROR_STOP=1 -f server/db/process_load_fixture.sql
+      - run: node --test server/test/process-load-diagnostics.test.mjs
       - run: node --test server/test/backend-process-load.e2e.mjs
         env:
           AR_MAP_PROCESS_LOAD_TEST: '1'

@@ -3,6 +3,9 @@
   "private": true,
   "type": "module",
   "description": "Automatic arrangement of the player's items in a real room (room-arrange-v0), with optional style hints from any LLM. Runs in Node; the same calls work in a game page.",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.22.0"
+  },
   "scripts": {
     "start": "node arrange.mjs"
   }

@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://api.anthropic.com" />
     <title>AR Map · демо без телефона</title>
     <style>
       :root { font-family: system-ui, sans-serif; color-scheme: dark; }
@@ -12,7 +12,7 @@
       .views { display: flex; flex-wrap: wrap; gap: 12px; }
       canvas { background: #000; border-radius: 8px; max-width: 100%; height: auto; }
       #status { white-space: pre-line; font-size: 14px; margin: 8px 0; font-variant-numeric: tabular-nums; min-height: 3em; }
-      button, select { font-size: 16px; padding: 8px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
+      button, select, input { font-size: 16px; padding: 8px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #eee; }
       button.primary { background: #2563eb; border-color: #2563eb; }
       small, li { color: #aaa; font-size: 13px; }
     </style>
@@ -33,7 +33,14 @@
           <option value="none" selected>без ИИ</option>
           <option value="cosy">ИИ: уютный уголок</option>
           <option value="minimal">ИИ: минимализм</option>
+          <option value="claude">ИИ: свой стиль (нужен ключ)</option>
         </select>
+      </p>
+      <p id="aiRow" hidden>
+        <input id="wish" size="40" placeholder="Какой стиль? Например: уголок для чтения, лежанка подальше от прохода" />
+        <input id="apikey" type="password" size="22" placeholder="Ключ Anthropic API (sk-ant-…)" autocomplete="off" />
+        <button id="ask">Спросить ИИ</button>
+        <br /><small>Ключ остаётся в этой вкладке и уходит только в api.anthropic.com. Модели отправляются размеры стен, мебели и предметов, без картинок. Один запрос обычно стоит несколько центов.</small>
       </p>
       <div id="status"></div>
       <div class="views">
@@ -42,8 +49,8 @@
       </div>
       <ul>
         <li>План: белые линии — найденные стены, оранжевые рамки — найденная мебель, зелёное — свободный пол, жёлтая линия — путь до подарка (красный), синяя — путь камеры. Пунктир — правда симуляции.</li>
-        <li>«Расставить предметы»: шкаф, полка, кресло, растение, торшер и лежанка (пример того, что есть у игрока) встают в комнату, какой её нашёл AR Map: шкаф и полка спиной к стене, растение и торшер в углы, не в стенах и не в мебели, проход к подарку и к метке остаётся. Стиль «ИИ» — готовый пример ответа модели; модель здесь не вызывается. Чем больше комнаты увидено, тем лучше расстановка: нажмите ещё раз позже.</li>
-        <li>Только синтетика. Ничего не говорит о работе на телефоне. Камера не используется, данные никуда не отправляются.</li>
+        <li>«Расставить предметы»: шкаф, полка, кресло, растение, торшер и лежанка (пример того, что есть у игрока) встают в комнату, какой её нашёл AR Map: шкаф и полка спиной к стене, растение и торшер в углы, не в стенах и не в мебели, проход к подарку и к метке остаётся. Стили «уютный уголок» и «минимализм» — готовые примеры ответа модели. «Свой стиль»: напишите желание своими словами и вставьте свой ключ Anthropic API, тогда стиль придумает настоящая модель Claude. Её ответ только подсказка: каждое место всё равно проверяется (стены, мебель, проход). Чем больше комнаты увидено, тем лучше расстановка: нажмите ещё раз позже.</li>
+        <li>Только синтетика. Ничего не говорит о работе на телефоне. Камера не используется, данные никуда не отправляются, пока вы сами не нажмёте «Спросить ИИ».</li>
       </ul>
     </main>
     <script type="module" src="./src/demo-page.ts"></script>

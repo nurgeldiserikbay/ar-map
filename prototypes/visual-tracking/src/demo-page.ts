@@ -13,8 +13,10 @@
  *
  * «Расставить предметы»: the player's items (a sample set) are arranged in the
  * room AR Map found (room-arrange), optionally with a style given as an AI
- * model's answer would be (fixed sample answers: the page calls no model), and
- * drawn in the picture (hidden by the real room) and on the plan.
+ * model's answer would be (fixed sample answers), or by Claude itself when the
+ * person types a wish and pastes their own Anthropic API key (arrange-claude.ts;
+ * the key stays in this tab), and drawn in the picture (hidden by the real room)
+ * and on the plan.
  *
  * SYNTHETIC only: nothing here proves anything on a phone.
  */
@@ -29,6 +31,7 @@ import { refineMarkerCorners } from './marker.ts';
 import { buildRoomGeometry, type RoomGeometry } from './room-geometry.ts';
 import { buildNavGrid, findPath, type NavPath } from './room-nav.ts';
 import { arrangeRoom, type ArrangeHint, type ArrangeItem, type ArrangePlacement, type ArrangeResult } from './room-arrange.ts';
+import { claudeArrangeHints } from './arrange-claude.ts';
 import { VisualTracker, type MarkerInput } from './tracker.ts';
 import { floorMarker, grayToRgba, movingBox, renderGray, room } from '../sim/scene.ts';
 import { MARKER_ID, MARKER_SIZE_M, scenario } from '../sim/scenarios.ts';
@@ -92,8 +95,9 @@ const ITEMS: (ArrangeItem & { name: string; color: [number, number, number] })[]
   { id: 'petbed', name: 'лежанка', size: [0.7, 0.25, 0.55], kind: 'floor', color: [168, 85, 247] },
 ];
 
-/** Styles as an AI model would answer arrangePrompt (fixed samples: no model is called here). */
+/** Styles as an AI model would answer arrangePrompt (fixed samples); 'claude' is filled by «Спросить ИИ». */
 const STYLES: Record<string, ArrangeHint[]> = {
+  claude: [],
   none: [],
   cosy: [
     { id: 'armchair', near: 'lamp' },
@@ -107,14 +111,20 @@ const STYLES: Record<string, ArrangeHint[]> = {
   ],
 };
 
+/** What Claude said last time (shown under the arrangement). */
+let aiNote = '';
+
+/** The gift is virtual content already in the room: items keep off it. */
+const roomWithGift = (g: RoomGeometry): RoomGeometry => ({ ...g, obstacles: [...g.obstacles, { min: GIFT_MIN, max: GIFT_MAX, points: 0 }] });
+
 function arrange(): void {
   if (!geometry) {
     arranged = null;
     return;
   }
   const style = ($('style') as HTMLSelectElement).value;
-  // The gift is virtual content already in the room: items keep off it. The marker spot and the gift stay reachable.
-  const withGift: RoomGeometry = { ...geometry, obstacles: [...geometry.obstacles, { min: GIFT_MIN, max: GIFT_MAX, points: 0 }] };
+  // The marker spot and the gift stay reachable.
+  const withGift = roomWithGift(geometry);
   arranged = arrangeRoom(withGift, ITEMS, { hints: STYLES[style] ?? [], keepReachable: [[0, 0], [(GIFT_MIN[0] + GIFT_MAX[0]) / 2, GIFT_MAX[2] + 0.35]] });
 }
 
@@ -470,7 +480,8 @@ function arrangedText(): string {
   const why = { 'no-floor': 'нет карты пола', 'no-space': 'нет места', walkway: 'перекрыл бы проход', skipped: 'не по стилю' } as const;
   const placed = arranged.placed.map((p) => name(p.id)).join(', ') || 'ничего';
   const left = arranged.skipped.map((q) => `${name(q.id)} (${why[q.reason]})`).join(', ');
-  return `\nРасставлено: ${placed}` + (left ? ` · не поставлены: ${left}` : '') + ` · свободного для прохода пола ${arranged.walkableM2.after.toFixed(1)} из ${arranged.walkableM2.before.toFixed(1)} м²`;
+  const ai = ($('style') as HTMLSelectElement).value === 'claude' && aiNote ? `\n${aiNote}` : '';
+  return `\nРасставлено: ${placed}` + (left ? ` · не поставлены: ${left}` : '') + ` · свободного для прохода пола ${arranged.walkableM2.after.toFixed(1)} из ${arranged.walkableM2.before.toFixed(1)} м²` + ai;
 }
 
 function loop(): void {
@@ -508,7 +519,39 @@ $('arrange').addEventListener('click', () => {
   ($('arrange') as HTMLButtonElement).textContent = 'Расставить заново';
 });
 $('style').addEventListener('change', () => {
+  $('aiRow').hidden = ($('style') as HTMLSelectElement).value !== 'claude';
   if (arranged) $('arrange').click();
+});
+
+// «Свой стиль»: Claude writes the hints. The key lives only in this tab (sessionStorage) and goes only to api.anthropic.com.
+const keyInput = $('apikey') as HTMLInputElement;
+keyInput.value = sessionStorage.getItem('armap-anthropic-key') ?? '';
+const showNote = (text: string) => {
+  aiNote = text;
+  if (!running) statusEl.textContent = lastStatus + (arranged ? arrangedText() : `\n${text}`);
+};
+$('ask').addEventListener('click', async () => {
+  const key = keyInput.value.trim();
+  const wish = ($('wish') as HTMLInputElement).value.trim();
+  if (!key) return showNote('Вставьте ключ Anthropic API.');
+  if (!geometry) return showNote('Комната ещё не найдена: запустите демо и подождите, пока появятся стены.');
+  sessionStorage.setItem('armap-anthropic-key', key);
+  const btn = $('ask') as HTMLButtonElement;
+  btn.disabled = true;
+  showNote('ИИ думает…');
+  try {
+    const r = await claudeArrangeHints(roomWithGift(geometry), ITEMS, wish, { apiKey: key });
+    STYLES.claude = r.hints;
+    const name = (id: string) => ITEMS.find((i) => i.id === id)?.name ?? id;
+    const said = r.hints.map((h) => [name(h.id), h.skip ? 'не ставить' : '', h.kind ? ({ wall: 'у стены', corner: 'в угол', center: 'в середину', floor: 'в сторону' } as const)[h.kind] : '', h.wall !== undefined ? `стена ${h.wall}` : '', h.near ? `рядом с: ${name(h.near)}` : '', h.face ? `лицом к: ${name(h.face)}` : ''].filter(Boolean).join(' ')).join('; ');
+    aiNote = `ИИ (${r.model}): ${said || 'без подсказок'}` + (r.warnings.length ? ` · отброшено: ${r.warnings.join('; ')}` : '');
+    $('arrange').click();
+  } catch (e) {
+    const status = (e as { status?: number }).status;
+    showNote(status === 401 ? 'Ключ не подошёл (401).' : status === 429 ? 'Слишком много запросов (429), попробуйте позже.' : `Ошибка запроса к ИИ: ${(e as Error).message}`);
+  } finally {
+    btn.disabled = false;
+  }
 });
 reset();
 step();

@@ -5,7 +5,7 @@
 ИИ (любая языковая модель) по желанию: `arrangePrompt` даёт ей описание комнаты и предметов, модель отвечает подсказками («кровать у стены 0», «стул рядом со столом, лицом к нему», «это не ставить»), `parseArrangeHints` оставляет только правильные. Подсказки меняют только выбор: каждая поза проходит ту же проверку, поэтому ошибка модели не поставит диван в стену. Ключ модели хранит игра (лучше на своём сервере), в SDK ключей нет.
 
 1. `npm install --no-save <ar-map-sdk-web.tgz>` (файл из релиза `sdk-latest`, см. `docs/integration/connect-a-game.md`).
-2. `node arrange.mjs` — тестовая спальня из `sdk/vectors`; `node arrange.mjs room.json` — своя комната (`room-geometry-v0`). `ARMAP_SHOW_PROMPT=1` печатает текст для модели.
+2. `node arrange.mjs` — тестовая спальня из `sdk/vectors`; `node arrange.mjs room.json` — своя комната (`room-geometry-v0`). `ARMAP_SHOW_PROMPT=1` печатает текст для модели. `ARMAP_CLAUDE=1` спрашивает настоящую модель Claude (`npm install`, ключ в `ANTHROPIC_API_KEY` или вход через `ant auth login`); без него используется готовый пример ответа.
 
 В Unity то же: `ArMapRoomObjects.Arrange(room, items, options, keepReachable)` и `ArMapRoomObjects.PlaceArranged(parent, result, id => Instantiate(prefab))`, подсказки — `RoomArrange.Prompt` и `RoomArrange.ParseHints`.
 

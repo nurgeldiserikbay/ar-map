@@ -3,7 +3,7 @@
 // Run: node arrange.mjs [room.json]   (room-geometry-v0 JSON; without it the test bedroom from sdk/vectors).
 // A game gets the room from the tracker: buildRoomGeometry(mapPoints) or the Studio map.
 import { readFileSync } from 'node:fs';
-import { arrangePrompt, arrangeRoom, parseArrangeHints } from '@ar-map/sdk-web';
+import { ARRANGE_HINTS_SCHEMA, arrangePrompt, arrangeRoom, parseArrangeHints } from '@ar-map/sdk-web';
 
 const fromJson = (j) => ({ ...j, grid: j.grid && { ...j.grid, cells: Uint8Array.from(j.grid.cells) } });
 const room = fromJson(
@@ -22,12 +22,27 @@ const items = [
   { id: 'dogbed', size: [0.6, 0.2, 0.5], tags: ['pet bed'] },
 ];
 
-// 1. Optional AI step. Replace askModel with the game's call to its model (server side, with its key).
+// 1. Optional AI step. ARMAP_CLAUDE=1 asks Claude (Anthropic API; credentials from ANTHROPIC_API_KEY or `ant auth login`);
+// otherwise a typical canned answer. A game makes this call on its own server, with its own key.
 const prompt = arrangePrompt(room, items, 'уютно: стол со стулом вместе, растение в углу');
 async function askModel(text) {
   if (process.env.ARMAP_SHOW_PROMPT) console.log(text + '\n');
-  // A typical answer; a real model returns something like it.
-  return '```json\n{"hints":[{"id":"chair","near":"table","face":"table"},{"id":"bed","wall":0},{"id":"plant","order":0}]}\n```';
+  if (!process.env.ARMAP_CLAUDE)
+    return '```json\n{"hints":[{"id":"chair","near":"table","face":"table"},{"id":"bed","wall":0},{"id":"plant","order":0}]}\n```';
+  const { default: Anthropic } = await import('@anthropic-ai/sdk');
+  const client = new Anthropic();
+  // The hints schema as the output format; numeric bounds removed (parseArrangeHints checks them anyway).
+  const schema = JSON.parse(JSON.stringify(ARRANGE_HINTS_SCHEMA, (k, v) => (k === 'minimum' ? undefined : v)));
+  const response = await client.beta.messages.create({
+    model: 'claude-opus-5-5',
+    max_tokens: 4000,
+    output_config: { effort: 'low', format: { type: 'json_schema', schema } },
+    betas: ['server-side-fallback-2026-07-01'],
+    fallbacks: 'default', // a policy decline is retried on the server's default fallback model
+    messages: [{ role: 'user', content: text }],
+  });
+  if (response.stop_reason === 'refusal') return '';
+  return response.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 const { hints, warnings } = parseArrangeHints(await askModel(prompt), items, room);
 if (warnings.length) console.log('ignored from the model:', warnings);

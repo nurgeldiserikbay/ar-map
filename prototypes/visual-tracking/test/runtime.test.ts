@@ -27,7 +27,7 @@ function fixture() {
     srcObject: null as MediaStream | null,
     muted: false, playsInline: false, videoWidth: 640, videoHeight: 480,
     play: vi.fn(async () => {}),
-    requestVideoFrameCallback: vi.fn(() => 42),
+    requestVideoFrameCallback: vi.fn((_cb: VideoFrameRequestCallback) => 42),
     cancelVideoFrameCallback: vi.fn(),
   };
   const worker = new FakeWorker();
@@ -46,6 +46,75 @@ function fixture() {
 describe('VO runtime lifecycle and correlated queries', () => {
   beforeEach(() => vi.clearAllMocks());
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  async function captureFixture(supported = true) {
+    const f = fixture();
+    const grab = vi.fn(async () => ({ close: vi.fn() }));
+    vi.stubGlobal('createImageBitmap', grab);
+    const drawImage = vi.fn();
+    vi.stubGlobal('OffscreenCanvas', class {
+      getContext() { return { drawImage, getImageData: () => ({ data: new Uint8ClampedArray(16) }) }; }
+    });
+    const tracking = await startVoTracking(f.options);
+    const tick = () => f.video.requestVideoFrameCallback.mock.calls.at(-1)![0](performance.now(), {} as VideoFrameCallbackMetadata);
+    tick();
+    expect(drawImage).toHaveBeenCalledTimes(1);
+    f.worker.reply({ type: 'frame', workerMs: 10, out: {}, ba: {}, vision: {}, bitmapSupported: supported,
+      buffer: new ArrayBuffer(16) } as FromWorker);
+    return { ...f, tick, tracking, grab, drawImage };
+  }
+
+  it('keeps RGBA for legacy workers and only transfers one bitmap at a time for capable workers', async () => {
+    const legacy = await captureFixture(false);
+    legacy.tick();
+    expect(legacy.grab).not.toHaveBeenCalled();
+    expect(legacy.drawImage).toHaveBeenCalledTimes(2);
+    legacy.tracking.stop();
+    const f = await captureFixture();
+    f.tick();
+    f.tick();
+    await Promise.resolve();
+    expect(f.grab).toHaveBeenCalledTimes(1);
+    expect(f.tracking.stats().dropped).toBe(1);
+    const [msg, transfer] = f.worker.postMessage.mock.calls.at(-1)!;
+    if (msg.type !== 'frame') throw new Error('expected frame');
+    expect(msg.bitmap).toBeDefined();
+    expect(transfer).toEqual([msg.buffer, msg.bitmap]);
+    expect(f.drawImage).toHaveBeenCalledTimes(1);
+    f.worker.reply({ type: 'error', seq: msg.seq, message: 'bitmap read failed: context' });
+    f.tick();
+    expect(f.drawImage).toHaveBeenCalledTimes(2);
+    f.tracking.stop();
+  });
+
+  it('falls back after a rejected bitmap and releases the busy slot', async () => {
+    const f = await captureFixture();
+    f.grab.mockRejectedValueOnce(new Error('unsupported'));
+    f.tick();
+    await Promise.resolve();
+    f.tick();
+    expect(f.drawImage).toHaveBeenCalledTimes(2);
+    expect(f.tracking.stats().errors).toBe(1);
+    f.tracking.stop();
+  });
+
+  it.each(['stop', 'reset', 'timeout'] as const)('closes a late bitmap after %s without posting it', async (action) => {
+    vi.useFakeTimers();
+    const f = await captureFixture();
+    const bitmap = { close: vi.fn() };
+    f.grab.mockResolvedValueOnce(bitmap);
+    f.tick();
+    if (action === 'timeout') vi.advanceTimersByTime(1001);
+    else f.tracking[action]();
+    await Promise.resolve();
+    expect(bitmap.close).toHaveBeenCalledTimes(1);
+    expect(f.worker.postMessage.mock.calls.filter(([m]) => m.type === 'frame')).toHaveLength(1);
+    if (action === 'timeout') {
+      f.tick();
+      expect(f.drawImage).toHaveBeenCalledTimes(2);
+    }
+    f.tracking.stop();
+  });
 
   it('cleans up the camera and IMU if play is rejected', async () => {
     const f = fixture();

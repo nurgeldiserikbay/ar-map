@@ -198,25 +198,67 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
     let seq = 0;
     const post = (m: ToWorker, transfer: Transferable[] = []) => worker.postMessage(m, transfer);
 
-    const loop = new FrameLoop((t) => {
-      g.drawImage(video, 0, 0, W, H);
-      const img = g.getImageData(0, 0, W, H);
-      let buf = img.data.buffer as ArrayBuffer;
-      if (spare && spare.byteLength === buf.byteLength) {
-        new Uint8ClampedArray(spare).set(img.data);
-        buf = spare;
-        spare = null;
-      }
-      const batch = pendingImu;
+    // The bundled worker supports bitmap readback. Injected workers opt in
+    // via their first reply, so legacy factories keep receiving RGBA.
+    let bitmapMode = !o.createWorker;
+    let bitmapDisabled = typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined';
+    let captureTimer: ReturnType<typeof setTimeout> | undefined;
+    const sendFrame = (t: number, buf: ArrayBuffer, bitmap?: ImageBitmap) => {
+      post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf, imu: pendingImu,
+        ...(bitmap ? { bitmap } : {}) }, bitmap ? [buf, bitmap] : [buf]);
       pendingImu = [];
-      post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf, imu: batch }, [buf]);
+      spare = null;
+    };
+
+    const loop = new FrameLoop((t) => {
+      if (bitmapMode && !bitmapDisabled) {
+        // Keep the slot until the worker replies. Reset/stop invalidate this
+        // capture even if a subsequent capture starts before it resolves.
+        const fallback = () => {
+          if (captureTimer !== timer) return;
+          clearTimeout(timer);
+          captureTimer = undefined;
+          bitmapDisabled = true;
+          loop.done(null);
+          notify('bitmap capture failed, switching to canvas');
+        };
+        const timer = setTimeout(fallback, 1000);
+        captureTimer = timer;
+        try {
+          void createImageBitmap(video, { resizeWidth: W, resizeHeight: H, resizeQuality: 'low' }).then((bitmap) => {
+            if (captureTimer !== timer) {
+              bitmap.close();
+              return;
+            }
+            try {
+              sendFrame(t, spare ?? new ArrayBuffer(0), bitmap);
+              clearTimeout(timer);
+              captureTimer = undefined;
+            } catch {
+              bitmap.close();
+              fallback();
+            }
+          }, fallback);
+        } catch { fallback(); }
+        return;
+      }
+      g.drawImage(video, 0, 0, W, H);
+      sendFrame(t, g.getImageData(0, 0, W, H).data.buffer as ArrayBuffer);
     });
+
+    const cancelCapture = () => {
+      if (captureTimer === undefined) return;
+      clearTimeout(captureTimer);
+      captureTimer = undefined;
+      loop.done(null);
+    };
 
     let running = true;
     let cancelScheduled: (() => void) | null = null;
     const stopRuntime = () => {
       if (!running) return;
       running = false;
+      cancelCapture();
       try { cancelScheduled?.(); } catch { /* continue cleaning up */ }
       cancelScheduled = null;
       frames.clear();
@@ -251,10 +293,12 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       if (r.type === 'draft') return;  // not requested by the runtime
       if (r.buffer) spare = r.buffer;
       if (r.type === 'error') {
+        if (r.message.startsWith('bitmap read failed')) bitmapDisabled = true;
         loop.done(null);
         notify(r.message);
         return;
       }
+      if (r.bitmapSupported) bitmapMode = true;
       loop.done(r.workerMs);
       imuOffsetMs = r.out.imu?.offsetMs ?? imuOffsetMs;
       gyroBias = r.out.imu?.gyroBias ?? gyroBias;
@@ -325,6 +369,8 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       stats: () => loop.stats(),
       reset: () => {
         if (!running) return;
+        cancelCapture();
+        pendingImu = [];
         geoWaiting.cancelAll();
         covWaiting.cancelAll();
         try { post({ type: 'reset' }); }

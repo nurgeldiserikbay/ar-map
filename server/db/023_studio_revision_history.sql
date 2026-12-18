@@ -4,7 +4,7 @@ SET LOCAL search_path=pg_catalog,ar_map,pg_temp;
 -- Owner-only current revision lineage. Metadata only; no payload or actor data.
 -- The standard candidate quota is 512 per space. Traverse at most 513 rows
 -- (one lookahead) even if an administrator raised the quota or data is cyclic.
-CREATE FUNCTION studio_revision_history(p_digest text,p_space text,p_map text)
+CREATE FUNCTION ar_map.studio_revision_history(p_digest text,p_space text,p_map text)
 RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,ar_map,pg_temp AS $$
 DECLARE h maps%ROWTYPE; result jsonb;
@@ -34,5 +34,5 @@ BEGIN
  FROM lineage l LEFT JOIN candidates c ON c.space_id=p_space AND c.map_id=p_map AND c.id=l.candidate_id;
  RETURN result;
 END $$;
-REVOKE ALL ON FUNCTION studio_revision_history(text,text,text) FROM PUBLIC,ar_map_api,ar_map_identity,ar_map_exchange,ar_map_control;
+REVOKE ALL ON FUNCTION ar_map.studio_revision_history(text,text,text) FROM PUBLIC,ar_map_api,ar_map_identity,ar_map_exchange,ar_map_control;
 COMMIT;

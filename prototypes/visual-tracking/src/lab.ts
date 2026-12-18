@@ -19,6 +19,7 @@ import { RateMeter, startImu, type ImuSource } from './sensors.ts';
 import { FREE, OBSTACLE, type RoomGeometry } from './room-geometry.ts';
 import { roomLine, summarizeRoom, type RoomSummary } from './room-summary.ts';
 import { priorFromDraft, type MapDraftV1 } from './mapping.ts';
+import { MarkerWatch, markerHintRu } from './marker-watch.ts';
 
 const VERSION = '1';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -170,12 +171,18 @@ const ctx2d = canvas.getContext('2d')!;
 let stream: MediaStream | null = null;
 let worker: Worker | null = null;
 let running = false;
-let busy = false;
+/** Frames posted to the worker and not answered yet. Two in flight: the next frame is grabbed while the worker runs. */
+let inFlight = 0;
+const MAX_IN_FLIGHT = 2;
 let seq = 0;
 let W = 320;
 let H = 240;
 let grabCtx: OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null = null;
-let spare: ArrayBuffer | null = null;
+const spares: ArrayBuffer[] = [];
+/** Main-thread time to copy one camera frame (drawImage + getImageData), ms. */
+const grabMs: number[] = [];
+let watch: MarkerWatch | null = null;
+let everPosed = false;
 let pendingImu: ImuSample[] = [];
 let imuSource: ImuSource | null = null;
 const imuRate = new RateMeter();
@@ -239,6 +246,10 @@ function resetStats(): void {
   for (const a of Object.values(stageMs)) a.length = 0;
   sentTimes.clear();
   sent = dropped = 0;
+  grabMs.length = 0;
+  spares.length = 0;
+  inFlight = 0;
+  everPosed = false;
   heapMaxMB = landmarksMax = 0;
   drift.length = loops.length = recoveries.length = relocTimes.length = marks.length = roomScans.length = scanChecks.length = 0;
   $('plan').style.display = "none";
@@ -306,6 +317,7 @@ async function start(): Promise<void> {
   post(cfg);
   running = true;
   t0 = performance.now();
+  watch = new MarkerWatch(markerId, t0);
   $('setup').style.display = 'none';
   $('cam').style.display = 'block';
   if (test.seconds) stopTimer = window.setTimeout(stop, test.seconds * 1000);
@@ -328,17 +340,19 @@ function step(tCapture: number): void {
   if (!running || !grabCtx) return;
   const now = performance.now();
   const t = tCapture > 0 && tCapture <= now + 1 ? tCapture : now;
-  if (busy) dropped++;
+  if (inFlight >= MAX_IN_FLIGHT) dropped++;
   else {
+    const tg = performance.now();
     grabCtx.drawImage(video, 0, 0, W, H);
     const img = grabCtx.getImageData(0, 0, W, H);
     let buf = img.data.buffer as ArrayBuffer;
+    const spare = spares.pop();
     if (spare && spare.byteLength === buf.byteLength) {
       new Uint8ClampedArray(spare).set(img.data);
       buf = spare;
-      spare = null;
     }
-    busy = true;
+    if (grabMs.length < 20_000) grabMs.push(+(performance.now() - tg).toFixed(1));
+    inFlight++;
     sent++;
     const imu = pendingImu;
     pendingImu = [];
@@ -402,8 +416,8 @@ function onReply(r: FromWorker): void {
     drawPlan(r.geometry);
     return;
   }
-  busy = false;
-  if (r.buffer) spare = r.buffer;
+  inFlight = Math.max(0, inFlight - 1);
+  if (r.buffer && spares.length < MAX_IN_FLIGHT) spares.push(r.buffer);
   if (r.type === 'error') return log(`ошибка: ${r.message}`);
   const now = performance.now();
   const o = r.out;
@@ -449,6 +463,8 @@ function onReply(r: FromWorker): void {
     log(`релокализация за ${((o.tMs - relocStart) / 1000).toFixed(2)} с`);
     relocStart = null;
   }
+  watch?.add(o.tMs, r.seen);
+  if (posed) everPosed = true;
   last = { out: o, K: r.K };
   draw(r.perf);
 }
@@ -476,6 +492,9 @@ function summary() {
     fps: dur > 0 ? +(samples.length / dur).toFixed(1) : null,
     dropped,
     droppedShare: sent + dropped ? +(dropped / (sent + dropped)).toFixed(3) : 0,
+    grabMsP50: pct(grabMs, 50),
+    grabMsP95: pct(grabMs, 95),
+    markers: watch?.summary() ?? null,
     workerMsP50: pct(wm, 50),
     workerMsP95: pct(wm, 95),
     latencyMsP50: pct(lat, 50),
@@ -539,7 +558,7 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
   $('hud').textContent = [
     `${test.label} · ${variant} · ${el.toFixed(0)} с${test.seconds ? ` / ${test.seconds}` : ''}`,
     `${STATE_RU[o.state] ?? o.state}${o.source ? ' · ' + o.source : ''}${o.consistency === 'conflict' ? ' · КОНФЛИКТ' : ''} · ${o.markerVisible ? 'маркер в кадре' : `без маркера ${(o.sinceMarker.ms / 1000).toFixed(0)} с, ${o.sinceMarker.pathM.toFixed(2)} м`}`,
-    `${sm.fps ?? '—'} кадр/с · обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс · задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс · пропуски ${(sm.droppedShare * 100).toFixed(0)} % · BA ${sm.localBa.impl ?? '—'} ${sm.localBa.runs ? `p95 ${sm.localBa.msP95.toFixed(1)} мс` : ''}`,
+    `${sm.fps ?? '—'} кадр/с · обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс · задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс · копия кадра p95 ${f1(sm.grabMsP95)} мс · пропуски ${(sm.droppedShare * 100).toFixed(0)} % · BA ${sm.localBa.impl ?? '—'} ${sm.localBa.runs ? `p95 ${sm.localBa.msP95.toFixed(1)} мс` : ''}`,
     `карта ${o.stats.landmarks} т. (≈${((o.stats.landmarks * 216) / 1024).toFixed(0)} КБ) · память ${sm.heapMaxMB ?? '—'} МБ${perf ? ` · уровень ${perf.level}/${PERF_LEVELS.length - 1} (${perf.avgMs?.toFixed(0) ?? '—'} из ${perf.budgetMs.toFixed(0)} мс)` : ''}`,
     `IMU ${imuSource?.info.api ?? 'выкл'} ${imuRate.hz.toFixed(0)} Гц · VIO ${o.imu.vio}${o.imu.offsetMs !== null ? ` · сдвиг ${o.imu.offsetMs.toFixed(0)} мс` : ''}`,
     `потери ${sm.losses}${sm.recoveryMs.length ? `, восстановление ${(pct(sm.recoveryMs, 50) / 1000).toFixed(2)} с (медиана)` : ''} · петли ${loops.filter((l) => l.accepted).length}/${loops.length} · дрейф: ${drift.filter((d) => d.accepted).map((d) => (d.driftM * 100).toFixed(1) + ' см').join(', ') || '—'}`,
@@ -547,10 +566,12 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
   ]
     .filter(Boolean)
     .join('\n');
-  const hint = [...test.hints].reverse().find((h) => el >= h.at);
+  // Until the first pose, say why nothing starts (no marker / another id / too small); then the test's own hints.
+  const markerHint = watch ? markerHintRu(watch.hint(o.tMs, everPosed), watch.markerId, markerCm) : null;
+  const hint = markerHint ?? [...test.hints].reverse().find((h) => el >= h.at)?.text;
   const hEl = $('hint');
   hEl.style.display = hint ? 'block' : 'none';
-  hEl.textContent = hint?.text ?? '';
+  hEl.textContent = hint ?? '';
 }
 
 const roomScans: { t: number; summary: RoomSummary }[] = [];
@@ -674,7 +695,7 @@ function stop(): void {
   stream = null;
   worker?.terminate();
   worker = null;
-  busy = false;
+  inFlight = 0;
   imuSource?.stop();
   imuSource = null;
   $('cam').style.display = 'none';
@@ -698,6 +719,12 @@ function stop(): void {
   }
 }
 let lastReport: ReturnType<typeof report> | null = null;
+
+function markerLine(m: ReturnType<typeof summary>['markers']): string {
+  if (!m || !m.detectorRuns) return 'не искалась';
+  const ids = Object.entries(m.ids).map(([id, n]) => `№${id}: ${n}`).join(', ');
+  return m.anyMarker ? `видна на ${m.configured} из ${m.detectorRuns} кадров (${ids})` : `ни одной метки за ${m.detectorRuns} кадров`;
+}
 const f1 = (x: number) => (Number.isFinite(x) ? x.toFixed(1) : '—');
 const coreLabel = (c: { ba: string | null; vision: string | null }) => `BA ${c.ba === 'wasm' ? 'C++/WASM' : c.ba ? 'TS' : '—'}, KLT/PnP/детектор ${c.vision === 'wasm' ? 'C++/WASM' : c.vision ? 'TS' : '—'}`;
 

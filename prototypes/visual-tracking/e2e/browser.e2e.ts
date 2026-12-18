@@ -108,12 +108,46 @@ describe('visual-tracking in Chromium with a fake camera', () => {
       expect(await page.isVisible('#plan')).toBe(true);
       const [download] = await Promise.all([page.waitForEvent('download'), page.click('#report')]);
       const text = await (await download.createReadStream()).toArray().then((c: unknown[]) => Buffer.concat(c as Buffer[]).toString('utf8'));
-      const rep = JSON.parse(text) as { synthetic: boolean; room: { tape: string; scans: { summary: { points: { used: number }; floorY: number | null } }[] } | null };
+      const rep = JSON.parse(text) as { synthetic: boolean; summary: { grabMsP95: number; markers: { configured: number; ids: Record<string, number> } }; room: { tape: string; scans: { summary: { points: { used: number }; floorY: number | null } }[] } | null };
       expect(rep.synthetic).toBe(false);
+      expect(rep.summary.markers.configured).toBeGreaterThan(0);
+      expect(rep.summary.grabMsP95).toBeGreaterThan(0);
       expect(rep.room?.tape).toBe('6.00 × 7.00 × 2.60');
       const scan = rep.room!.scans.at(-1)!.summary;
       expect(scan.points.used).toBeGreaterThan(20);
       expect(Math.abs(scan.floorY ?? 0)).toBeLessThan(0.05);
+      expect(errors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  }, 180_000);
+
+  it('device lab: a wrong marker id is named on screen and counted in the report', async () => {
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({
+      args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-video-capture=${Y4M}`],
+    });
+    try {
+      const page = await browser.newPage({ viewport: { width: 412, height: 860 }, acceptDownloads: true });
+      const errors: string[] = [];
+      page.on('pageerror', (e: unknown) => errors.push(String(e)));
+      page.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
+      await page.goto(url + 'lab.html');
+      await page.selectOption('#profile', 'desktop');
+      const wrongId = (MARKER_ID + 1) % 250;
+      await page.fill('#markerId', String(wrongId));
+      await page.fill('#markerCm', String(MARKER_SIZE_M * 100));
+      await page.fill('#hfov', String(FAKE.hfovDeg));
+      await page.click('#start');
+      await page.waitForFunction((id: number) => (document.getElementById('hint')?.textContent ?? '').includes(`другая метка (номер ${id})`), MARKER_ID, { timeout: 60_000 });
+      expect(await page.textContent('#hud')).toMatch(/ожидание маркера/);
+      const [download] = await Promise.all([page.waitForEvent('download'), page.click('#report')]);
+      const text = await (await download.createReadStream()).toArray().then((c: unknown[]) => Buffer.concat(c as Buffer[]).toString('utf8'));
+      const rep = JSON.parse(text) as { summary: { coverage: number; markers: { detectorRuns: number; anyMarker: number; configured: number; ids: Record<string, number> } } };
+      expect(rep.summary.coverage).toBe(0);
+      expect(rep.summary.markers.configured).toBe(0);
+      expect(rep.summary.markers.anyMarker).toBeGreaterThan(0);
+      expect(rep.summary.markers.ids[String(MARKER_ID)]).toBeGreaterThan(0);
       expect(errors).toEqual([]);
     } finally {
       await browser.close();

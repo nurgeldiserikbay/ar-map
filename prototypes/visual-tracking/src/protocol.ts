@@ -104,6 +104,8 @@ export interface FrameReply {
   intrinsics: 'fixed' | 'estimated' | 'prior' | 'calibrating';
   detectorRan: boolean;
   detectMs: number;
+  /** Markers the detector decoded on this frame (any id; null when it did not run). */
+  seen: { id: number; sidePx: number }[] | null;
   workerMs: number;
   /** Adaptive performance state (null when off). */
   perf: { level: number; avgMs: number | null; budgetMs: number; changes: number } | null;
@@ -351,6 +353,7 @@ export class WorkerCore {
       intrinsics: K ? this.Ksource : 'calibrating',
       detectorRan: runDet,
       detectMs,
+      seen: markers ? markers.map((d) => ({ id: d.id, sidePx: +meanSidePx(d.corners).toFixed(1) })) : null,
       workerMs,
       perf: this.adaptive ? { level: this.adaptive.level, avgMs: this.adaptive.averageMs, budgetMs: this.adaptive.budgetMs, changes: this.adaptive.changes } : null,
       ba: { impl: this.baImpl(), runs: this.tracker.baStats.runs, ms: this.tracker.baStats.runs > baRuns0 ? this.tracker.baStats.msList[this.tracker.baStats.msList.length - 1]! : null },

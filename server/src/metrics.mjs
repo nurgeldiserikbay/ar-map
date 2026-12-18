@@ -1,6 +1,6 @@
 import {createServer} from 'node:http';
 import {performance,monitorEventLoopDelay} from 'node:perf_hooks';
-const routes=['health','session','spaces','maps','members','drafts','head','review','publish','rollback','anchors','changes','stream','merges','exchange','other'];
+const routes=['health','session','spaces','maps','members','drafts','head','review','publish','rollback','anchors','changes','stream','merges','exchange','studio_tasks','studio_assignments','studio_workers','studio_capture','studio_review_queue','studio_review_payload','studio_review_quality','other'];
 const methods=['GET','POST','PUT','PATCH','DELETE','other'];
 const outcomes=['2xx','3xx','4xx','5xx','aborted','other'];
 const terminal=['ACCESS_DENIED','RATE_LIMITED','UNAVAILABLE','INTEGRITY','REQUEST','NOT_FOUND','other'];
@@ -14,6 +14,20 @@ function classify(url){
  if(/^\/v1\/spaces(?:\/[A-Za-z0-9_-]{1,80})?$/.test(url))return 'spaces';
  const m=/^\/v1\/spaces\/[A-Za-z0-9_-]{1,80}\/(maps|members)(?:\/[A-Za-z0-9_-]{1,80})?$/.exec(url);
  if(m)return m[1];
+ // Match the Studio HTTP route shapes, including the bounded worker cursor.
+ // All identifiers and query values are discarded; never emit them as labels.
+ const studio=/^\/v1\/spaces\/[A-Za-z0-9_-]{1,80}\/maps\/[A-Za-z0-9_-]{1,80}\/studio\/([^#]*)$/.exec(url);
+ if(studio){
+  const tail=studio[1];
+  if(/^tasks\/[A-Za-z0-9_-]{1,80}\/capture$/.test(tail))return 'studio_capture';
+  if(/^tasks(?:\/[A-Za-z0-9_-]{1,80})?$/.test(tail))return 'studio_tasks';
+  if(tail==='assignments')return 'studio_assignments';
+  if(/^workers(?:\?after=[A-Za-z0-9_-]{1,80})?$/.test(tail))return 'studio_workers';
+  if(tail==='review-queue')return 'studio_review_queue';
+  if(/^review-queue\/[A-Za-z0-9_-]{1,80}\/payload$/.test(tail))return 'studio_review_payload';
+  if(/^review-queue\/[A-Za-z0-9_-]{1,80}\/quality$/.test(tail))return 'studio_review_quality';
+  return 'other';
+ }
  const r=/^\/v1\/spaces\/[A-Za-z0-9_-]{1,80}\/maps\/[A-Za-z0-9_-]{1,80}\/(drafts|head|review|publish|rollback|anchors|changes|stream|merges)(?:\/[A-Za-z0-9_-]{1,80})?(?:\?[^#]{0,256})?$/.exec(url);
  return r?r[1]:'other';
 }
@@ -32,7 +46,7 @@ export function createMetrics({service,now=()=>performance.now()}={}){
  }
  return Object.freeze({
   request(req,res){
-   const route=classify(req.url),method=bounded(req.method,methods),key=route+':'+method,t=now();
+   const route=bounded(classify(req.url),routes),method=bounded(req.method,methods),key=route+':'+method,t=now();
    let h=http.get(key);if(!h){h={route,method,count:0,sum:0,buckets:limits.map(()=>0),outcomes:Object.fromEntries(outcomes.map(k=>[k,0]))};http.set(key,h)}
    active++;let done=false;
    const finish=()=>{

@@ -67,6 +67,9 @@ if (pose && (session.state === 'tracking' || session.state === 'limited')) {
 - `buildNavGrid(g, { agentRadiusM })`, `findPath(nav, from, to)` — путь персонажа по свободному полу;
 - `tracking.scanCoverage()` — какую часть комнаты карта уже видела и подсказка «пройдите туда»;
 - `roomChanges(before, after)` — что в комнате передвинули между визитами.
+- `arrangeRoom(g, items, { keepReachable, hints })` — расставить предметы игрока в настоящей комнате (у стен, в углы, не перекрывая проход); подсказки стиля может дать ИИ-модель (`arrangePrompt` → модель игры → `parseArrangeHints`).
+
+**Готовый пример — игра «Светлячки»** (`prototypes/visual-tracking/src/room-game.ts`, играется в `demo.html` без телефона): питомец бегает по пути `findPath` вокруг настоящей мебели и расставленных предметов (их следы на полу становятся препятствиями), светлячки висят вне мебели (проверка по `roomColliders`), всё виртуальное прячется за комнатой, робот-пылесос гонится за питомцем по той же сетке. Правила без движка, их можно взять как образец, как связать функции комнаты в одну игру.
 
 ### Свет, тени, рука
 
@@ -92,7 +95,7 @@ if (pose && (session.state === 'tracking' || session.state === 'limited')) {
 
 **С чего начать в Unity-игре** (PetFriend; AR Dragons, если она на Unity; следующие игры): скопировать [`MinimalArGame.cs`](../../examples/unity-sample/Assets/ArMapSample/MinimalArGame.cs). Это один компонент на пустом объекте. На телефоне с ARCore он запускает `ArMapArCoreMarkerSession`, без ARCore — `ArMapNativeCamera`. Игра кладёт свои объекты под `Content` в координатах карты, например кубик на метке: `localPosition = (0, 0.05, 0)`. При потере трекинга объекты скрыты. Настройки сборки (ARCore «Optional», IL2CPP ARM64, Input System) — как в `Editor/PhoneTestBuild.cs`.
 
-Тестовое приложение с обоими режимами и всеми замерами — `examples/unity-sample/Assets/ArMapSample/PhoneTest.cs`. В режиме «Сравнить с ARCore» зелёный кубик ставит `ArMapArCoreMarkerSession`, тот же путь, что у игры. Нативная библиотека есть только для Android arm64: в редакторе `ArMapNativeCamera.Available` = false, это нормально.
+Тестовое приложение с обоими режимами и всеми замерами — `examples/unity-sample/Assets/ArMapSample/PhoneTest.cs`. В нём же кнопки «Расставить предметы» (`ArMapRoomObjects.Arrange` / `PlaceArranged`) и «Игра: светлячки» (`FireflyGame.cs` + `PhoneTest.Game.cs`: касание пола → путь `RoomNavGrid`, скрытие за комнатой через `Physics.Linecast` по коллайдерам `BuildColliders`). В режиме «Сравнить с ARCore» зелёный кубик ставит `ArMapArCoreMarkerSession`, тот же путь, что у игры. Нативная библиотека есть только для Android arm64: в редакторе `ArMapNativeCamera.Available` = false, это нормально.
 
 ## 5. Сервер: общие якоря и доступ
 

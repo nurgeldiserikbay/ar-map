@@ -11,6 +11,11 @@
  * Right: the room seen from above as AR Map knows it (walls, furniture,
  * free floor), the camera's path, and a walking route to the gift.
  *
+ * «Расставить предметы»: the player's items (a sample set) are arranged in the
+ * room AR Map found (room-arrange), optionally with a style given as an AI
+ * model's answer would be (fixed sample answers: the page calls no model), and
+ * drawn in the picture (hidden by the real room) and on the plan.
+ *
  * SYNTHETIC only: nothing here proves anything on a phone.
  */
 import { MarkerDetector } from '../../marker-core/src/detector.ts';
@@ -23,6 +28,7 @@ import { boxCorners, floorShadow, shadowSettings } from './light-shadow.ts';
 import { refineMarkerCorners } from './marker.ts';
 import { buildRoomGeometry, type RoomGeometry } from './room-geometry.ts';
 import { buildNavGrid, findPath, type NavPath } from './room-nav.ts';
+import { arrangeRoom, type ArrangeHint, type ArrangeItem, type ArrangePlacement, type ArrangeResult } from './room-arrange.ts';
 import { VisualTracker, type MarkerInput } from './tracker.ts';
 import { floorMarker, grayToRgba, movingBox, renderGray, room } from '../sim/scene.ts';
 import { MARKER_ID, MARKER_SIZE_M, scenario } from '../sim/scenarios.ts';
@@ -70,6 +76,64 @@ let trail: [number, number][] = [];
 let errs: number[] = [];
 let running = false;
 let seed = 1;
+let arranged: ArrangeResult | null = null;
+let last: { img: Uint8ClampedArray; T: Rt | null; gt: Rt } | null = null;
+let lastStatus = '';
+
+// ---------------------------------------------------------------- arranging the player's items
+
+/** A sample of what a player owns: sizes width × height × depth, m; front = local +z. */
+const ITEMS: (ArrangeItem & { name: string; color: [number, number, number] })[] = [
+  { id: 'wardrobe', name: 'шкаф', size: [1.0, 1.9, 0.55], kind: 'wall', frontClearM: 0.6, color: [146, 102, 60] },
+  { id: 'shelf', name: 'полка', size: [0.8, 1.6, 0.3], kind: 'wall', color: [180, 140, 90] },
+  { id: 'armchair', name: 'кресло', size: [0.8, 0.85, 0.8], kind: 'floor', color: [59, 130, 246] },
+  { id: 'plant', name: 'растение', size: [0.4, 1.1, 0.4], kind: 'corner', color: [34, 197, 94] },
+  { id: 'lamp', name: 'торшер', size: [0.35, 1.5, 0.35], kind: 'corner', color: [250, 204, 21] },
+  { id: 'petbed', name: 'лежанка', size: [0.7, 0.25, 0.55], kind: 'floor', color: [168, 85, 247] },
+];
+
+/** Styles as an AI model would answer arrangePrompt (fixed samples: no model is called here). */
+const STYLES: Record<string, ArrangeHint[]> = {
+  none: [],
+  cosy: [
+    { id: 'armchair', near: 'lamp' },
+    { id: 'lamp', order: 0 },
+    { id: 'petbed', near: 'armchair' },
+  ],
+  minimal: [
+    { id: 'shelf', skip: true },
+    { id: 'lamp', skip: true },
+    { id: 'plant', kind: 'wall' },
+  ],
+};
+
+function arrange(): void {
+  if (!geometry) {
+    arranged = null;
+    return;
+  }
+  const style = ($('style') as HTMLSelectElement).value;
+  // The gift is virtual content already in the room: items keep off it. The marker spot and the gift stay reachable.
+  const withGift: RoomGeometry = { ...geometry, obstacles: [...geometry.obstacles, { min: GIFT_MIN, max: GIFT_MAX, points: 0 }] };
+  arranged = arrangeRoom(withGift, ITEMS, { hints: STYLES[style] ?? [], keepReachable: [[0, 0], [(GIFT_MIN[0] + GIFT_MAX[0]) / 2, GIFT_MAX[2] + 0.35]] });
+}
+
+const itemOf = (p: ArrangePlacement) => ITEMS.find((i) => i.id === p.id)!;
+
+/** Ray against an arranged item (a box turned about +Y). */
+function rayItem(o: Vec3, d: Vec3, p: ArrangePlacement): Hit | null {
+  const it = itemOf(p);
+  const c = Math.cos(p.yawRad);
+  const sn = Math.sin(p.yawRad);
+  // Local x = (c, 0, −s), local z = (s, 0, c).
+  const rel: Vec3 = [o[0] - p.position[0], o[1] - p.position[1], o[2] - p.position[2]];
+  const lo: Vec3 = [rel[0] * c - rel[2] * sn, rel[1], rel[0] * sn + rel[2] * c];
+  const ld: Vec3 = [d[0] * c - d[2] * sn, d[1], d[0] * sn + d[2] * c];
+  const h = rayBox(lo, ld, [-it.size[0] / 2, 0, -it.size[2] / 2], [it.size[0] / 2, it.size[1], it.size[2] / 2]);
+  if (!h) return null;
+  // Normal back to the map frame.
+  return { t: h.t, n: [h.n[0] * c + h.n[2] * sn, h.n[1], -h.n[0] * sn + h.n[2] * c] };
+}
 
 function reset(): void {
   tracker = new VisualTracker({ markerId: MARKER_ID, markerSizeM: MARKER_SIZE_M, seed });
@@ -81,6 +145,7 @@ function reset(): void {
   geometry = null;
   geomAtFrame = -100;
   path = null;
+  arranged = null;
   trail = [];
   errs = [];
 }
@@ -196,18 +261,20 @@ function step(): void {
     const me = trail[trail.length - 1];
     path = nav && me ? findPath(nav, me, [(GIFT_MIN[0] + GIFT_MAX[0]) / 2, GIFT_MAX[2] + 0.35], 0.6) : null;
   }
+  last = { img, T, gt };
   drawCamera(img, T);
   drawPlan(gt);
   const st = tracker.trackingState;
   const e = light.estimate();
   const ss = shadowSettings(e);
   const err = errs.length ? errs[errs.length - 1]! * 100 : NaN;
-  statusEl.textContent =
+  lastStatus =
     `Время ${t.toFixed(1)} с · трекинг: ${st === 'tracking' ? 'есть' : st === 'limited' ? 'по обстановке' : 'потерян'}` +
     (T ? ` · ошибка позиции ${err.toFixed(1)} см (по правде симуляции)` : '') +
     `\nТочек карты ${tracker.mapPoints().length} · стен ${geometry?.walls.length ?? 0} · мебели ${geometry?.obstacles.length ?? 0}` +
     ` · свет ${(e.intensity * 100).toFixed(0)} %, тень ${ss.directional ? 'от источника' : 'мягкая, вниз'}` +
     (path ? ` · путь до подарка ${path.lengthM.toFixed(1)} м` : '');
+  statusEl.textContent = lastStatus + arrangedText();
   frame++;
 }
 
@@ -235,7 +302,21 @@ function drawCamera(img: Uint8ClampedArray, T: Rt | null): void {
         const gift = rayBox(o, d, GIFT_MIN, GIFT_MAX);
         const real = roomHit(geometry, o, d);
         let r = -1, g = 0, b = 0, a = 0;
-        if (gift && gift.t < real) {
+        let item: Hit | null = null;
+        let itemColor: [number, number, number] = [0, 0, 0];
+        for (const p of arranged?.placed ?? []) {
+          const h = rayItem(o, d, p);
+          if (h && (!item || h.t < item.t)) (item = h), (itemColor = itemOf(p).color);
+        }
+        if (item && item.t < real && (!gift || item.t < gift.t)) {
+          const amb = shEvaluate(irr, item.n);
+          const sun = ss.directional ? Math.max(0, -(item.n[0] * ss.shineDir[0] + item.n[1] * ss.shineDir[1] + item.n[2] * ss.shineDir[2])) * 0.6 : 0;
+          const k = Math.min(1.6, ((amb[0] + amb[1] + amb[2]) / (3 * Math.PI)) * 1.4 + sun) * (item.n[1] > 0.5 ? 1.1 : 0.9);
+          r = Math.max(1, itemColor[0] * k);
+          g = itemColor[1] * k;
+          b = itemColor[2] * k;
+          a = 1;
+        } else if (gift && gift.t < real) {
           // Lit: environment SH (diffuse) + the main light when there is one.
           const amb = shEvaluate(irr, gift.n);
           const sun = ss.directional ? Math.max(0, -(gift.n[0] * ss.shineDir[0] + gift.n[1] * ss.shineDir[1] + gift.n[2] * ss.shineDir[2])) * 0.6 : 0;
@@ -336,6 +417,25 @@ function drawPlan(gt: Rt): void {
   // Gift.
   pctx.fillStyle = '#dc2626';
   pctx.fillRect(X(GIFT_MIN[0]), Z(GIFT_MIN[2]), (GIFT_MAX[0] - GIFT_MIN[0]) * s, (GIFT_MAX[2] - GIFT_MIN[2]) * s);
+  // Arranged items: footprint, front edge brighter, short name.
+  pctx.font = '11px system-ui';
+  for (const p of arranged?.placed ?? []) {
+    const it = itemOf(p);
+    const f = p.footprint;
+    pctx.fillStyle = `rgba(${it.color.join(',')},0.75)`;
+    pctx.beginPath();
+    f.forEach((q, i) => (i ? pctx.lineTo(X(q[0]), Z(q[1])) : pctx.moveTo(X(q[0]), Z(q[1]))));
+    pctx.closePath();
+    pctx.fill();
+    pctx.strokeStyle = '#fff';
+    pctx.lineWidth = 2;
+    pctx.beginPath();
+    pctx.moveTo(X(f[2]![0]), Z(f[2]![1]));
+    pctx.lineTo(X(f[3]![0]), Z(f[3]![1]));
+    pctx.stroke();
+    pctx.fillStyle = '#fff';
+    pctx.fillText(it.name, X(p.position[0]) - 14, Z(p.position[2]) + 4);
+  }
   // Route.
   if (path) {
     pctx.strokeStyle = '#facc15';
@@ -364,6 +464,15 @@ function drawPlan(gt: Rt): void {
   }
 }
 
+function arrangedText(): string {
+  if (!arranged) return '';
+  const name = (id: string) => ITEMS.find((i) => i.id === id)?.name ?? id;
+  const why = { 'no-floor': 'нет карты пола', 'no-space': 'нет места', walkway: 'перекрыл бы проход', skipped: 'не по стилю' } as const;
+  const placed = arranged.placed.map((p) => name(p.id)).join(', ') || 'ничего';
+  const left = arranged.skipped.map((q) => `${name(q.id)} (${why[q.reason]})`).join(', ');
+  return `\nРасставлено: ${placed}` + (left ? ` · не поставлены: ${left}` : '') + ` · свободного для прохода пола ${arranged.walkableM2.after.toFixed(1)} из ${arranged.walkableM2.before.toFixed(1)} м²`;
+}
+
 function loop(): void {
   if (!running) return;
   const t0 = performance.now();
@@ -387,6 +496,19 @@ $('restart').addEventListener('click', () => {
     ($('run') as HTMLButtonElement).textContent = 'Пауза';
     loop();
   }
+});
+$('arrange').addEventListener('click', () => {
+  arrange();
+  if (!running && last) {
+    // Paused or finished: redraw the last picture with the items.
+    drawCamera(last.img, last.T);
+    drawPlan(last.gt);
+    statusEl.textContent = lastStatus + arrangedText();
+  }
+  ($('arrange') as HTMLButtonElement).textContent = 'Расставить заново';
+});
+$('style').addEventListener('change', () => {
+  if (arranged) $('arrange').click();
 });
 reset();
 step();

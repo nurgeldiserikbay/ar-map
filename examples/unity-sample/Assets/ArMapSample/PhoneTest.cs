@@ -38,6 +38,11 @@ namespace ArMapSample
     /// (or armap-arcore-street-*.arfr with ARCore's poses) and the GPS/compass log beside it (*.geo.jsonl), up to
     /// <see cref="StreetRecordingMb"/> MB, for tuning the outdoor tracking on a computer. Both stay on the phone unless
     /// the user shares them («Поделиться записью»): they show the street and where the user walked.
+    ///
+    /// «Расставить предметы» (room arrangement, room-arrange-v0): a sample set of the player's items (wardrobe, shelf,
+    /// armchair, plant, lamp, pet bed) is arranged in the room the tracker has found so far (<see cref="RoomArrange"/>:
+    /// on the floor, off walls and real furniture, the way from the marker to the phone kept free) and shown as
+    /// coloured boxes in the 3D view. Press again after walking more: a fuller room gives a better arrangement.
     /// </summary>
     public sealed class PhoneTest : MonoBehaviour
     {
@@ -49,6 +54,8 @@ namespace ArMapSample
         private ArMapNativeRoom _room;
         private Camera _view;
         private string _status = "Запуск…";
+        private readonly List<GameObject> _decor = new List<GameObject>();
+        private string _decorText = "";
         private float _fps;
         private int _frames;
         private float _fpsT;
@@ -569,6 +576,76 @@ namespace ArMapSample
             _world.gameObject.SetActive(false);
         }
 
+        // ---- Room arrangement («Расставить предметы») ----------------------------------------------------------------
+
+        /// <summary>A sample of what a player owns: width, height, depth (m), where it goes, free space in front, colour.</summary>
+        private static readonly (string Id, string Name, float W, float H, float D, RoomArrange.Kind Kind, float Clear, Color Color)[] DecorItems =
+        {
+            ("wardrobe", "шкаф", 1.0f, 1.9f, 0.55f, RoomArrange.Kind.Wall, 0.6f, new Color(0.57f, 0.4f, 0.24f)),
+            ("shelf", "полка", 0.8f, 1.6f, 0.3f, RoomArrange.Kind.Wall, 0f, new Color(0.7f, 0.55f, 0.35f)),
+            ("armchair", "кресло", 0.8f, 0.85f, 0.8f, RoomArrange.Kind.Floor, 0f, new Color(0.23f, 0.51f, 0.96f)),
+            ("plant", "растение", 0.4f, 1.1f, 0.4f, RoomArrange.Kind.Corner, 0f, new Color(0.13f, 0.77f, 0.37f)),
+            ("lamp", "торшер", 0.35f, 1.5f, 0.35f, RoomArrange.Kind.Corner, 0f, new Color(0.98f, 0.8f, 0.08f)),
+            ("petbed", "лежанка", 0.7f, 0.25f, 0.55f, RoomArrange.Kind.Floor, 0f, new Color(0.66f, 0.33f, 0.97f)),
+        };
+
+        private RoomGeometry CurrentRoom() =>
+            _arMode ? (_arRoom != null && _arRoom.Room != null ? _arRoom.Room.Room : null) : (_room != null ? _room.Room : null);
+
+        private void ClearDecor()
+        {
+            foreach (var go in _decor) if (go != null) Destroy(go);
+            _decor.Clear();
+            _decorText = "";
+        }
+
+        private void ArrangeDecor()
+        {
+            ClearDecor();
+            var g = CurrentRoom();
+            if (g == null || g.Grid == null) { _decorText = "Расстановка: комнаты ещё нет, походите с камерой по комнате"; return; }
+            var items = new List<RoomArrange.Item>();
+            foreach (var d in DecorItems)
+                items.Add(new RoomArrange.Item { Id = d.Id, Width = d.W, Height = d.H, Depth = d.D, Kind = d.Kind, FrontClearM = d.Clear });
+            // Keep the way from the marker to where the phone is now free (map frame, Unity axes).
+            var cam = Camera.main != null ? Camera.main : _view;
+            var me = _world.InverseTransformPoint(cam.transform.position);
+            var r = ArMapRoomObjects.Arrange(g, items, null, new[] { Vector3.zero, new Vector3(me.x, 0, me.z) });
+            _decor.AddRange(ArMapRoomObjects.PlaceArranged(_world, r, MakeDecor));
+            string Name(string id) { foreach (var d in DecorItems) if (d.Id == id) return d.Name; return id; }
+            var s = new StringBuilder("Расставлено: ");
+            s.Append(r.Placed.Count == 0 ? "ничего" : string.Join(", ", r.Placed.ConvertAll(p => Name(p.Id))));
+            if (r.Skipped.Count > 0)
+            {
+                s.Append("; не поместилось: ");
+                s.Append(string.Join(", ", r.Skipped.ConvertAll(q => Name(q.Id) + (q.Reason == RoomArrange.SkipReason.Walkway ? " (перекрыло бы проход)" : " (нет места)"))));
+            }
+            s.AppendFormat("; пола для прохода {0:F1} из {1:F1} м²", r.WalkableAfterM2, r.WalkableBeforeM2);
+            _decorText = s.ToString();
+        }
+
+        /// <summary>A coloured box for an item: pivot at the bottom centre, front = +Z (a darker strip marks the front).</summary>
+        private static GameObject MakeDecor(string id)
+        {
+            foreach (var d in DecorItems)
+            {
+                if (d.Id != id) continue;
+                var root = new GameObject("decor-" + id);
+                var box = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                box.transform.SetParent(root.transform, false);
+                box.transform.localScale = new Vector3(d.W, d.H, d.D);
+                box.transform.localPosition = new Vector3(0, d.H / 2, 0);
+                Paint(box, d.Color);
+                var front = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                front.transform.SetParent(root.transform, false);
+                front.transform.localScale = new Vector3(d.W * 0.9f, 0.04f, 0.01f);
+                front.transform.localPosition = new Vector3(0, d.H * 0.8f, d.D / 2 + 0.005f);
+                Paint(front, Color.white);
+                return root;
+            }
+            return null;
+        }
+
         /// <summary>Room capture row: start / save, and find yourself in the last saved map.</summary>
         private void CaptureButtons(float u, float y, float bh)
         {
@@ -577,6 +654,9 @@ namespace ArMapSample
             if (!_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Съёмка комнаты", _button)) StartCapture();
             if (_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Сохранить карту", _button)) SaveCapture();
             if (NativeTracker.SupportsPriorMap && GUI.Button(new Rect(2 * u + hw, y3, hw, bh), "Найти себя по карте", _button)) FindInSavedMap();
+            float y4 = y - 4 * (bh + u);
+            if (GUI.Button(new Rect(u, y4, Screen.width - 2 * u, bh), _decor.Count > 0 ? "Расставить заново" : "Расставить предметы", _button)) ArrangeDecor();
+            if (_decorText.Length > 0) GUI.Label(new Rect(u, y4 - u * 7, Screen.width - 2 * u, u * 6.5f), _decorText, _text);
         }
 
         private void OnGUI()
@@ -614,6 +694,7 @@ namespace ArMapSample
                 if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _arRef != null)
                 {
                     ResetArCore();
+                    ClearDecor();
                     _capturing = false;
                     _priorMode = false;
                 }
@@ -631,7 +712,7 @@ namespace ArMapSample
                 _gyro = !_gyro;
                 StartTracking(_gyro);  // the gyroscope is set up when the tracker is made
             }
-            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); _advisor.Reset(); _capturing = false; _priorMode = false; }
+            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); ClearDecor(); _advisor.Reset(); _capturing = false; _priorMode = false; }
             CaptureButtons(u, y, bh);
             float half = (Screen.width - 3 * u) / 2;
             bool arButton = HasArLoader() && !_arStarting;

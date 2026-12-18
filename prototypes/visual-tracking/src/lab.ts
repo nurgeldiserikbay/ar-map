@@ -204,7 +204,18 @@ let visionImpl: 'ts' | 'wasm' | null = null;
 const baMs: number[] = [];
 /** Tracker stage times per frame (FrameOutput.timings), for the before/after comparison. */
 const stageMs = { klt: [] as number[], pose: [] as number[], map: [] as number[], total: [] as number[] };
-let markerCm = 17;
+let markerCm = 15;
+/** IMU API used in the last test (kept for the report: imuSource is cleared on stop). */
+let imuApi = 'off';
+// The printable marker (armap-marker-id0-15cm.pdf) is id 0, 15 cm; the last values typed on this phone are kept.
+const MARKER_STORE = 'armap-lab-marker';
+try {
+  const m = JSON.parse(localStorage.getItem(MARKER_STORE) ?? 'null') as { id?: number; cm?: number } | null;
+  if (m && typeof m.id === 'number') ($('markerId') as HTMLInputElement).value = String(m.id);
+  if (m && typeof m.cm === 'number') ($('markerCm') as HTMLInputElement).value = String(m.cm);
+} catch {
+  /* no storage */
+}
 let t0 = 0;
 let stopTimer: number | null = null;
 let checkpointTimer: number | null = null;
@@ -266,6 +277,11 @@ async function start(): Promise<void> {
   const markerId = parseInt($<HTMLInputElement>('markerId').value, 10);
   markerCm = parseFloat($<HTMLInputElement>('markerCm').value);
   if (!(markerId >= 0 && markerId < 250) || !(markerCm > 2 && markerCm < 200)) return log('проверьте номер и размер маркера');
+  try {
+    localStorage.setItem(MARKER_STORE, JSON.stringify({ id: markerId, cm: markerCm }));
+  } catch {
+    /* no storage */
+  }
   profile = profileById(profileSel.value);
   test = TESTS.find((t) => t.id === testSel.value)!;
   variant = $<HTMLSelectElement>('variant').value;
@@ -275,12 +291,14 @@ async function start(): Promise<void> {
   resetStats();
   const useImu = variant !== 'before';
   pendingImu = [];
+  imuApi = 'off';
   if (useImu) {
     imuSource = await startImu((x) => {
       pendingImu.push(x);
       if (pendingImu.length > 600) pendingImu.shift();
       imuRate.add(x.tMs);
     }, profile.imuHz);
+    imuApi = imuSource.info.api;
     log(`IMU: ${imuSource.info.api}${imuSource.info.notes.length ? ' (' + imuSource.info.notes.join('; ') + ')' : ''}`);
   }
   try {
@@ -584,7 +602,7 @@ function summary() {
     trackerStagesMs: Object.fromEntries(Object.entries(stageMs).map(([k, v]) => [k, { p50: pct(v, 50), p95: pct(v, 95) }])),
     localBa: { impl: baImpl, requested: coreChoice === 'ts' ? 'ts' : 'wasm', runs: baMs.length, msP50: pct(baMs, 50), msP95: pct(baMs, 95), msMax: baMs.length ? Math.max(...baMs) : null },
     perfLevels: [...new Set(samples.map((s) => s.level).filter((x) => x !== null))],
-    imu: last ? { ...last.out.imu, api: imuSource?.info.api ?? 'off', measuredHz: +imuRate.hz.toFixed(0) } : null,
+    imu: last ? { ...last.out.imu, api: imuSource?.info.api ?? imuApi, measuredHz: +imuRate.hz.toFixed(0) } : null,
   };
 }
 

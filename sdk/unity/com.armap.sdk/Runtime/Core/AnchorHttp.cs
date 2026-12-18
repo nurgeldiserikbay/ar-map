@@ -172,6 +172,11 @@ namespace ArMap.Sdk
         /// <summary>Per-anchor edit version (anchor-lifecycle-v1): positive decimal string, int64.</summary>
         public static bool Version(string s) => Decimal(s, out var v) && v >= 1;
 
+        /// <summary>Successful PATCH/DELETE must advance exactly one version; never convert to double or overflow.</summary>
+        public static bool IsNextVersion(string submitted, string received) =>
+            Decimal(submitted, out var before) && before >= 1 && before < long.MaxValue &&
+            Decimal(received, out var after) && after == before + 1;
+
         public static bool Vec(Dictionary<string, object> d, string k, int n, double max, out double[] r)
         {
             r = null;

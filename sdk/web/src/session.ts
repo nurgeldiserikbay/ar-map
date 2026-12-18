@@ -138,7 +138,17 @@ type PoseHandler = (p: PoseEstimate) => void;
 type StateHandler = (s: TrackingState) => void;
 
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
-const VERSION = /^[1-9][0-9]{0,18}$/;
+const VERSION = /^[1-9][0-9]{0,18}(?![\s\S])/;
+const MAX_ANCHOR_VERSION = 9223372036854775807n;
+
+// anchor-lifecycle-v1: positive signed int64 decimal strings, never Number.
+// The exact successor check also protects sessions using a custom transport.
+function validAnchorVersion(value: unknown): value is string {
+  return typeof value === 'string' && VERSION.test(value) && BigInt(value) <= MAX_ANCHOR_VERSION;
+}
+function isNextAnchorVersion(submitted: string, received: unknown): boolean {
+  return validAnchorVersion(submitted) && validAnchorVersion(received) && BigInt(received) === BigInt(submitted) + 1n;
+}
 const SYNC_STATUS: ReadonlySet<string> = new Set<AnchorSyncStatus>(['idle', 'syncing', 'ready', 'stale', 'reset', 'unauthorized', 'closed']);
 const CODES: ReadonlySet<string> = new Set<SDKErrorCode>([
   'UNSUPPORTED', 'PERMISSION_DENIED', 'TRACKING_LOST', 'REVISION_MISMATCH', 'CONFLICT', 'UNAUTHORIZED', 'RATE_LIMITED', 'NETWORK', 'INVALID_ARGUMENT', 'NOT_FOUND', 'CANCELLED', 'INTERNAL',
@@ -449,11 +459,14 @@ export class MarkerSpatialSession implements SpatialSession {
   async updateAnchor(id: string, input: AnchorUpdate, signal?: AbortSignal): Promise<AnchorRecord> {
     const tr = this.requireAnchors('updateAnchor');
     if (!tr.update) throw new ArMapSdkError('UNSUPPORTED', 'updateAnchor: the anchor transport has no update');
-    if (typeof id !== 'string' || !ID.test(id) || !input || typeof input.anchorVersion !== 'string' || !VERSION.test(input.anchorVersion) || !isRigid({ t: input.t, q: input.q }))
+    if (typeof id !== 'string' || !ID.test(id) || !input || !validAnchorVersion(input.anchorVersion) || !isRigid({ t: input.t, q: input.q }))
       throw new ArMapSdkError('INVALID_ARGUMENT', 'updateAnchor: anchor id, anchorVersion and a rigid T_map_from_anchor are required');
     const update = tr.update.bind(tr);
-    const r = await this.call((s) => update({ anchorId: id, anchorVersion: input.anchorVersion, t: [...input.t], q: [...input.q] }, s), signal);
-    if (r.anchorId !== id || r.deleted !== false || !VERSION.test(r.anchorVersion)) throw new ArMapSdkError('INTERNAL', 'malformed update receipt');
+    const submittedVersion = input.anchorVersion;
+    const t: [number, number, number] = [...input.t];
+    const q: [number, number, number, number] = [...input.q];
+    const r = await this.call((s) => update({ anchorId: id, anchorVersion: submittedVersion, t, q }, s), signal);
+    if (!r || r.anchorId !== id || r.deleted !== false || !isNextAnchorVersion(submittedVersion, r.anchorVersion)) throw new ArMapSdkError('INTERNAL', 'malformed update receipt');
     this.requestAnchorSync();
     return this.resolveAnchor(id, signal);
   }
@@ -462,11 +475,11 @@ export class MarkerSpatialSession implements SpatialSession {
   async deleteAnchor(id: string, anchorVersion: string, signal?: AbortSignal): Promise<AnchorDeleteReceipt> {
     const tr = this.requireAnchors('deleteAnchor');
     if (!tr.remove) throw new ArMapSdkError('UNSUPPORTED', 'deleteAnchor: the anchor transport has no remove');
-    if (typeof id !== 'string' || !ID.test(id) || typeof anchorVersion !== 'string' || !VERSION.test(anchorVersion))
+    if (typeof id !== 'string' || !ID.test(id) || !validAnchorVersion(anchorVersion))
       throw new ArMapSdkError('INVALID_ARGUMENT', 'deleteAnchor: anchor id and anchorVersion are required');
     const remove = tr.remove.bind(tr);
     const r = await this.call((s) => remove({ anchorId: id, anchorVersion }, s), signal);
-    if (r.anchorId !== id || r.deleted !== true || !VERSION.test(r.anchorVersion)) throw new ArMapSdkError('INTERNAL', 'malformed delete receipt');
+    if (!r || r.anchorId !== id || r.deleted !== true || !isNextAnchorVersion(anchorVersion, r.anchorVersion)) throw new ArMapSdkError('INTERNAL', 'malformed delete receipt');
     this.requestAnchorSync();
     return { anchorId: id, anchorVersion: r.anchorVersion };
   }

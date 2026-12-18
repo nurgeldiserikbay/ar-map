@@ -311,8 +311,10 @@ namespace ArMap.Sdk
             var tr = RequireEdits("UpdateAnchor");
             if (!Ids.Valid(id) || input == null || !AnchorWire.Version(input.AnchorVersion) || !input.Pose.IsRigid)
                 throw new SdkException(SdkErrorCode.InvalidArgument, "UpdateAnchor: anchor id, AnchorVersion and a rigid T_map_from_anchor are required");
-            var r = await Call(c => tr.UpdateAsync(id, input.AnchorVersion, input.Pose, c), ct).ConfigureAwait(false);
-            if (r.AnchorId != id || r.Deleted || !AnchorWire.Version(r.AnchorVersion)) throw new SdkException(SdkErrorCode.Internal, "malformed update receipt");
+            string submittedVersion = input.AnchorVersion;
+            RigidPose submittedPose = input.Pose;
+            var r = await Call(c => tr.UpdateAsync(id, submittedVersion, submittedPose, c), ct).ConfigureAwait(false);
+            if (r.AnchorId != id || r.Deleted || !AnchorWire.IsNextVersion(submittedVersion, r.AnchorVersion)) throw new SdkException(SdkErrorCode.Internal, "malformed update receipt");
             RequestAnchorSync();
             return await ResolveAnchorAsync(id, ct).ConfigureAwait(false);
         }
@@ -323,7 +325,7 @@ namespace ArMap.Sdk
             var tr = RequireEdits("DeleteAnchor");
             if (!Ids.Valid(id) || !AnchorWire.Version(anchorVersion)) throw new SdkException(SdkErrorCode.InvalidArgument, "DeleteAnchor: anchor id and AnchorVersion are required");
             var r = await Call(c => tr.DeleteAsync(id, anchorVersion, c), ct).ConfigureAwait(false);
-            if (r.AnchorId != id || !r.Deleted || !AnchorWire.Version(r.AnchorVersion)) throw new SdkException(SdkErrorCode.Internal, "malformed delete receipt");
+            if (r.AnchorId != id || !r.Deleted || !AnchorWire.IsNextVersion(anchorVersion, r.AnchorVersion)) throw new SdkException(SdkErrorCode.Internal, "malformed delete receipt");
             RequestAnchorSync();
             return r;
         }

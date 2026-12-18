@@ -20,3 +20,14 @@ export function qualityRows(q,digest,landmarks,extents){
  const pct=v=>v===null?'Unknown':(100*v).toFixed(1)+'%';
  return {server:[['Landmarks',String(s.landmarks)],['Descriptors',String(s.descriptorCount)],['X / Y / Z extent',s.extentsM.map(x=>x.toFixed(2)+' m').join(' / ')]],device:[['Platform / provider',d.platform+' / '+d.provider],['Duration',(d.durationMs/1000).toFixed(1)+' s'],['Tracked frames',d.trackingFrames+' / '+d.frames+' ('+pct(d.trackingFraction)+')'],['Estimated coverage',pct(d.coverage)],['Position sigma (claimed)',d.positionSigmaM===null?'Unknown':d.positionSigmaM.toFixed(3)+' m'],['Calibration claim',d.calibrationClaim?'Reported, not verified':'Not reported']]};
 }
+
+export function headMetadata(headers){
+ const revisionId=headers.get('x-map-revision'),raw=headers.get('x-map-generation'),digest=headers.get('x-map-sha256');
+ const generation=Number(raw);
+ if(!id(revisionId)||typeof raw!=='string'||!/^[1-9][0-9]{0,15}$/.test(raw)||!Number.isSafeInteger(generation)||generation>=Number.MAX_SAFE_INTEGER||!(/^[0-9a-f]{64}$/.test(digest??''))||headers.get('etag')!=='"'+digest+'"')throw Error('Invalid head metadata');
+ return {revisionId,generation};
+}
+export function rollbackReceipt(data,target,expectedGeneration){
+ if(data?.revisionId!==target||data.generation!==String(expectedGeneration+1))throw Error('Invalid rollback receipt');
+ return {revisionId:data.revisionId,generation:data.generation};
+}

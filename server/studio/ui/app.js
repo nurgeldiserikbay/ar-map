@@ -1,3 +1,4 @@
+import {revisionHistory} from './history-model.mjs';
 import {prepareCloud,projectCloud,presets} from './landmark-view.mjs';
 import {workerPage,qualityRows,headMetadata,rollbackReceipt} from './review-model.mjs';
 const $=id=>document.getElementById(id);
@@ -13,7 +14,7 @@ $('zoom').oninput=()=>{view.zoom=Number($('zoom').value);renderCloud()};
 const surface=$('preview');surface.addEventListener('pointerdown',e=>{if(!cloud||drag||e.button!==0)return;drag={id:e.pointerId,x:e.clientX,y:e.clientY};surface.setPointerCapture(e.pointerId)});surface.addEventListener('pointermove',e=>{if(!drag||drag.id!==e.pointerId)return;view.yaw=(view.yaw+(e.clientX-drag.x)*.012)%(Math.PI*2);view.pitch=Math.max(-Math.PI/2,Math.min(Math.PI/2,view.pitch+(e.clientY-drag.y)*.012));drag.x=e.clientX;drag.y=e.clientY;renderCloud()});for(const event of ['pointerup','pointercancel','lostpointercapture'])surface.addEventListener(event,e=>{if(drag?.id===e.pointerId)drag=null});
 const note=s=>{$('notice').textContent=s};
 function clearPreview(){preview=null;$('quality').hidden=true;$('quality-server').replaceChildren();$('quality-device').replaceChildren();$('quality-status').textContent='';cloud=null;drag=null;$('view-controls').hidden=true;$('preview').hidden=true;$('preview').getContext('2d').clearRect(0,0,800,360);$('stats').textContent='';$('preview-status').textContent='Select a candidate from the review queue.';$('accept').disabled=$('reject').disabled=true}
-function invalidateRollback(){rollbackHead=null;$('rollback-submit').disabled=true;$('rollback-head').textContent='Refresh the current head before rollback.'}
+function invalidateRollback(){rollbackHead=null;$('rollback-submit').disabled=true;$('rollback-head').textContent='Refresh the current head before rollback.';$('rollback-target').value='';$('revision-options').replaceChildren(new Option('Load revision history first',''));$('revision-options').disabled=true;$('revision-status').textContent='';}
 function disconnect(){epoch++;controller?.abort();scope=null;busy=false;$('token').value='';$('workspace').hidden=true;$('scope').textContent='Not connected. Token stays in memory.';workerNext=null;$('workers-next').disabled=true;$('workers-list').replaceChildren();$('assignee').value='';$('all-list').replaceChildren();$('mine-list').replaceChildren();$('queue-list').replaceChildren();$('publish-id').value='';$('rollback-target').value='';invalidateRollback();clearPreview();note('Disconnected.')}
 $('disconnect').onclick=disconnect;
 $('connect').onsubmit=e=>{
@@ -56,6 +57,23 @@ async function inspect(t){if(busy||!scope)return;clearPreview();await run(async(
 function decide(accept){if(!preview||busy||!scope)return;const p=preview;if(!confirm((accept?'Accept':'Reject')+' candidate '+p.candidateId+'?'))return;run(async(req,ok)=>{await req('/review','POST',{candidateId:p.candidateId,accept});if(!ok())return;clearPreview();$('queue-list').replaceChildren();if(accept){$('publish-id').value=p.candidateId;$('publish-revision').value=p.baseRevision??'';$('publish-generation').value=p.generation}note(accept?'Accepted, not published. Refresh queue and verify head before publishing.':'Rejected. Refresh queue.')})}
 $('accept').onclick=()=>decide(true);$('reject').onclick=()=>decide(false);
 mutation('publish',()=>{const candidateId=value('publish-id'),expectedRevision=value('publish-revision')||null,expectedGeneration=generation('publish-generation');if(!id(candidateId)||(expectedRevision!==null&&!id(expectedRevision)))throw Error();if(confirm('Publish '+candidateId+' at expected generation '+expectedGeneration+'?')){invalidateRollback();run(async(req,ok)=>{const r=await req('/publish','POST',{candidateId,expectedRevision,expectedGeneration});const result=await r.json();if(ok()){note('Published revision '+result.revisionId+' · generation '+result.generation);$('publish-id').value=''}})}});
+$('revision-options').onchange=()=>{$('rollback-target').value=$('revision-options').value};
+$('load-history').onclick=()=>{
+ if(!scope||busy)return;invalidateRollback();
+ run(async(req,ok)=>{
+  const r=await req('/studio/revisions'),history=revisionHistory(await r.json());
+  if(!ok())return;
+  if(!history.headRevision){$('rollback-head').textContent='No map published yet.';note('No map published yet.');return}
+  $('rollback-head').textContent='Current revision '+history.headRevision+' · generation '+history.generation;
+  const previous=history.revisions.slice(1),generation=Number(history.generation);
+  const choices=$('revision-options');choices.replaceChildren(new Option('Choose a previous revision',''));
+  for(const item of previous)choices.add(new Option(item.publishedAt+' · '+item.revisionId+' · '+item.mapSha256.slice(0,12),item.revisionId));
+  const safe=Number.isSafeInteger(generation)&&generation<Number.MAX_SAFE_INTEGER;
+  if(safe&&previous.length){rollbackHead={revisionId:history.headRevision,generation};choices.disabled=false;$('rollback-submit').disabled=false}
+  $('revision-status').textContent=(safe?previous.length+' previous revisions on the current lineage.':'Generation exceeds safe rollback range.')+(history.truncated?' Showing the newest 512 revisions; older ancestors require a known ID.':'');
+  note('Revision history loaded.');
+ });
+};
 $('refresh-head').onclick=()=>{
  if(!scope||busy)return;invalidateRollback();
  run(async(req,ok)=>{

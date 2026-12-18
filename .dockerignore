@@ -12,6 +12,8 @@
 !server/studio/upload.mjs
 !server/studio/review-payload.mjs
 !server/studio/review-quality.mjs
+!server/studio/ui/
+!server/studio/ui/history-model.mjs
 !contracts/
 !contracts/**
 **/*.test.mjs

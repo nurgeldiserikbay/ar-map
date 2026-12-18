@@ -106,7 +106,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     await requestGuard.actor(digest(token),'read');
     json(res,200,await studioTasks({db,digest:digest(token),spaceId,mapId,action:'workers',after:after??null}));return;
    }
-   const taskRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/(tasks(?:\/([A-Za-z0-9_-]{1,80}))?|review-queue|assignments)$/.exec(req.url??'');
+   const taskRoute=/^\/v1\/spaces\/([A-Za-z0-9_-]{1,80})\/maps\/([A-Za-z0-9_-]{1,80})\/studio\/(tasks(?:\/([A-Za-z0-9_-]{1,80}))?|review-queue|assignments|revisions)$/.exec(req.url??'');
    if(taskRoute){
     if(!studioTasks)fail(404,'NOT_FOUND');
     const [,spaceId,mapId,resource,taskId]=taskRoute;
@@ -116,6 +116,7 @@ export function createMapServer({db,blobCache=undefined,requestGuard=undefined,s
     if(taskId&&req.method==='DELETE')action='cancel';
     if(resource==='review-queue'&&req.method==='GET')action='review';
     if(resource==='assignments'&&req.method==='GET')action='owner';
+    if(resource==='revisions'&&req.method==='GET')action='history';
     if(!action)fail(405,'METHOD');
     const token=tokenOf(req.headers.authorization);if(!token)fail(401,'AUTH_REQUIRED');
     await requestGuard.actor(digest(token),req.method==='GET'?'read':'write');

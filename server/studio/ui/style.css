@@ -5,3 +5,5 @@
 #quality{margin-top:1rem;border:1px solid var(--line);border-radius:8px;padding:1rem}#quality h3{font-size:.95rem;margin:.5rem 0}#quality dl{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.4rem .8rem;margin:.5rem 0 1rem}#quality dt{color:var(--muted)}#quality dd{margin:0;font-weight:600;overflow-wrap:anywhere}#workers-list{max-height:15rem;overflow:auto}
 
 #rollback-head{overflow-wrap:anywhere}
+
+#revision-options{display:block;width:100%;min-width:0;max-width:100%;padding:.65rem;margin:.3rem 0;border:1px solid #aebfbe;border-radius:6px;font:inherit;color:inherit;background:#fff}#revision-options:focus-visible{outline:3px solid #65a8a4;outline-offset:2px}#revision-options:disabled{opacity:.65}#revision-status{overflow-wrap:anywhere}

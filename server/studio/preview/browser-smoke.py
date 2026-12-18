@@ -31,6 +31,7 @@ try:
             expect(page.locator("#quality-device")).to_be_empty()
             expect(page.locator("#accept")).to_be_disabled()
             expect(page.locator("#rollback-submit")).to_be_disabled()
+            expect(page.locator("#revision-options")).to_be_disabled()
             expect(page.locator("#rollback-target")).to_have_value("")
         def notice(text):
             expect(page.locator("#notice")).to_contain_text(text)
@@ -42,6 +43,9 @@ try:
         step = "owner assign"
         connect("owner")
         expect(page.locator("#rollback-submit")).to_be_disabled()
+        page.locator("#load-history").click()
+        notice("No map published yet")
+        expect(page.locator("#revision-options")).to_be_disabled()
         page.locator("#refresh-head").click()
         notice("HTTP 404")
         expect(page.locator("#rollback-submit")).to_be_disabled()
@@ -151,8 +155,11 @@ try:
         second_revision = second.headers["x-map-revision"]
         assert second_revision != first_revision
         disconnect()
-        step = "reviewer cannot roll back"
+        step = "reviewer cannot read history or roll back"
         connect("reviewer")
+        page.locator("#load-history").click()
+        notice("HTTP 403")
+        expect(page.locator("#revision-options")).to_be_disabled()
         page.locator("#refresh-head").click()
         notice("Current head loaded")
         page.locator("#rollback-target").fill(first_revision)
@@ -160,19 +167,23 @@ try:
         notice("HTTP 403")
         expect(page.locator("#rollback-submit")).to_be_disabled()
         disconnect()
-        step = "owner rolls back"
+        step = "owner selects historical revision and rolls back"
         connect("owner")
-        page.locator("#refresh-head").click()
-        notice("Current head loaded")
+        page.locator("#load-history").click()
+        notice("Revision history loaded")
         expect(page.locator("#rollback-head")).to_contain_text(second_revision + " · generation 2")
-        page.locator("#rollback-target").fill(first_revision)
+        expect(page.locator("#revision-options option")).to_have_count(2)
+        page.locator("#revision-options").select_option(first_revision)
+        expect(page.locator("#rollback-target")).to_have_value(first_revision)
         page.locator("#rollback-submit").click()
         notice("Rolled back to revision " + first_revision + " · generation 3")
         expect(page.locator("#rollback-submit")).to_be_disabled()
         expect(page.locator("#rollback-target")).to_have_value("")
-        page.locator("#refresh-head").click()
-        notice("Current head loaded")
+        page.locator("#load-history").click()
+        notice("Revision history loaded")
         expect(page.locator("#rollback-head")).to_contain_text(first_revision + " · generation 3")
+        expect(page.locator("#revision-options option")).to_have_count(1)
+        expect(page.locator("#rollback-submit")).to_be_disabled()
         disconnect()
         assert not errors, "Browser page errors"
         assert page.evaluate("localStorage.length === 0 && sessionStorage.length === 0")

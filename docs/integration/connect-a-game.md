@@ -60,7 +60,36 @@ if (pose && (session.state === 'tracking' || session.state === 'limited')) {
 - **Потеря трекинга:** при `lost` предметы, привязанные к комнате, не показывать и не давать ставить новые. Для подсказок игроку использовать `WorldTrackingMonitor` (отдельная лёгкая точка входа `@ar-map/sdk-web/world-tracking`): он не дёргает интерфейс на коротких провалах.
 - На телефоне с ARCore игра может оставить WebXR для позы камеры, а AR Map использовать как общий слой состояния (`xrWorldTracking` → `WorldTrackingMonitor`) и для всего, что ниже.
 
+### Контроль остановки кадров и профили устройств
+
+Для браузерной игры, в том числе Virtual World, из `@ar-map/sdk-web` доступны `DEVICE_PROFILES` и `profileById(id)`. Начальные настройки (не подтверждённые замерами):
+
+```js
+import { profileById, WorldTrackingMonitor, voWorldTracking, startVoTracking } from '@ar-map/sdk-web';
+
+const profile = profileById('galaxy-a51'); // также redmi-note-13-pro-4g, default, desktop
+const tracking = await startVoTracking({
+  video, marker: { id: 0, sizeM: 0.15 },
+  width: profile.width,
+  adaptive: { targetFps: profile.targetFps, startLevel: profile.startLevel },
+});
+const monitor = new WorldTrackingMonitor(performance.now(), { maxSampleAgeMs: 700 });
+tracking.onFrame(f => monitor.update(performance.now(), voWorldTracking(f.out.state)));
+
+// В каждом кадре рендера, даже если worker больше не присылает кадры:
+const freshState = monitor.state(performance.now());
+// Требовать freshState === 'tracking' для размещения предметов.
+// При lost или initializing скрывать привязанный к миру контент и сбрасывать прогноз позы.
+```
+
+`maxSampleAgeMs` — необязательный параметр; без него сохраняется прежнее поведение монитора. 700 мс — стартовый порог для интеграции, а не измеренная характеристика устройств. Следить за состоянием нужно в цикле рендера, а не только в `onFrame`.
+
+`onError` сообщает об ошибках кадров/запросов и аварии воркера. При аварии runtime освобождает свои ресурсы; для повторного запуска создать новый runtime. `stop()` можно вызывать повторно, он отменяет ожидающие запросы. Поток камеры, переданный через `stream`, остаётся собственностью игры.
+
 ### Комната
+
+Запросы `roomGeometry()` и `scanCoverage()` завершаются значением `null` при ошибке, превышении 10 секунд, сбросе или остановке runtime. Ошибка/тайм-аут также сообщаются в `onError`. Не трактовать `null` как свободную комнату: сохранить последнюю подтверждённую геометрию только пока она пригодна для использования, иначе считать пространство неизвестным. Поздний ответ на отменённый запрос игнорируется.
+
 
 `await tracking.roomGeometry()` (раз в 2–3 секунды, не каждый кадр) возвращает пол, стены, мебель и сетку свободного пола в системе метки. Дальше:
 - `roomColliders(g, { handedness: 'lh' })` — боксы для физики движка (пол, стены, мебель);

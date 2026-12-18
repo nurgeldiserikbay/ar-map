@@ -1,0 +1,146 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startVoTracking } from '../src/runtime.ts';
+import { startImu } from '../src/sensors.ts';
+import type { FromWorker, ToWorker } from '../src/protocol.ts';
+
+vi.mock('../src/sensors.ts', () => ({ startImu: vi.fn() }));
+
+class FakeWorker {
+  onmessage: ((ev: MessageEvent<FromWorker>) => void) | null = null;
+  onerror: ((ev: ErrorEvent) => void) | null = null;
+  onmessageerror: (() => void) | null = null;
+  postMessage = vi.fn((_msg: ToWorker, _transfer?: Transferable[]) => {});
+  terminate = vi.fn();
+  reply(data: FromWorker) {
+    this.onmessage?.({ data } as MessageEvent<FromWorker>);
+  }
+}
+
+function fixture() {
+  const stopTrack = vi.fn();
+  const stopImu = vi.fn();
+  const stream = {
+    getTracks: () => [{ stop: stopTrack }],
+    getVideoTracks: () => [{ getSettings: () => ({ frameRate: 30 }) }],
+  } as unknown as MediaStream;
+  const video = {
+    srcObject: null as MediaStream | null,
+    muted: false, playsInline: false, videoWidth: 640, videoHeight: 480,
+    play: vi.fn(async () => {}),
+    requestVideoFrameCallback: vi.fn(() => 42),
+    cancelVideoFrameCallback: vi.fn(),
+  };
+  const worker = new FakeWorker();
+  vi.stubGlobal('navigator', { mediaDevices: { getUserMedia: vi.fn(async () => stream) } });
+  vi.stubGlobal('screen', { orientation: { angle: 0 } });
+  vi.stubGlobal('OffscreenCanvas', class { getContext() { return {}; } });
+  vi.mocked(startImu).mockResolvedValue({ info: { api: 'devicemotion', requestedHz: 60, notes: [] }, stop: stopImu });
+  const options = {
+    video: video as unknown as HTMLVideoElement,
+    marker: { id: 0, sizeM: 0.15 },
+    createWorker: () => worker as unknown as Worker,
+  };
+  return { worker, video, stream, stopTrack, stopImu, options };
+}
+
+describe('VO runtime lifecycle and correlated queries', () => {
+  beforeEach(() => vi.clearAllMocks());
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it('cleans up the camera and IMU if play is rejected', async () => {
+    const f = fixture();
+    f.video.play.mockRejectedValueOnce(new Error('play failed'));
+    await expect(startVoTracking(f.options)).rejects.toThrow('play failed');
+    expect(f.stopTrack).toHaveBeenCalledTimes(1);
+    expect(f.stopImu).toHaveBeenCalledTimes(1);
+    expect(f.video.srcObject).toBeNull();
+  });
+
+  it('does not stop the caller-owned stream when worker creation fails', async () => {
+    const f = fixture();
+    await expect(startVoTracking({ ...f.options, stream: f.stream, createWorker: () => { throw new Error('worker failed'); } })).rejects.toThrow('worker failed');
+    expect(f.stopTrack).not.toHaveBeenCalled();
+    expect(f.stopImu).toHaveBeenCalledTimes(1);
+    expect(f.video.srcObject).toBe(f.stream);
+  });
+
+  it('terminates an already-created worker when startup fails', async () => {
+    const f = fixture();
+    f.worker.postMessage.mockImplementationOnce(() => { throw new Error('start message failed'); });
+    await expect(startVoTracking(f.options)).rejects.toThrow('start message failed');
+    expect(f.worker.terminate).toHaveBeenCalledTimes(1);
+    expect(f.stopTrack).toHaveBeenCalledTimes(1);
+    expect(f.stopImu).toHaveBeenCalledTimes(1);
+  });
+
+  it('correlates query errors without interfering with another query', async () => {
+    const f = fixture();
+    const tracking = await startVoTracking(f.options);
+    const error = vi.fn();
+    tracking.onError(error);
+    const g = tracking.roomGeometry();
+    const c = tracking.scanCoverage();
+    f.worker.reply({ type: 'geometry', id: 1, geometry: null, ms: 0, error: 'room geometry computation failed' });
+    f.worker.reply({ type: 'coverage', id: 2, coverage: null, hint: null });
+    await expect(g).resolves.toBeNull();
+    await expect(c).resolves.toEqual({ coverage: null, hint: null });
+    expect(error).toHaveBeenCalledExactlyOnceWith('room geometry computation failed');
+    tracking.stop();
+  });
+
+  it('times out, ignores late replies, and permits a new query', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    const tracking = await startVoTracking(f.options);
+    const error = vi.fn();
+    tracking.onError(error);
+    const g = tracking.roomGeometry();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(g).resolves.toBeNull();
+    expect(error).toHaveBeenCalledExactlyOnceWith('worker request timed out');
+    f.worker.reply({ type: 'geometry', id: 1, geometry: null, ms: 0, error: 'late' });
+    expect(error).toHaveBeenCalledTimes(1);
+    const c = tracking.scanCoverage();
+    f.worker.reply({ type: 'coverage', id: 2, coverage: null, hint: null });
+    await expect(c).resolves.toEqual({ coverage: null, hint: null });
+    tracking.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('settles pending calls on fatal errors and releases resources once', async () => {
+    const f = fixture();
+    const tracking = await startVoTracking(f.options);
+    const error = vi.fn();
+    tracking.onError(error);
+    const g = tracking.roomGeometry();
+    const c = tracking.scanCoverage();
+    f.worker.onerror?.({ message: 'worker crashed' } as ErrorEvent);
+    await expect(g).resolves.toBeNull();
+    await expect(c).resolves.toBeNull();
+    await expect(tracking.roomGeometry()).resolves.toBeNull();
+    await expect(tracking.scanCoverage()).resolves.toBeNull();
+    expect(error).toHaveBeenCalledExactlyOnceWith('worker crashed');
+    tracking.stop();
+    expect(f.worker.terminate).toHaveBeenCalledTimes(1);
+    expect(f.stopTrack).toHaveBeenCalledTimes(1);
+    expect(f.stopImu).toHaveBeenCalledTimes(1);
+    expect(f.video.cancelVideoFrameCallback).toHaveBeenCalledWith(42);
+    expect(f.video.srcObject).toBeNull();
+  });
+
+  it('settles synchronous send failures and cancels outstanding queries on reset', async () => {
+    const f = fixture();
+    const tracking = await startVoTracking(f.options);
+    const error = vi.fn();
+    tracking.onError(error);
+    f.worker.postMessage.mockImplementationOnce(() => { throw new Error('post failed'); });
+    await expect(tracking.roomGeometry()).resolves.toBeNull();
+    expect(error).toHaveBeenCalledExactlyOnceWith('worker request could not be sent');
+    const c = tracking.scanCoverage();
+    tracking.reset();
+    await expect(c).resolves.toBeNull();
+    f.worker.reply({ type: 'coverage', id: 2, coverage: null, hint: null, error: 'late' });
+    expect(error).toHaveBeenCalledTimes(1);
+    tracking.stop();
+  });
+});

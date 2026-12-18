@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {performance} from 'node:perf_hooks';
+import {performance,monitorEventLoopDelay} from 'node:perf_hooks';
+import {loopDelaySummary} from './process-load-diagnostics.mjs';
 import {fork} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import {createDbPool,verifyDbRole} from '../src/postgres.mjs';
@@ -29,7 +30,9 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
   if(exited||!child.connected){failed();return;}
   child.send(message,e=>{if(e)failed();});
  });}
- const {port}=await command({kind:'ready'});
+ const {port,maxConcurrent}=await command({kind:'ready'});
+ // Match the explicit API admission limit: do not make the generator the bottleneck.
+ assert.equal(maxConcurrent,16);
  await verifyDbRole(identity,'ar_map_identity');
  const urls=['http://127.0.0.1:'+port];
  async function request(replica,path,token,method='GET',body,extra={}){
@@ -54,15 +57,24 @@ test('independent API process and bounded open-loop client',{timeout:180000},asy
  // Three bounded steps, each below the per-actor and per-peer budgets.
  // Total 1050 requests, 30 seconds of scheduled traffic, no automatic retries.
  const reports=[];
+ const clientDelay=monitorEventLoopDelay({resolution:10});clientDelay.enable();t.after(()=>clientDelay.disable());
  for(const rate of [20,35,50]){
-  const before=await command({kind:'sample'}),started=performance.now();
-  const result=await runLoad({fixture:'disposable-load-v1',url:urls[0],spaceId,mapId,generation:1,tokens:players.map(p=>p.token),rate,seconds:10,concurrency:8,timeoutMs:5000});
+  const before=await command({kind:'sample'}),started=performance.now();clientDelay.reset();
+  const result=await runLoad({fixture:'disposable-load-v1',url:urls[0],spaceId,mapId,generation:1,tokens:players.map(p=>p.token),rate,seconds:10,concurrency:maxConcurrent,timeoutMs:5000});
+  const clientEventLoop=loopDelaySummary(clientDelay);
   const after=await command({kind:'sample'}),measurementMs=performance.now()-started;
   assert.ok(after.cpu.user>=before.cpu.user&&after.cpu.system>=before.cpu.system);
-  const report={cacheMode,result,api:{before:before.memory,after:after.memory,cpuUserMicros:after.cpu.user-before.cpu.user,cpuSystemMicros:after.cpu.system-before.cpu.system,measurementMs}};
+  const report={cacheMode,result,clientEventLoop,api:{admissionLimit:maxConcurrent,eventLoop:after.eventLoop,database:after.database,before:before.memory,after:after.memory,cpuUserMicros:after.cpu.user-before.cpu.user,cpuSystemMicros:after.cpu.system-before.cpu.system,measurementMs}};
   t.diagnostic('AR_MAP_PROCESS_LOAD_STEP '+JSON.stringify(report));
   reports.push(report);
-  assert.equal(result.scheduled,rate*10);assert.equal(result.failed,0);assert.equal(result.dropped,0);assert.equal(result.success,rate*10);
+  const qs=after.database.queries;
+  assert.equal(qs.admission.attempted,result.launched);
+  assert.equal(qs.feed.attempted,result.routes.changes);
+  assert.equal(qs.headBody.attempted+qs.headMetadata.attempted>=result.routes.head,true);
+  assert.equal(Object.values(qs).reduce((n,q)=>n+q.omitted,0),0);
+  assert.equal(result.scheduled,rate*10);assert.equal(result.launched,result.scheduled);
+  assert.equal(result.failed,0);assert.equal(result.dropped,0);assert.equal(result.success,rate*10);
+  assert.equal(result.concurrencyLimit,maxConcurrent);assert.ok(result.peakInFlight<=maxConcurrent);
  }
  assert.equal(reports.reduce((n,r)=>n+r.result.success,0),1050);
  // Preserve the original single-process load measurement; start replica only afterward.

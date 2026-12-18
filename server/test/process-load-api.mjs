@@ -14,10 +14,12 @@ const mode=process.env.AR_MAP_PROCESS_LOAD_CACHE??'off';
 if(!['off','file'].includes(mode))throw Error('CI_ONLY');
 const cacheDir=mode==='file'?await mkdtemp(join(tmpdir(),'armap-process-cache-')):null;
 const blobCache=cacheDir?await createFileBlobCache(cacheDir,{maxBytes:64*1024*1024,maxEntries:128}):undefined;
-const server=createMapServer({db:pool,blobCache,requestGuard:createRequestGuard({db:pool,peerLimiter:createPeerLimiter({limit:2000})})});
+// Pin the existing API baseline explicitly; the parent sizes its bounded load client to this limit.
+const maxConcurrent=16;
+const server=createMapServer({maxConcurrent,db:pool,blobCache,requestGuard:createRequestGuard({db:pool,peerLimiter:createPeerLimiter({limit:2000})})});
 await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
 process.on('message',m=>{
- if(m?.kind==='ready')process.send?.({kind:'ready',ok:true,port:server.address().port});
+ if(m?.kind==='ready')process.send?.({kind:'ready',ok:true,port:server.address().port,maxConcurrent});
  if(m?.kind==='sample'){const {rss,heapUsed,external,arrayBuffers}=process.memoryUsage();process.send?.({kind:'sample',ok:true,memory:{rss,heapUsed,external,arrayBuffers},cpu:process.cpuUsage()});}
 });
 let stopping=false;

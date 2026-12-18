@@ -30,3 +30,29 @@ test('route diagnostics reconcile with totals and separate schedule delay from s
  for(const x of rows){assert.equal(x.late+x.saturated,x.dropped);assert.equal(x.latencyAll.count,x.launched);assert.equal(x.latencySuccess.count,x.success);}
  assert.ok(rows.some(x=>x.late>0));
 });
+
+test('bounded client capacity can be the bottleneck even with successful responses',{timeout:2000},async()=>{
+ async function simulated(concurrency){
+  let now=0;const pending=[];
+  const response={status:200,body:null,headers:{get:k=>k==='x-map-generation'?'1':'r'}};
+  const advance=ms=>{
+   now+=ms;
+   for(let i=pending.length-1;i>=0;i--)if(pending[i].due<=now)pending.splice(i,1)[0].resolve(response);
+  };
+  // Deterministic 240 ms response time at 50/s needs 12 simultaneous slots.
+  const r=runLoad({...plan,rate:50,concurrency},{
+   clock:()=>now,
+   wait:async ms=>{advance(ms);await Promise.resolve();await Promise.resolve()},
+   fetchImpl:()=>new Promise(resolve=>pending.push({due:now+240,resolve})),
+  });
+  // The virtual scheduler only awaits microtasks; the next event-loop turn drains its tail.
+  const drain=setImmediate(()=>advance(240));
+  try{return await r}finally{clearImmediate(drain)}
+ }
+ const old=await simulated(8),aligned=await simulated(16);
+ assert.ok(old.dropped>0);assert.equal(old.failed,0);assert.equal(old.peakInFlight,8);
+ assert.equal(Object.values(old.routeDiagnostics).reduce((n,r)=>n+r.saturated,0),old.dropped);
+ assert.equal(aligned.scheduled,50);assert.equal(aligned.launched,50);assert.equal(aligned.success,50);
+ assert.equal(aligned.dropped,0);assert.equal(aligned.failed,0);
+ assert.equal(aligned.peakInFlight,12);assert.ok(aligned.peakInFlight<=16);
+});

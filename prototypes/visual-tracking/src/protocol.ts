@@ -47,6 +47,11 @@ export interface FrameMsg {
   height: number;
   /** RGBA, transferred; handed back in the reply. */
   buffer: ArrayBuffer;
+  /**
+   * The page may send a downscaled ImageBitmap instead of pixels (lab.ts 'bitmap' grab); the worker
+   * script (worker.ts) reads it into `buffer` before the frame reaches WorkerCore. Never set in WorkerCore.
+   */
+  bitmap?: ImageBitmap;
   /** IMU samples received by the page since the previous frame message (imu.ts conventions). */
   imu?: ImuSample[];
 }
@@ -107,6 +112,8 @@ export interface FrameReply {
   /** Markers the detector decoded on this frame (any id; null when it did not run). */
   seen: { id: number; sidePx: number }[] | null;
   workerMs: number;
+  /** Worker time to read a sent ImageBitmap into pixels, ms (bitmap grab only; set by worker.ts). */
+  readMs?: number;
   /** Adaptive performance state (null when off). */
   perf: { level: number; avgMs: number | null; budgetMs: number; changes: number } | null;
   /** Local BA: implementation in use, calls so far, time of a call made on this frame (ms, null if none). */

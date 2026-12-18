@@ -247,6 +247,9 @@ function resetStats(): void {
   sentTimes.clear();
   sent = dropped = 0;
   grabMs.length = 0;
+  readMs.length = 0;
+  lastPostedT = -Infinity;
+  grabMode = pickGrabMode();
   spares.length = 0;
   inFlight = 0;
   everPosed = false;
@@ -336,12 +339,59 @@ function scheduleNext(): void {
   else requestAnimationFrame(() => step(performance.now()));
 }
 
+/**
+ * How a camera frame becomes pixels for the worker.
+ * 'bitmap' (default where supported): createImageBitmap scales the video frame to W×H first (on the GPU
+ * where the browser can) and the small bitmap goes to the worker, which reads it; the main thread does
+ * not block on the readback. 'canvas': drawImage + getImageData of the full video on the main thread
+ * (the 2026-12-18 phone runs: 80–110 ms per frame on A51 / Note 13 Pro). ?grab=canvas forces the old path.
+ */
+let grabMode: 'bitmap' | 'canvas' = 'canvas';
+const readMs: number[] = [];
+let lastPostedT = -Infinity;
+
+function pickGrabMode(): 'bitmap' | 'canvas' {
+  if (qs.get('grab') === 'canvas') return 'canvas';
+  return typeof createImageBitmap === 'function' && typeof OffscreenCanvas !== 'undefined' ? 'bitmap' : 'canvas';
+}
+
+function sendFrame(t: number, buf: ArrayBuffer, bitmap: ImageBitmap | null): void {
+  if (!running || t <= lastPostedT) {
+    bitmap?.close();
+    inFlight = Math.max(0, inFlight - 1);
+    return;
+  }
+  lastPostedT = t;
+  sent++;
+  const imu = pendingImu;
+  pendingImu = [];
+  sentTimes.set(++seq, t);
+  const transfer: Transferable[] = [buf];
+  if (bitmap) transfer.push(bitmap);
+  post({ type: 'frame', seq, tMs: t, width: W, height: H, buffer: buf, imu, ...(bitmap ? { bitmap } : {}) }, transfer);
+}
+
 function step(tCapture: number): void {
   if (!running || !grabCtx) return;
   const now = performance.now();
   const t = tCapture > 0 && tCapture <= now + 1 ? tCapture : now;
   if (inFlight >= MAX_IN_FLIGHT) dropped++;
-  else {
+  else if (grabMode === 'bitmap') {
+    const tg = performance.now();
+    inFlight++;
+    const buf = spares.pop() ?? new ArrayBuffer(0);
+    createImageBitmap(video, { resizeWidth: W, resizeHeight: H, resizeQuality: 'low' }).then(
+      (bmp) => {
+        if (grabMs.length < 20_000) grabMs.push(+(performance.now() - tg).toFixed(1));
+        sendFrame(t, buf, bmp);
+      },
+      (e: unknown) => {
+        inFlight = Math.max(0, inFlight - 1);
+        grabMode = 'canvas';
+        log(`быстрое копирование кадра не сработало (${String(e)}), обычное`);
+      },
+    );
+  } else {
     const tg = performance.now();
     grabCtx.drawImage(video, 0, 0, W, H);
     const img = grabCtx.getImageData(0, 0, W, H);
@@ -353,11 +403,7 @@ function step(tCapture: number): void {
     }
     if (grabMs.length < 20_000) grabMs.push(+(performance.now() - tg).toFixed(1));
     inFlight++;
-    sent++;
-    const imu = pendingImu;
-    pendingImu = [];
-    sentTimes.set(++seq, t);
-    post({ type: 'frame', seq, tMs: t, width: W, height: H, buffer: buf, imu }, [buf]);
+    sendFrame(t, buf, null);
   }
   scheduleNext();
 }
@@ -418,7 +464,14 @@ function onReply(r: FromWorker): void {
   }
   inFlight = Math.max(0, inFlight - 1);
   if (r.buffer && spares.length < MAX_IN_FLIGHT) spares.push(r.buffer);
-  if (r.type === 'error') return log(`ошибка: ${r.message}`);
+  if (r.type === 'error') {
+    if (grabMode === 'bitmap' && r.message.startsWith('bitmap read failed')) {
+      grabMode = 'canvas';
+      return log(`воркер не прочитал кадр (${r.message}), переключаюсь на обычное копирование`);
+    }
+    return log(`ошибка: ${r.message}`);
+  }
+  if (r.readMs !== undefined && readMs.length < 20_000) readMs.push(r.readMs);
   const now = performance.now();
   const o = r.out;
   const tCap = sentTimes.get(r.seq) ?? o.tMs;
@@ -494,6 +547,7 @@ function summary() {
     droppedShare: sent + dropped ? +(dropped / (sent + dropped)).toFixed(3) : 0,
     grabMsP50: pct(grabMs, 50),
     grabMsP95: pct(grabMs, 95),
+    grab: { mode: grabMode, mainMsP50: pct(grabMs, 50), mainMsP95: pct(grabMs, 95), workerReadMsP50: readMs.length ? pct(readMs, 50) : null, workerReadMsP95: readMs.length ? pct(readMs, 95) : null },
     markers: watch?.summary() ?? null,
     workerMsP50: pct(wm, 50),
     workerMsP95: pct(wm, 95),
@@ -558,7 +612,7 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
   $('hud').textContent = [
     `${test.label} · ${variant} · ${el.toFixed(0)} с${test.seconds ? ` / ${test.seconds}` : ''}`,
     `${STATE_RU[o.state] ?? o.state}${o.source ? ' · ' + o.source : ''}${o.consistency === 'conflict' ? ' · КОНФЛИКТ' : ''} · ${o.markerVisible ? 'маркер в кадре' : `без маркера ${(o.sinceMarker.ms / 1000).toFixed(0)} с, ${o.sinceMarker.pathM.toFixed(2)} м`}`,
-    `${sm.fps ?? '—'} кадр/с · обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс · задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс · копия кадра p95 ${f1(sm.grabMsP95)} мс · пропуски ${(sm.droppedShare * 100).toFixed(0)} % · BA ${sm.localBa.impl ?? '—'} ${sm.localBa.runs ? `p95 ${sm.localBa.msP95.toFixed(1)} мс` : ''}`,
+    `${sm.fps ?? '—'} кадр/с · обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс · задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс · копия кадра (${sm.grab.mode}) p95 ${f1(sm.grabMsP95)} мс · пропуски ${(sm.droppedShare * 100).toFixed(0)} % · BA ${sm.localBa.impl ?? '—'} ${sm.localBa.runs ? `p95 ${sm.localBa.msP95.toFixed(1)} мс` : ''}`,
     `карта ${o.stats.landmarks} т. (≈${((o.stats.landmarks * 216) / 1024).toFixed(0)} КБ) · память ${sm.heapMaxMB ?? '—'} МБ${perf ? ` · уровень ${perf.level}/${PERF_LEVELS.length - 1} (${perf.avgMs?.toFixed(0) ?? '—'} из ${perf.budgetMs.toFixed(0)} мс)` : ''}`,
     `IMU ${imuSource?.info.api ?? 'выкл'} ${imuRate.hz.toFixed(0)} Гц · VIO ${o.imu.vio}${o.imu.offsetMs !== null ? ` · сдвиг ${o.imu.offsetMs.toFixed(0)} мс` : ''}`,
     `потери ${sm.losses}${sm.recoveryMs.length ? `, восстановление ${(pct(sm.recoveryMs, 50) / 1000).toFixed(2)} с (медиана)` : ''} · петли ${loops.filter((l) => l.accepted).length}/${loops.length} · дрейф: ${drift.filter((d) => d.accepted).map((d) => (d.driftM * 100).toFixed(1) + ' см').join(', ') || '—'}`,
@@ -632,6 +686,7 @@ function report() {
     device: caps,
     camera: camInfo,
     processing: { width: W, height: H },
+    marker: { id: watch?.markerId ?? null, sizeCm: markerCm },
     intrinsics,
     summary: summary(),
     scan: scanChecks.length ? scanChecks : null,

@@ -43,8 +43,12 @@ namespace ArMapSample
     /// armchair, plant, lamp, pet bed) is arranged in the room the tracker has found so far (<see cref="RoomArrange"/>:
     /// on the floor, off walls and real furniture, the way from the marker to the phone kept free) and shown as
     /// coloured boxes in the 3D view. Press again after walking more: a fuller room gives a better arrangement.
+    ///
+    /// «Игра: светлячки» (PhoneTest.Game.cs, <see cref="FireflyGame"/>): a small game in the room found so far. Tap
+    /// the floor on the screen and the pet runs there around real furniture and the arranged items; catch the
+    /// fireflies, keep away from the robot vacuum. Fireflies behind real walls and furniture are hidden.
     /// </summary>
-    public sealed class PhoneTest : MonoBehaviour
+    public sealed partial class PhoneTest : MonoBehaviour
     {
         public int markerId = 0;
         public float markerSizeM = 0.15f;
@@ -355,6 +359,7 @@ namespace ArMapSample
 
         private void Update()
         {
+            UpdateGame();
             if ((_recCheckT -= Time.unscaledDeltaTime) <= 0) { _recCheckT = 1f; _hasRecordings = RecordingShare.Recordings().Count > 0; }
             _frames++;
             _fpsT += Time.unscaledDeltaTime;
@@ -596,6 +601,7 @@ namespace ArMapSample
         {
             foreach (var go in _decor) if (go != null) Destroy(go);
             _decor.Clear();
+            _arranged = null;
             _decorText = "";
         }
 
@@ -612,6 +618,8 @@ namespace ArMapSample
             var me = _world.InverseTransformPoint(cam.transform.position);
             var r = ArMapRoomObjects.Arrange(g, items, null, new[] { Vector3.zero, new Vector3(me.x, 0, me.z) });
             _decor.AddRange(ArMapRoomObjects.PlaceArranged(_world, r, MakeDecor));
+            _arranged = r;
+            if (_game != null) _game.SetRoom(g, GameSolids());
             string Name(string id) { foreach (var d in DecorItems) if (d.Id == id) return d.Name; return id; }
             var s = new StringBuilder("Расставлено: ");
             s.Append(r.Placed.Count == 0 ? "ничего" : string.Join(", ", r.Placed.ConvertAll(p => Name(p.Id))));
@@ -655,13 +663,17 @@ namespace ArMapSample
             if (_capturing && GUI.Button(new Rect(u, y3, hw, bh), "Сохранить карту", _button)) SaveCapture();
             if (NativeTracker.SupportsPriorMap && GUI.Button(new Rect(2 * u + hw, y3, hw, bh), "Найти себя по карте", _button)) FindInSavedMap();
             float y4 = y - 4 * (bh + u);
-            if (GUI.Button(new Rect(u, y4, Screen.width - 2 * u, bh), _decor.Count > 0 ? "Расставить заново" : "Расставить предметы", _button)) ArrangeDecor();
-            if (_decorText.Length > 0) GUI.Label(new Rect(u, y4 - u * 7, Screen.width - 2 * u, u * 6.5f), _decorText, _text);
+            if (GUI.Button(new Rect(u, y4, hw, bh), _decor.Count > 0 ? "Расставить заново" : "Расставить предметы", _button)) ArrangeDecor();
+            if (GUI.Button(new Rect(2 * u + hw, y4, hw, bh), _game != null ? "Новая игра" : "Игра: светлячки", _button)) StartGame();
+            string info = _gameText.Length > 0 ? (_decorText.Length > 0 ? _gameText + "\n" + _decorText : _gameText) : _decorText;
+            if (info.Length > 0) GUI.Label(new Rect(u, y4 - u * 7, Screen.width - 2 * u, u * 6.5f), info, _text);
         }
 
         private void OnGUI()
         {
             float u = Screen.height / 60f;
+            // A tap that no button took (no button holds the pointer): the pet runs there.
+            if (_game != null && Event.current.type == EventType.MouseUp && GUIUtility.hotControl == 0) GameTap(Event.current.mousePosition);
             if (_text == null)
             {
                 _text = new GUIStyle(GUI.skin.label) { fontSize = Mathf.RoundToInt(u * 1.4f), wordWrap = true };
@@ -695,6 +707,7 @@ namespace ArMapSample
                 {
                     ResetArCore();
                     ClearDecor();
+                    StopGame();
                     _capturing = false;
                     _priorMode = false;
                 }
@@ -712,7 +725,7 @@ namespace ArMapSample
                 _gyro = !_gyro;
                 StartTracking(_gyro);  // the gyroscope is set up when the tracker is made
             }
-            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); ClearDecor(); _advisor.Reset(); _capturing = false; _priorMode = false; }
+            if (GUI.Button(new Rect(3 * u + 2 * bw, y, bw, bh), "Сначала", _button) && _cam != null) { _cam.ResetTracking(); ClearDecor(); StopGame(); _advisor.Reset(); _capturing = false; _priorMode = false; }
             CaptureButtons(u, y, bh);
             float half = (Screen.width - 3 * u) / 2;
             bool arButton = HasArLoader() && !_arStarting;

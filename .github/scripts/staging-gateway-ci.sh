@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "${GITHUB_ACTIONS:-}" == true && "${RUNNER_ENVIRONMENT:-}" == github-hosted ]]
-# Called while the disposable Compose services are healthy.
+# Called while the disposable Compose services are healthy. Optional issuer/evidence paths enable Studio acceptance.
+[[ "$#" == 0 || ( "$#" == 2 && "${MAP_STUDIO_ENABLED:-}" == 1 ) ]]
 tmp="$(mktemp -d /tmp/armap-gateway-XXXXXXXX)"
 cleanup(){ status=$?; sudo sed -i '/# armap-ci-probe$/d' /etc/hosts 2>/dev/null || true; if [[ "$status" != 0 ]]; then docker logs armap-ci-gateway 2>&1 || true; fi; docker rm -f armap-ci-gateway >/dev/null 2>&1 || true; sudo ip addr del 10.253.254.1/32 dev lo 2>/dev/null || true; rm -rf "$tmp"; }
 trap cleanup EXIT
@@ -46,6 +47,11 @@ printf 'Invalid assertion with trusted client cert: HTTP %s\n' "$code"
 expect 'Malformed assertion body' 400 "$code"
 node -e 'const x=JSON.parse(require("node:fs").readFileSync(process.argv[1]));if(x.code!=="REQUEST")process.exit(1)' "$tmp/identity-body"
 echo GATEWAY_TLS_MTLS_RUNTIME_OK
+if [[ "$#" == 2 ]]; then
+  # The edge must reject one byte over the exact envelope limit before forwarding (no token/body).
+  expect 'Studio oversized envelope' 413 "$(api -o /dev/null -w '%{http_code}' -X POST -H 'Content-Length: 10493957' -H 'Content-Type: application/octet-stream' https://api.armap.test:18443/v1/spaces/ci/maps/ci/studio/tasks/ci/capture)"
+  node .github/scripts/studio-signed-compose.mjs "$1" "$2" "$tmp"
+fi
 # Test real probe with DNS and CA trust on this disposable runner.
 printf '127.0.0.1 api.armap.test # armap-ci-probe\n' | sudo tee -a /etc/hosts >/dev/null
 export AR_MAP_PROBE_ORIGIN=https://api.armap.test:18443

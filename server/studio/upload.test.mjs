@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {decodeStudioUpload,submitStudioCapture} from './upload.mjs';
+import {decodeStudioUpload,submitStudioCapture,MAX_STUDIO_MANIFEST_BYTES,MAX_STUDIO_UPLOAD_BYTES} from './upload.mjs';
+import {MAX_MAP_BYTES} from '../../contracts/map-v1.mjs';
 import {studioManifestDigest} from '../../contracts/studio-task-v1.mjs';
 const draft={schema:1,spaceId:'space',mapId:'map',frameId:'frame',baseRevision:null,convention:'RH_Y_UP',producer:'device',descriptorAlgorithm:'brief256-v1',landmarks:[{id:'p',position:[1,2,3],descriptor:'0'.repeat(64),observations:4}]};
 const body=Buffer.from(JSON.stringify(draft)+'\n');
@@ -27,4 +28,14 @@ test('database errors mapped without leaking details',async()=>{
  for(const [code,status,reason] of [['42501',403,undefined],['40001',409,'STALE_VERSION'],['23505',409,'IDEMPOTENCY_CONFLICT'],['P0429',429,undefined],['22023',400,undefined],['XX000',503,undefined]]){
   await assert.rejects(submitStudioCapture({...input(),db:{query:async()=>{throw Object.assign(Error('private'),{code})}}}),e=>e.status===status&&e.reason===reason&&!e.message.includes('private'));
  }
+});
+
+test('exact maximum wire envelope accepted, one byte over rejected',()=>{
+ const padded=(x,max)=>{const b=Buffer.alloc(max,32);const src=Buffer.from(JSON.stringify(x));assert.ok(src.length<=max);src.copy(b);return b};
+ const map=padded(draft,MAX_MAP_BYTES);
+ const meta=padded({...manifest,mapSha256:createHash('sha256').update(map).digest('hex')},MAX_STUDIO_MANIFEST_BYTES);
+ const full=pack(meta,map);
+ assert.equal(full.length,MAX_STUDIO_UPLOAD_BYTES);
+ assert.deepEqual(decodeStudioUpload(full).body,map);
+ assert.throws(()=>decodeStudioUpload(Buffer.concat([full,Buffer.alloc(1,32)])),{status:413,code:'BODY_SIZE'});
 });

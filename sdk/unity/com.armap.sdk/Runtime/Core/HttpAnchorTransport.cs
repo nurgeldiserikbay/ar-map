@@ -51,23 +51,23 @@ namespace ArMap.Sdk
         public Task<AnchorMutation> UpdateAsync(string anchorId, string anchorVersion, RigidPose mapFromAnchor, CancellationToken ct)
         {
             if (!Ids.Valid(anchorId) || !AnchorWire.Version(anchorVersion) || !AnchorWire.Pose(mapFromAnchor)) throw AnchorHttp.Fail(SdkErrorCode.InvalidArgument);
-            return Mutate(anchorId, Patch, Head(anchorVersion) + "," + AnchorWire.PoseJson(mapFromAnchor) + "}", false, ct);
+            return Mutate(anchorId, anchorVersion, Patch, Head(anchorVersion) + "," + AnchorWire.PoseJson(mapFromAnchor) + "}", false, ct);
         }
 
         public Task<AnchorMutation> DeleteAsync(string anchorId, string anchorVersion, CancellationToken ct)
         {
             if (!Ids.Valid(anchorId) || !AnchorWire.Version(anchorVersion)) throw AnchorHttp.Fail(SdkErrorCode.InvalidArgument);
-            return Mutate(anchorId, HttpMethod.Delete, Head(anchorVersion) + "}", true, ct);
+            return Mutate(anchorId, anchorVersion, HttpMethod.Delete, Head(anchorVersion) + "}", true, ct);
         }
 
         private string Head(string anchorVersion) =>
             "{\"mapRevision\":\"" + _c.MapRevision + "\",\"generation\":" + _c.Generation.ToString(CultureInfo.InvariantCulture) + ",\"anchorVersion\":\"" + anchorVersion + "\"";
 
-        private async Task<AnchorMutation> Mutate(string anchorId, HttpMethod method, string body, bool deleted, CancellationToken ct)
+        private async Task<AnchorMutation> Mutate(string anchorId, string submittedVersion, HttpMethod method, string body, bool deleted, CancellationToken ct)
         {
             var d = await Send(method, _path + "/" + anchorId, body, null, ct).ConfigureAwait(false) as Dictionary<string, object>;
             var v = d == null ? null : AnchorWire.S(d, "anchorVersion");
-            if (d == null || AnchorWire.S(d, "anchorId") != anchorId || !AnchorWire.Version(v) || !(d.TryGetValue("deleted", out var del) && del is bool db && db == deleted))
+            if (d == null || AnchorWire.S(d, "anchorId") != anchorId || !AnchorWire.IsNextVersion(submittedVersion, v) || !(d.TryGetValue("deleted", out var del) && del is bool db && db == deleted))
                 throw AnchorHttp.Fail(SdkErrorCode.Internal);
             return new AnchorMutation(anchorId, v, deleted);
         }

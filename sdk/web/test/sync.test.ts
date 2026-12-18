@@ -87,19 +87,19 @@ function clock() {
 
 function anchorsFake(): AnchorTransport & { log: unknown[] } {
   const log: unknown[] = [];
-  let version = 1;
+  let version = 1n;
   return {
     log,
     create: async () => ({ anchorId: 'a', replayed: false }),
     resolve: async (id) => record(id, [4, 5, 6], String(version)),
     update: async (input) => {
       log.push(['update', input]);
-      version = Number(input.anchorVersion) + 1;
+      version = BigInt(input.anchorVersion) + 1n;
       return { anchorId: input.anchorId, anchorVersion: String(version), deleted: false };
     },
     remove: async (input) => {
       log.push(['remove', input]);
-      return { anchorId: input.anchorId, anchorVersion: String(Number(input.anchorVersion) + 1), deleted: true };
+      return { anchorId: input.anchorId, anchorVersion: String(BigInt(input.anchorVersion) + 1n), deleted: true };
     },
   };
 }
@@ -117,7 +117,7 @@ describe('anchor edits', () => {
   it('validates before any request and surfaces CONFLICT unchanged', async () => {
     const tr = anchorsFake();
     const s = new MarkerSpatialSession({ context: ctx, anchors: tr, worldTracking: true });
-    for (const v of ['0', '01', '', 'x'])
+    for (const v of ['0', '01', '', 'x', '1\n', '9223372036854775808'])
       await expect(s.updateAnchor('a', { anchorVersion: v, t: [0, 0, 0], q: [0, 0, 0, 1] })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(s.updateAnchor('a', { anchorVersion: '1', t: [0, 0, 0], q: [0, 0, 0, 2] })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
     await expect(s.deleteAnchor('a/b', '1')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
@@ -125,6 +125,48 @@ describe('anchor edits', () => {
     const conflicting = new MarkerSpatialSession({ context: ctx, anchors: { ...anchorsFake(), remove: async () => Promise.reject(failure('CONFLICT')) }, worldTracking: true });
     await expect(conflicting.deleteAnchor('a', '1')).rejects.toMatchObject({ code: 'CONFLICT', retryable: false });
     await expect(conflicting.deleteAnchor('a', '1')).rejects.not.toHaveProperty('reason');
+  });
+
+  it('preserves signed int64 versions exactly for both edits', async () => {
+    const tr = anchorsFake();
+    const s = new MarkerSpatialSession({ context: ctx, anchors: tr, worldTracking: true });
+    const a = await s.updateAnchor('a', { anchorVersion: '9007199254740993', t: [4, 5, 6], q: [0, 0, 0, 1] });
+    expect(a.anchorVersion).toBe('9007199254740994');
+    expect(await s.deleteAnchor('a', '9223372036854775806')).toEqual({ anchorId: 'a', anchorVersion: '9223372036854775807' });
+    await expect(s.deleteAnchor('a', '9223372036854775808')).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' });
+  });
+
+  it('rejects malformed or non-successor receipts before read-back or sync', async () => {
+    for (const [submitted, returned] of [
+      ['3', '2'], ['3', '3'], ['3', '5'],
+      ['9007199254740993', '9007199254740995'],
+      ['9223372036854775807', '9223372036854775808'],
+      ['3', '4\n'], ['3', '04'],
+    ] as const) {
+      let reads = 0;
+      const tr: AnchorTransport = {
+        ...anchorsFake(),
+        resolve: async (id) => { reads++; return record(id, [1, 2, 3], returned); },
+        update: async () => ({ anchorId: 'a', anchorVersion: returned, deleted: false }),
+        remove: async () => ({ anchorId: 'a', anchorVersion: returned, deleted: true }),
+      };
+      const s = new MarkerSpatialSession({ context: ctx, anchors: tr, worldTracking: true });
+      await expect(s.updateAnchor('a', { anchorVersion: submitted, t: [1, 2, 3], q: [0, 0, 0, 1] })).rejects.toMatchObject({ code: 'INTERNAL' });
+      await expect(s.deleteAnchor('a', submitted)).rejects.toMatchObject({ code: 'INTERNAL' });
+      expect(reads).toBe(0);
+    }
+  });
+
+  it('checks the submitted version even if the caller mutates the edit object', async () => {
+    const edit = { anchorVersion: '1', t: [1, 2, 3] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number] };
+    const s = new MarkerSpatialSession({
+      context: ctx, worldTracking: true,
+      anchors: { ...anchorsFake(), update: async () => {
+        edit.anchorVersion = '2';
+        return { anchorId: 'a', anchorVersion: '3', deleted: false };
+      } },
+    });
+    await expect(s.updateAnchor('a', edit)).rejects.toMatchObject({ code: 'INTERNAL' });
   });
 
   it('409 reason from the transport reaches the caller; unknown reasons are dropped', async () => {

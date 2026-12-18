@@ -90,6 +90,35 @@ namespace ArMap.Sdk.Tests
             Assert.That(c.Done, Is.True);
         }
 
+        [TestCase("3", "2")]
+        [TestCase("3", "3")]
+        [TestCase("3", "5")]
+        [TestCase("9007199254740993", "9007199254740995")]
+        [TestCase("9223372036854775807", "9223372036854775808")]
+        public async Task HttpEditReceiptsMustBeExactSuccessor(string submitted, string returned)
+        {
+            string Receipt(bool deleted) => "{\"anchorId\":\"a\",\"anchorVersion\":\"" + returned + "\",\"deleted\":" + (deleted ? "true" : "false") + "}";
+            var h = new Script(S("/anchors/a", Receipt(false)), S("/anchors/a", Receipt(true)));
+            using var tr = new HttpAnchorTransport("https://example.invalid", Ctx, ct => Task.FromResult(Token), h);
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => tr.UpdateAsync("a", submitted, Poses.Identity, default))).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => tr.DeleteAsync("a", submitted, default))).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That(h.Done, Is.True);
+            Assert.That(h.Seen.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task HttpEditsPreserveInt64AndRejectOutOfRangeInput()
+        {
+            var h = new Script(
+                S("/anchors/a", "{\"anchorId\":\"a\",\"anchorVersion\":\"9007199254740994\",\"deleted\":false}"),
+                S("/anchors/a", "{\"anchorId\":\"a\",\"anchorVersion\":\"9223372036854775807\",\"deleted\":true}"));
+            using var tr = new HttpAnchorTransport("https://example.invalid", Ctx, ct => Task.FromResult(Token), h);
+            Assert.That((await tr.UpdateAsync("a", "9007199254740993", Poses.Identity, default)).AnchorVersion, Is.EqualTo("9007199254740994"));
+            Assert.That((await tr.DeleteAsync("a", "9223372036854775806", default)).AnchorVersion, Is.EqualTo("9223372036854775807"));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => tr.DeleteAsync("a", "9223372036854775808", default))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
+            Assert.That(h.Seen.Count, Is.EqualTo(2));
+        }
+
         [Test]
         public async Task ConflictReasonParsedOnlyWhenKnown()
         {
@@ -230,10 +259,12 @@ namespace ArMap.Sdk.Tests
         private sealed class FakeEdits : IAnchorEditTransport
         {
             public readonly List<string> Log = new List<string>();
+            public string UpdateVersion = "2", DeleteVersion = "3";
+            public int ResolveCalls;
             public Task<AnchorReceipt> CreateAsync(string k, RigidPose p, CancellationToken ct) => Task.FromResult(new AnchorReceipt("a", false));
-            public Task<AnchorRecord> ResolveAsync(string id, CancellationToken ct) => Task.FromResult(Rec(id, "2"));
-            public Task<AnchorMutation> UpdateAsync(string id, string v, RigidPose p, CancellationToken ct) { Log.Add("update " + id + " " + v); return Task.FromResult(new AnchorMutation(id, "2", false)); }
-            public Task<AnchorMutation> DeleteAsync(string id, string v, CancellationToken ct) { Log.Add("delete " + id + " " + v); return Task.FromResult(new AnchorMutation(id, "3", true)); }
+            public Task<AnchorRecord> ResolveAsync(string id, CancellationToken ct) { ResolveCalls++; return Task.FromResult(Rec(id, UpdateVersion)); }
+            public Task<AnchorMutation> UpdateAsync(string id, string v, RigidPose p, CancellationToken ct) { Log.Add("update " + id + " " + v); return Task.FromResult(new AnchorMutation(id, UpdateVersion, false)); }
+            public Task<AnchorMutation> DeleteAsync(string id, string v, CancellationToken ct) { Log.Add("delete " + id + " " + v); return Task.FromResult(new AnchorMutation(id, DeleteVersion, true)); }
         }
 
         /// <summary>Pumps until the pending refresh has completed and its event is delivered.</summary>
@@ -255,6 +286,36 @@ namespace ArMap.Sdk.Tests
             Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.DeleteAnchorAsync("a", "0"))).Code, Is.EqualTo(SdkErrorCode.InvalidArgument));
             var plain = new MarkerSpatialSession(Ctx, new PlainAnchors(), true);
             Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => plain.DeleteAnchorAsync("a", "1"))).Code, Is.EqualTo(SdkErrorCode.Unsupported));
+        }
+
+        [TestCase("3", "2")]
+        [TestCase("3", "3")]
+        [TestCase("3", "5")]
+        [TestCase("9007199254740993", "9007199254740995")]
+        [TestCase("9223372036854775807", "9223372036854775808")]
+        [TestCase("3", "04")]
+        [TestCase("3", "4\n")]
+        public async Task SessionRejectsInvalidCustomTransportReceipts(string submitted, string returned)
+        {
+            var tr = new FakeEdits { UpdateVersion = returned, DeleteVersion = returned };
+            var s = new MarkerSpatialSession(Ctx, tr, true);
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.UpdateAnchorAsync("a",
+                new AnchorUpdate { AnchorVersion = submitted, Pose = Poses.Identity }))).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That((await AsyncAssert.ThrowsAsync<SdkException>(() => s.DeleteAnchorAsync("a", submitted))).Code, Is.EqualTo(SdkErrorCode.Internal));
+            Assert.That(tr.ResolveCalls, Is.Zero);
+            Assert.That(tr.Log.Count, Is.EqualTo(2));
+        }
+
+        [Test]
+        public async Task SessionEditPreservesFullInt64Range()
+        {
+            var tr = new FakeEdits { UpdateVersion = "9007199254740994", DeleteVersion = "9223372036854775807" };
+            var s = new MarkerSpatialSession(Ctx, tr, true);
+            var a = await s.UpdateAnchorAsync("a", new AnchorUpdate { AnchorVersion = "9007199254740993", Pose = Poses.Identity });
+            var d = await s.DeleteAnchorAsync("a", "9223372036854775806");
+            Assert.That(a.AnchorVersion, Is.EqualTo("9007199254740994"));
+            Assert.That(d.AnchorVersion, Is.EqualTo("9223372036854775807"));
+            Assert.That(tr.ResolveCalls, Is.EqualTo(1));
         }
 
         private sealed class PlainAnchors : IAnchorTransport

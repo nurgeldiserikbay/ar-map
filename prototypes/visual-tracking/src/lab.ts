@@ -207,6 +207,7 @@ const stageMs = { klt: [] as number[], pose: [] as number[], map: [] as number[]
 let markerCm = 17;
 let t0 = 0;
 let stopTimer: number | null = null;
+let checkpointTimer: number | null = null;
 let last: { out: LiteOutput; K: Intrinsics } | null = null;
 let savedMap: { X: [number, number, number]; desc: Uint32Array }[] | null = null;
 let relocStart: number | null = null;
@@ -296,7 +297,10 @@ async function start(): Promise<void> {
   grabCtx = grab.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D;
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module', name: 'tracking-lab' });
   worker.onmessage = (ev: MessageEvent<FromWorker>) => onReply(ev.data);
-  worker.onerror = (ev) => log(`ошибка воркера: ${ev.message}`);
+  worker.onerror = (ev) => {
+    noteError(`worker: ${ev.message}`);
+    log(`ошибка воркера: ${ev.message}`);
+  };
   const cfg: StartMsg = {
     type: 'start',
     cfg: {
@@ -324,6 +328,16 @@ async function start(): Promise<void> {
   $('setup').style.display = 'none';
   $('cam').style.display = 'block';
   if (test.seconds) stopTimer = window.setTimeout(stop, test.seconds * 1000);
+  lastReport = null;
+  pageErrors.length = 0;
+  checkpointTimer = window.setInterval(() => {
+    try {
+      const r = report();
+      savePending({ ...r, incomplete: true, timeline: r.timeline.slice(-3000) });
+    } catch (e) {
+      noteError(`checkpoint: ${String(e)}`);
+    }
+  }, 5000);
   log(`тест «${test.label}», вариант ${variant}, профиль ${profile.label}, ${W}×${H}`);
   scheduleNext();
 }
@@ -388,6 +402,7 @@ function step(tCapture: number): void {
       (e: unknown) => {
         inFlight = Math.max(0, inFlight - 1);
         grabMode = 'canvas';
+        noteError(`createImageBitmap: ${String(e)}`);
         log(`быстрое копирование кадра не сработало (${String(e)}), обычное`);
       },
     );
@@ -465,6 +480,7 @@ function onReply(r: FromWorker): void {
   inFlight = Math.max(0, inFlight - 1);
   if (r.buffer && spares.length < MAX_IN_FLIGHT) spares.push(r.buffer);
   if (r.type === 'error') {
+    noteError(`worker reply: ${r.message}`);
     if (grabMode === 'bitmap' && r.message.startsWith('bitmap read failed')) {
       grabMode = 'canvas';
       return log(`воркер не прочитал кадр (${r.message}), переключаюсь на обычное копирование`);
@@ -691,6 +707,7 @@ function report() {
     summary: summary(),
     scan: scanChecks.length ? scanChecks : null,
     room: roomScans.length ? { tape: $<HTMLInputElement>('roomTape').value.trim() || null, scans: roomScans } : null,
+    errors: [...pageErrors],
     timeline: samples,
   };
 }
@@ -719,17 +736,58 @@ keyInput.addEventListener('change', () => {
   localStorage.setItem(KEY_STORE, keyInput.value.trim().toLowerCase());
   void checkKey();
 });
-void checkKey();
+void checkKey().then(() => sendPending());
 
-async function upload(rep: object): Promise<void> {
+async function upload(rep: object): Promise<boolean> {
   const key = keyInput.value.trim().toLowerCase();
-  if (!key) return;
+  if (!key) {
+    uploadState('Пароля нет: отчёт не отправлен. Сохраните его кнопкой «Сохранить отчёт JSON».');
+    return false;
+  }
+  let said: string;
+  let ok = false;
   try {
     const r = await fetch('/api/reports', { method: 'POST', headers: { 'content-type': 'application/json', 'x-upload-key': key }, body: JSON.stringify(rep) });
     const b = (await r.json().catch(() => ({}))) as { id?: string; error?: string };
-    log(r.ok ? `отчёт отправлен: ${b.id}` : `отчёт не отправлен: ${b.error ?? r.status}. Сохраните его кнопкой.`);
+    ok = r.ok;
+    said = r.ok ? `Отчёт отправлен (${b.id}).` : `Отчёт не отправлен: ${b.error ?? r.status}. Сохраните его кнопкой.`;
+  } catch (e) {
+    said = `Отчёт не отправлен: нет сети (${e instanceof Error ? e.message : String(e)}). Он отправится сам при следующем открытии страницы.`;
+  }
+  log(said);
+  uploadState(said);
+  return ok;
+}
+
+// A report that was not sent (no network, page closed or crashed mid-test) is kept in this browser and
+// sent on the next visit. While a test runs, a partial report is saved every few seconds, so a test the
+// browser killed still leaves a report (incomplete: true) with the errors the page saw.
+const PENDING_KEY = 'armap-lab-pending-report';
+const pageErrors: string[] = [];
+const noteError = (m: string): void => {
+  if (pageErrors.length < 30) pageErrors.push(`${Math.round(performance.now() - t0)} мс: ${m}`.slice(0, 300));
+};
+window.addEventListener('error', (e) => noteError(`${e.message} ${e.filename ?? ''}:${e.lineno ?? ''}`));
+window.addEventListener('unhandledrejection', (e) => noteError(`promise: ${String((e as PromiseRejectionEvent).reason)}`));
+
+function savePending(rep: object): void {
+  try {
+    localStorage.setItem(PENDING_KEY, JSON.stringify(rep));
   } catch {
-    log('отчёт не отправлен: нет сети. Сохраните его кнопкой.');
+    /* storage full: the report stays only in memory */
+  }
+}
+
+async function sendPending(): Promise<void> {
+  const text = localStorage.getItem(PENDING_KEY);
+  if (!text || !keyInput.value.trim()) return;
+  try {
+    if (await upload(JSON.parse(text))) {
+      localStorage.removeItem(PENDING_KEY);
+      log('отправлен отчёт прошлого теста, который тогда не ушёл');
+    }
+  } catch {
+    localStorage.removeItem(PENDING_KEY);
   }
 }
 
@@ -753,17 +811,26 @@ function stop(): void {
   inFlight = 0;
   imuSource?.stop();
   imuSource = null;
+  if (checkpointTimer !== null) clearInterval(checkpointTimer);
+  checkpointTimer = null;
   $('cam').style.display = 'none';
   $('setup').style.display = 'block';
-  const sm = summary();
-  log(
-    `ИТОГ «${test.label}» (${variant}): ${sm.fps ?? '—'} кадр/с, обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс, задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс, ` +
-      `вычисления ${coreLabel(sm.compute)}, этапы трекера p95: KLT ${f1(sm.trackerStagesMs.klt!.p95)}, PnP ${f1(sm.trackerStagesMs.pose!.p95)}, карта ${f1(sm.trackerStagesMs.map!.p95)}, всего ${f1(sm.trackerStagesMs.total!.p95)} мс, ` +
-      `пропуски ${(sm.droppedShare * 100).toFixed(0)} %, локальный BA ${sm.localBa.impl ?? '—'} (${sm.localBa.runs} выз., p95 ${sm.localBa.runs ? sm.localBa.msP95.toFixed(1) : '—'} мс), память ${sm.heapMaxMB ?? '—'} МБ, карта ${sm.landmarksMax} т., потери ${sm.losses}, восстановление ${sm.recoveryMs.join(', ') || '—'} мс, ` +
-      `релокализация ${sm.relocalizationMs.join(', ') || '—'} мс, петли ${loops.filter((l) => l.accepted).length}, дрейф ${drift.map((d) => (d.driftM * 100).toFixed(1)).join(', ') || '—'} см. Сохраните отчёт кнопкой ниже.`,
-  );
-  lastReport = report();
-  void upload(lastReport);
+  // Build and send the report first: a failure in the summary line below must not lose it.
+  try {
+    lastReport = report();
+  } catch (e) {
+    noteError(`report: ${String(e)}`);
+  }
+  if (lastReport) {
+    savePending(lastReport);
+    const rep = lastReport;
+    void upload(rep).then((ok) => ok && localStorage.removeItem(PENDING_KEY));
+  }
+  try {
+    logSummary();
+  } catch (e) {
+    log(`итог не посчитан: ${String(e)}`);
+  }
   $<HTMLButtonElement>('start').textContent = 'Начать тест заново';
   if (!document.getElementById('saveReport')) {
     const b = document.createElement('button');
@@ -772,6 +839,16 @@ function stop(): void {
     b.addEventListener('click', () => lastReport && download(`tracking-lab-${lastReport.profile}-${lastReport.test}-${lastReport.variant}-${lastReport.summary.compute.requested}-${Date.now()}.json`, JSON.stringify(lastReport)));
     $('start').after(b);
   }
+}
+
+function logSummary(): void {
+  const sm = summary();
+  log(
+    `ИТОГ «${test.label}» (${variant}): ${sm.fps ?? '—'} кадр/с, обработка p50/p95 ${sm.workerMsP50.toFixed(0)}/${sm.workerMsP95.toFixed(0)} мс, задержка p50/p95 ${sm.latencyMsP50.toFixed(0)}/${sm.latencyMsP95.toFixed(0)} мс, ` +
+      `вычисления ${coreLabel(sm.compute)}, этапы трекера p95: KLT ${f1(sm.trackerStagesMs.klt!.p95)}, PnP ${f1(sm.trackerStagesMs.pose!.p95)}, карта ${f1(sm.trackerStagesMs.map!.p95)}, всего ${f1(sm.trackerStagesMs.total!.p95)} мс, ` +
+      `пропуски ${(sm.droppedShare * 100).toFixed(0)} %, локальный BA ${sm.localBa.impl ?? '—'} (${sm.localBa.runs} выз., p95 ${sm.localBa.runs ? sm.localBa.msP95.toFixed(1) : '—'} мс), память ${sm.heapMaxMB ?? '—'} МБ, карта ${sm.landmarksMax} т., потери ${sm.losses}, восстановление ${sm.recoveryMs.join(', ') || '—'} мс, ` +
+      `релокализация ${sm.relocalizationMs.join(', ') || '—'} мс, петли ${loops.filter((l) => l.accepted).length}, дрейф ${drift.map((d) => (d.driftM * 100).toFixed(1)).join(', ') || '—'} см. Метка: ${markerLine(sm.markers)}.`,
+  );
 }
 let lastReport: ReturnType<typeof report> | null = null;
 

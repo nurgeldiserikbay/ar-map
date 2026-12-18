@@ -67,7 +67,13 @@ function withItems(g: RoomGeometry, placed: ArrangePlacement[]): RoomGeometry {
 
 function checkValid(g: RoomGeometry, placed: ArrangePlacement[]) {
   for (const p of placed) {
-    for (const [x, z] of p.footprint) for (const w of g.walls) expect(w.normal[0] * x + w.normal[1] * z - w.d).toBeGreaterThanOrEqual(-1e-9);
+    for (const [x, z] of p.footprint)
+      for (const w of g.walls) {
+        // Walls are their seen part plus 0.3 m (segments).
+        const ex = w.to[0] - w.from[0], ez = w.to[1] - w.from[1], len = Math.hypot(ex, ez);
+        const t = ((x - w.from[0]) * ex + (z - w.from[1]) * ez) / len;
+        if (t >= -0.3 && t <= len + 0.3) expect(w.normal[0] * x + w.normal[1] * z - w.d).toBeGreaterThanOrEqual(-1e-9);
+      }
     for (const b of g.obstacles) {
       const box: [number, number][] = [[b.min[0], b.min[2]], [b.max[0], b.min[2]], [b.max[0], b.max[2]], [b.min[0], b.max[2]]];
       expect(overlap(p.footprint, box), `${p.id} on real furniture`).toBe(false);
@@ -214,6 +220,92 @@ describe('room arrangement', () => {
       expect(Math.sin(p.yawRad)).toBeCloseTo(Math.sin(q.yawRad), 12);
       expect(Math.cos(p.yawRad)).toBeCloseTo(-Math.cos(q.yawRad), 12);
     });
+  });
+});
+
+describe('harder rooms', () => {
+  /** Rectangle room w × l (x ±w/2, z ±l/2), 0.1 m cells, four walls, all floor seen. */
+  function box(w: number, l: number): RoomGeometry {
+    const cellM = 0.1, x0 = -w / 2 - 0.2, z0 = -l / 2 - 0.2, cols = Math.round((w + 0.4) / cellM), rows = Math.round((l + 0.4) / cellM);
+    const cells = new Uint8Array(cols * rows);
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < cols; i++) {
+        const x = x0 + (i + 0.5) * cellM, z = z0 + (j + 0.5) * cellM;
+        cells[j * cols + i] = Math.abs(x) > w / 2 || Math.abs(z) > l / 2 ? OUTSIDE : FREE;
+      }
+    const h = w / 2, k = l / 2;
+    return {
+      version: 'room-geometry-v0',
+      points: { used: 1, total: 1 },
+      floor: { y: 0, points: 1 },
+      ceiling: null,
+      walls: [wall([1, 0], -h, [-h, -k], [-h, k]), wall([-1, 0], -h, [h, -k], [h, k]), wall([0, 1], -k, [-h, -k], [h, -k]), wall([0, -1], -k, [-h, k], [h, k])],
+      obstacles: [],
+      grid: { cellM, x0, z0, cols, rows, cells },
+    };
+  }
+
+  it('uses both wings of an L-shaped room (walls are segments, not endless planes)', () => {
+    // Wing A: x 0..4, z 0..3; wing B: x 0..2, z 3..6. The inner wall z = 3 (x 2..4) must not shut wing B.
+    const cellM = 0.1, x0 = -0.2, z0 = -0.2, cols = 44, rows = 64;
+    const cells = new Uint8Array(cols * rows);
+    for (let j = 0; j < rows; j++)
+      for (let i = 0; i < cols; i++) {
+        const x = x0 + (i + 0.5) * cellM, z = z0 + (j + 0.5) * cellM;
+        const inA = x > 0 && x < 4 && z > 0 && z < 3;
+        const inB = x > 0 && x < 2 && z >= 3 && z < 6;
+        cells[j * cols + i] = inA || inB ? FREE : OUTSIDE;
+      }
+    const g: RoomGeometry = {
+      version: 'room-geometry-v0',
+      points: { used: 1, total: 1 },
+      floor: { y: 0, points: 1 },
+      ceiling: null,
+      walls: [
+        wall([0, 1], 0, [0, 0], [4, 0]),
+        wall([1, 0], 0, [0, 0], [0, 6]),
+        wall([-1, 0], -4, [4, 0], [4, 3]),
+        wall([0, -1], -3, [2, 3], [4, 3]),
+        wall([-1, 0], -2, [2, 3], [2, 6]),
+        wall([0, -1], -6, [0, 6], [2, 6]),
+      ],
+      obstacles: [],
+      grid: { cellM, x0, z0, cols, rows, cells },
+    };
+    const set: ArrangeItem[] = [
+      { id: 'bed', size: [1.4, 0.5, 2.0], kind: 'wall' },
+      { id: 'wardrobe', size: [1.2, 2.0, 0.6], kind: 'wall', frontClearM: 0.6 },
+      { id: 'desk', size: [1.0, 0.75, 0.5], kind: 'wall' },
+      { id: 'plant', size: [0.4, 1.2, 0.4], kind: 'corner' },
+      { id: 'lamp', size: [0.3, 1.6, 0.3], kind: 'corner' },
+    ];
+    const r = arrangeRoom(g, set, { keepReachable: [[3.5, 0.5], [1, 5.5]] });
+    expect(r.skipped).toEqual([]);
+    checkValid(g, r.placed);
+    // Every footprint is on room floor, and wing B is used.
+    for (const p of r.placed)
+      for (const [x, z] of p.footprint) expect((x >= -1e-9 && x <= 4 && z >= -1e-9 && z <= 3) || (x >= -1e-9 && x <= 2 && z >= 3 - 1e-9 && z <= 6), p.id).toBe(true);
+    expect(r.placed.some((p) => p.position[2] > 3.2)).toBe(true);
+    // room-nav treats walls as endless planes; the outside cells bound this room, so walk it without the wall list.
+    const nav = buildNavGrid({ ...withItems(g, r.placed), walls: [] }, { agentRadiusM: 0.25, unknown: 'blocked' })!;
+    expect(findPath(nav, [3.5, 0.5], [1, 5.5])).not.toBeNull();
+  });
+
+  it('gives an item that did not fit a second chance in another order', () => {
+    // 2.6 × 3.4 m: the shelf alone in the middle of a long wall (forced first) leaves no wall for the big bed;
+    // bed first, then the shelf at the free end, fits both.
+    const g = box(2.6, 3.4);
+    const r = arrangeRoom(g, [{ id: 'shelf', size: [0.8, 1.6, 0.3], kind: 'wall' }, { id: 'bed', size: [2.4, 0.5, 2.3], kind: 'wall' }], { hints: [{ id: 'shelf', order: 0 }] });
+    expect(r.skipped).toEqual([]);
+    expect(r.placed.map((p) => p.id)).toEqual(['bed', 'shelf']);
+    checkValid(g, r.placed);
+  });
+
+  it('keeps the first order when another order places no more', () => {
+    // 2.6 × 2.6: the bed fills the room, so bed and shelf never fit together; the hinted order stays.
+    const r = arrangeRoom(box(2.6, 2.6), [{ id: 'shelf', size: [0.8, 1.6, 0.3], kind: 'wall' }, { id: 'bed', size: [2.4, 0.5, 2.3], kind: 'wall' }], { hints: [{ id: 'shelf', order: 0 }] });
+    expect(r.placed.map((p) => p.id)).toEqual(['shelf']);
+    expect(r.skipped).toEqual([{ id: 'bed', reason: 'no-space' }]);
   });
 });
 

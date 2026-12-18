@@ -29,7 +29,8 @@ namespace ArMap.Sdk.Tests
             _ => "skipped",
         };
 
-        private static List<RoomArrange.Item> Items() => Root.GetProperty("items").EnumerateArray().Select(e =>
+        private static List<RoomArrange.Item> Items() => Items(Root.GetProperty("items"));
+        private static List<RoomArrange.Item> Items(JsonElement list) => list.EnumerateArray().Select(e =>
         {
             var s = e.GetProperty("size").EnumerateArray().Select(x => x.GetDouble()).ToArray();
             return new RoomArrange.Item
@@ -83,7 +84,7 @@ namespace ArMap.Sdk.Tests
         public void Arrange(string name)
         {
             var c = Root.GetProperty("cases").EnumerateArray().First(x => x.GetProperty("name").GetString() == name);
-            var got = RoomArrange.Arrange(Room(c.GetProperty("room").GetString()), Items(), Opts(c.GetProperty("options")));
+            var got = RoomArrange.Arrange(Room(c.GetProperty("room").GetString()), c.TryGetProperty("items", out var own) ? Items(own) : Items(), Opts(c.GetProperty("options")));
             var want = c.GetProperty("expected");
             var wp = want.GetProperty("placed").EnumerateArray().ToArray();
             Assert.That(got.Placed.Select(p => p.Id), Is.EqualTo(wp.Select(p => p.GetProperty("id").GetString())));

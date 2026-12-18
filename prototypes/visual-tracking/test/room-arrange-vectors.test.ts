@@ -53,6 +53,46 @@ function coarse(): RoomGeometry {
   };
 }
 
+/** L-shaped: wing x 0..4, z 0..3 and wing x 0..2, z 3..6 (walls are segments). */
+function lroom(): RoomGeometry {
+  const cellM = 0.1, x0 = -0.2, z0 = -0.2, cols = 44, rows = 64;
+  const cells = new Uint8Array(cols * rows);
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) {
+      const x = x0 + (i + 0.5) * cellM, z = z0 + (j + 0.5) * cellM;
+      cells[j * cols + i] = (x > 0 && x < 4 && z > 0 && z < 3) || (x > 0 && x < 2 && z >= 3 && z < 6) ? FREE : OUTSIDE;
+    }
+  return {
+    version: 'room-geometry-v0',
+    points: { used: 1, total: 1 },
+    floor: { y: 0, points: 1 },
+    ceiling: null,
+    walls: [wall([0, 1], 0, [0, 0], [4, 0]), wall([1, 0], 0, [0, 0], [0, 6]), wall([-1, 0], -4, [4, 0], [4, 3]), wall([0, -1], -3, [2, 3], [4, 3]), wall([-1, 0], -2, [2, 3], [2, 6]), wall([0, -1], -6, [0, 6], [2, 6])],
+    obstacles: [],
+    grid: { cellM, x0, z0, cols, rows, cells },
+  };
+}
+
+/** 2.6 × 3.4 m box: a bed only fits when it goes before the shelf. */
+function small(): RoomGeometry {
+  const cellM = 0.1, x0 = -1.5, z0 = -1.9, cols = 30, rows = 38;
+  const cells = new Uint8Array(cols * rows);
+  for (let j = 0; j < rows; j++)
+    for (let i = 0; i < cols; i++) {
+      const x = x0 + (i + 0.5) * cellM, z = z0 + (j + 0.5) * cellM;
+      cells[j * cols + i] = Math.abs(x) > 1.3 || Math.abs(z) > 1.7 ? OUTSIDE : FREE;
+    }
+  return {
+    version: 'room-geometry-v0',
+    points: { used: 1, total: 1 },
+    floor: { y: 0, points: 1 },
+    ceiling: null,
+    walls: [wall([1, 0], -1.3, [-1.3, -1.7], [-1.3, 1.7]), wall([-1, 0], -1.3, [1.3, -1.7], [1.3, 1.7]), wall([0, 1], -1.7, [-1.3, -1.7], [1.3, -1.7]), wall([0, -1], -1.7, [-1.3, 1.7], [1.3, 1.7])],
+    obstacles: [],
+    grid: { cellM, x0, z0, cols, rows, cells },
+  };
+}
+
 const items: ArrangeItem[] = [
   { id: 'wardrobe', size: [1.2, 2.0, 0.6], kind: 'wall', frontClearM: 0.6 },
   { id: 'bed', size: [1.4, 0.5, 2.0], kind: 'wall' },
@@ -64,7 +104,7 @@ const items: ArrangeItem[] = [
   { id: 'piano', size: [5, 1.2, 1.5], kind: 'wall' },
 ];
 
-const cases: { name: string; room: 'bedroom' | 'coarse'; options: ArrangeOptions }[] = [
+const cases: { name: string; room: 'bedroom' | 'coarse' | 'lroom' | 'small'; options: ArrangeOptions; items?: ArrangeItem[] }[] = [
   { name: 'bedroom-default', room: 'bedroom', options: { keepReachable: [[0, -2.2], [1.6, 1.2]] } },
   { name: 'bedroom-lh-blocked', room: 'bedroom', options: { unknown: 'blocked', handedness: 'lh', walkwayM: 0.7 } },
   {
@@ -73,6 +113,13 @@ const cases: { name: string; room: 'bedroom' | 'coarse'; options: ArrangeOptions
     options: { hints: [{ id: 'bed', wall: 0 }, { id: 'chair', near: 'table', face: 'table' }, { id: 'petbed', skip: true }, { id: 'plant', order: 0, kind: 'wall', wall: 2 }] },
   },
   { name: 'coarse-default', room: 'coarse', options: {} },
+  { name: 'lroom-lh', room: 'lroom', options: { keepReachable: [[3.5, 0.5], [1, 5.5]], handedness: 'lh' } },
+  {
+    name: 'small-retry',
+    room: 'small',
+    options: { hints: [{ id: 'shelf', order: 0 }] },
+    items: [{ id: 'shelf', size: [0.8, 1.6, 0.3], kind: 'wall' }, { id: 'bed', size: [2.4, 0.5, 2.3], kind: 'wall' }, { id: 'piano', size: [5, 1.2, 1.5], kind: 'wall' }],
+  },
   { name: 'coarse-allow-lh', room: 'coarse', options: { unknown: 'allow', handedness: 'lh', spacingM: 0.1, wallGapM: 0.05, stepM: 0.2, pickBest: 3 } },
 ];
 
@@ -88,12 +135,12 @@ const deep = (v: unknown): unknown => (typeof v === 'number' ? r(v) : Array.isAr
 const json = (g: RoomGeometry) => ({ ...g, grid: { ...g.grid!, cells: [...g.grid!.cells] } });
 
 function build() {
-  const rooms = { bedroom: bedroom(), coarse: coarse() };
+  const rooms = { bedroom: bedroom(), coarse: coarse(), lroom: lroom(), small: small() };
   return deep({
-    version: 'room-arrange-v0-vectors-1',
-    rooms: { bedroom: json(rooms.bedroom), coarse: json(rooms.coarse) },
+    version: 'room-arrange-v0-vectors-2',
+    rooms: { bedroom: json(rooms.bedroom), coarse: json(rooms.coarse), lroom: json(rooms.lroom), small: json(rooms.small) },
     items,
-    cases: cases.map((c) => ({ ...c, expected: arrangeRoom(rooms[c.room], items, c.options) })),
+    cases: cases.map((c) => ({ ...c, expected: arrangeRoom(rooms[c.room], c.items ?? items, c.options) })),
     prompts: (['bedroom', 'coarse'] as const).map((room) => ({ room, style: room === 'bedroom' ? 'уютно, кровать у окна' : '', expected: arrangePrompt(rooms[room], items, room === 'bedroom' ? 'уютно, кровать у окна' : '') })),
     answers: answers.map((text) => ({ text, expected: parseArrangeHints(text, items, rooms.bedroom) })),
   });
@@ -106,7 +153,7 @@ describe('room-arrange-v0 golden vectors', () => {
     expect(JSON.parse(readFileSync(FILE, 'utf8'))).toEqual(now);
     // Every case places something and skips something (the piano never fits).
     for (const c of (now as { cases: { expected: { placed: unknown[]; skipped: { id: string }[] } }[] }).cases) {
-      expect(c.expected.placed.length).toBeGreaterThan(2);
+      expect(c.expected.placed.length).toBeGreaterThanOrEqual(2);
       expect(c.expected.skipped.some((s) => s.id === 'piano')).toBe(true);
     }
   });

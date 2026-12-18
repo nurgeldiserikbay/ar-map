@@ -2,7 +2,8 @@
  * Automatic arrangement of virtual items (furniture, decor, a pet bed) in a
  * real room: given room geometry (room-geometry-v0) and a list of items the
  * player has, find a pose for each so that
- *  - it stands on seen floor, inside the walls, off real furniture,
+ *  - it stands on seen floor, inside the walls (as segments: the seen part
+ *    plus 0.3 m, so L-shaped rooms keep both wings), off real furniture,
  *  - items do not overlap each other or the free space kept in front of them,
  *  - a walkway stays: the floor a person (walkwayM wide) can walk on is not
  *    split into new parts, and given points (a door, the player) stay
@@ -191,7 +192,25 @@ function cellsIn(g: RoomGeometry, r: Rect): number[] {
   return out;
 }
 
-const insideWalls = (g: RoomGeometry, r: Rect): boolean => corners(r).every(([x, z]) => g.walls.every((w) => w.normal[0] * x + w.normal[1] * z - w.d >= 0));
+/** Walls count this far past their seen ends, m (corners close; as room-colliders wallExtendM, plus slack). */
+const WALL_END_M = 0.3;
+
+/**
+ * Signed distance from a wall to (x, z) (positive inside the room), or +Infinity when (x, z) is not beside the
+ * seen part of the wall: walls are segments, not endless planes, so the wing of an L-shaped room behind the
+ * line of another wall stays usable.
+ */
+function wallDistance(w: RoomGeometry['walls'][number], x: number, z: number): number {
+  const ex = w.to[0] - w.from[0];
+  const ez = w.to[1] - w.from[1];
+  const len = Math.sqrt(ex * ex + ez * ez);
+  if (len < 1e-9) return Infinity;
+  const t = ((x - w.from[0]) * ex + (z - w.from[1]) * ez) / len;
+  if (t < -WALL_END_M || t > len + WALL_END_M) return Infinity;
+  return w.normal[0] * x + w.normal[1] * z - w.d;
+}
+
+const insideWalls = (g: RoomGeometry, r: Rect): boolean => corners(r).every(([x, z]) => g.walls.every((w) => wallDistance(w, x, z) >= 0));
 
 /** Walkable cells for a person and their connected parts (4-neighbour). */
 function walkMap(g: RoomGeometry, rects: Rect[], radius: number, unknownBlocked: boolean): { label: Int32Array; sizes: number[] } {
@@ -227,7 +246,7 @@ function walkMap(g: RoomGeometry, rects: Rect[], radius: number, unknownBlocked:
       if (dist[k]! - cellM * 0.5 < radius) continue;
       const x = x0 + (i + 0.5) * cellM;
       const z = z0 + (j + 0.5) * cellM;
-      if (g.walls.some((w) => w.normal[0] * x + w.normal[1] * z - w.d < radius)) continue;
+      if (g.walls.some((w) => wallDistance(w, x, z) < radius)) continue;
       ok[k] = 1;
     }
   const sizes: number[] = [];
@@ -304,6 +323,8 @@ const hyp = (a: number, b: number) => Math.sqrt(a * a + b * b);
 /**
  * Place the items. Greedy, in order (hint order, priority, larger footprint,
  * input order): for each item the best-scoring pose that passes the checks.
+ * Items that did not fit get a second chance: each is tried first once, and
+ * the order that places more items is kept.
  */
 export function arrangeRoom(g: RoomGeometry, items: readonly ArrangeItem[], o: ArrangeOptions = {}): ArrangeResult {
   const walkway = o.walkwayM ?? 0.6;
@@ -376,175 +397,196 @@ export function arrangeRoom(g: RoomGeometry, items: readonly ArrangeItem[], o: A
     if (len > longest) (longest = len), (mainYaw = Math.atan2(w.normal[0], w.normal[1]));
   }
 
-  const placedRects: Rect[] = [];
-  const clearRects: Rect[] = [];
-  const byId = new Map<string, Rect>();
-  const placed: ArrangePlacement[] = [];
-  const skipped: ArrangeResult['skipped'] = [];
   const obstacleRects: Rect[] = g.obstacles.map((b) => ({ x: (b.min[0] + b.max[0]) / 2, z: (b.min[2] + b.max[2]) / 2, yaw: 0, hx: (b.max[0] - b.min[0]) / 2, hz: (b.max[2] - b.min[2]) / 2 }));
+  const empty = walkState(g, walkMap(g, [], radius, unknownBlocked), minCells, keep);
+  type Entry = (typeof order)[number];
 
-  let state = walkState(g, walkMap(g, [], radius, unknownBlocked), minCells, keep);
-  const before = state.area;
+  /** One greedy pass in the given order. */
+  const run = (seq: Entry[]): ArrangeResult => {
+    const placedRects: Rect[] = [];
+    const clearRects: Rect[] = [];
+    const byId = new Map<string, Rect>();
+    const placed: ArrangePlacement[] = [];
+    const skipped: ArrangeResult['skipped'] = [];
 
-  for (const { it, h } of order) {
-    if (h?.skip) {
-      skipped.push({ id: it.id, reason: 'skipped' });
-      continue;
-    }
-    const kind: ArrangeKind = h?.kind ?? it.kind ?? 'floor';
-    const hx = it.size[0] / 2;
-    const hz = it.size[2] / 2;
-    const clear = Math.max(0, it.frontClearM ?? 0);
-    const near = h?.near !== undefined ? byId.get(h.near) : undefined;
-    const face = h?.face !== undefined ? byId.get(h.face) : undefined;
-    const cands: Candidate[] = [];
-    const add = (rect: Rect, wall: number | null, score: number) => {
-      let s = score;
-      if (near) s -= 2 * hyp(rect.x - near.x, rect.z - near.z);
-      if (h?.wall !== undefined && wall === h.wall) s += 5;
-      const cl = cellsIn(g, rect);
-      let unk = 0;
-      for (const k of cl) if (k < 0 || grid.cells[k] !== FREE) unk++;
-      const share = unk / cl.length;
-      if (unknown === 'avoid') s -= 2 * share;
-      cands.push({ rect, wall, score: s, idx: cands.length, cells: cl, unknown: share });
-    };
+    let state = empty;
 
-    if (kind === 'wall' || kind === 'corner') {
-      for (let wi = 0; wi < g.walls.length; wi++) {
-        const w = g.walls[wi]!;
-        const dx = w.to[0] - w.from[0];
-        const dz = w.to[1] - w.from[1];
-        const len = hyp(dx, dz);
-        if (len < 2 * hx) continue;
-        const tx = dx / len;
-        const tz = dz / len;
-        // The seen start, moved onto the plane.
-        const off = w.normal[0] * w.from[0] + w.normal[1] * w.from[1] - w.d;
-        const fx = w.from[0] - off * w.normal[0];
-        const fz = w.from[1] - off * w.normal[1];
-        const yaw = Math.atan2(w.normal[0], w.normal[1]);
-        const n = Math.floor((len - 2 * hx) / step + 1e-9);
-        for (let k = 0; k <= n; k++) {
-          const s = hx + (n ? (k * (len - 2 * hx)) / n : (len - 2 * hx) / 2);
-          const x = fx + tx * s + w.normal[0] * (hz + wallGap);
-          const z = fz + tz * s + w.normal[1] * (hz + wallGap);
-          // Wall items: the middle of the wall; corner items (fallback when no corner fits): the ends.
-          const score = kind === 'wall' ? -0.5 * Math.abs(s - len / 2) : -3 - Math.min(s - hx, len - hx - s);
-          add({ x, z, yaw, hx, hz }, wi, score);
-        }
-      }
-      if (kind === 'corner') {
-        for (let a = 0; a < g.walls.length; a++)
-          for (let b = 0; b < g.walls.length; b++) {
-            if (a === b) continue;
-            const A = g.walls[a]!;
-            const B = g.walls[b]!;
-            const det = A.normal[0] * B.normal[1] - A.normal[1] * B.normal[0];
-            if (Math.abs(det) < 0.7) continue; // not roughly perpendicular
-            const px = (A.d * B.normal[1] - B.d * A.normal[1]) / det;
-            const pz = (A.normal[0] * B.d - B.normal[0] * A.d) / det;
-            // The corner must be near what was seen of both walls.
-            const segDist = (w: typeof A) => {
-              const ex = w.to[0] - w.from[0];
-              const ez = w.to[1] - w.from[1];
-              const l2 = ex * ex + ez * ez;
-              const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - w.from[0]) * ex + (pz - w.from[1]) * ez) / l2)) : 0;
-              return hyp(px - (w.from[0] + t * ex), pz - (w.from[1] + t * ez));
-            };
-            if (segDist(A) > 1 || segDist(B) > 1) continue;
-            // Back to wall A, side to wall B.
-            const x = px + A.normal[0] * (hz + wallGap) + B.normal[0] * (hx + wallGap);
-            const z = pz + A.normal[1] * (hz + wallGap) + B.normal[1] * (hx + wallGap);
-            add({ x, z, yaw: Math.atan2(A.normal[0], A.normal[1]), hx, hz }, a, 0);
-          }
-      }
-    } else {
-      const x0 = grid.x0;
-      const z0 = grid.z0;
-      const nx = Math.floor((grid.cols * grid.cellM) / step);
-      const nz = Math.floor((grid.rows * grid.cellM) / step);
-      for (let j = 0; j < nz; j++)
-        for (let i = 0; i < nx; i++) {
-          const x = x0 + (i + 0.5) * step;
-          const z = z0 + (j + 0.5) * step;
-          const c = grid.cells[Math.floor((z - z0) / grid.cellM) * grid.cols + Math.floor((x - x0) / grid.cellM)];
-          if (c === OBSTACLE || c === OUTSIDE || (c !== FREE && unknown !== 'allow')) continue;
-          let wallDist = Infinity;
-          for (const w of g.walls) wallDist = Math.min(wallDist, w.normal[0] * x + w.normal[1] * z - w.d);
-          const score = kind === 'center' ? -hyp(x - cx, z - cz) : Number.isFinite(wallDist) ? -Math.max(0, wallDist - Math.max(hx, hz) - 0.3) : 0;
-          if (face) {
-            add({ x, z, yaw: Math.atan2(face.x - x, face.z - z), hx, hz }, null, score);
-          } else {
-            add({ x, z, yaw: mainYaw, hx, hz }, null, score);
-            add({ x, z, yaw: mainYaw + Math.PI / 2, hx, hz }, null, score - 0.01);
-          }
-        }
-    }
-
-    cands.sort((a, b) => {
-      const d = q6(b.score) - q6(a.score);
-      return d !== 0 ? d : a.idx - b.idx;
-    });
-
-    // The first `pick` poses that pass every check compete: score plus walkable floor left (m²),
-    // so a bed does not take the middle of a wall when that cuts the room in two narrow halves.
-    let checks = 0;
-    let reason: ArrangeSkipReason = 'no-space';
-    let best: { c: Candidate; front: Rect | null; after: WalkState; value: number } | null = null;
-    let passed = 0;
-    for (const c of cands) {
-      const r = c.rect;
-      if (!insideWalls(g, r)) continue;
-      // Floor under it.
-      if (c.cells.some((k) => k >= 0 && (grid.cells[k] === OBSTACLE || grid.cells[k] === OUTSIDE))) continue;
-      if (c.unknown > 0 && (unknown === 'blocked' || (unknown === 'avoid' && c.unknown > 0.5))) continue;
-      if (obstacleRects.some((b) => rectsHit(r, b, spacing))) continue;
-      if (placedRects.some((p) => rectsHit(r, p, spacing))) continue;
-      if (clearRects.some((p) => rectsHit(r, p, 0))) continue;
-      let front: Rect | null = null;
-      if (clear > 0) {
-        front = frontRect(r, clear);
-        if (!insideWalls(g, front)) continue;
-        if (cellsIn(g, front).some((k) => k >= 0 && (grid.cells[k] === OBSTACLE || grid.cells[k] === OUTSIDE))) continue;
-        if (obstacleRects.some((b) => rectsHit(front!, b, 0)) || placedRects.some((p) => rectsHit(front!, p, 0))) continue;
-      }
-      if (checks >= maxChecks) {
-        if (!best) reason = 'walkway';
-        break;
-      }
-      checks++;
-      const after = walkState(g, walkMap(g, [...placedRects, r], radius, unknownBlocked), minCells, keep);
-      if (after.big > state.big || (state.keepOk && !after.keepOk)) {
-        reason = 'walkway';
+    for (const { it, h } of seq) {
+      if (h?.skip) {
+        skipped.push({ id: it.id, reason: 'skipped' });
         continue;
       }
-      const value = c.score + after.area;
-      if (!best || q6(value) > q6(best.value)) best = { c, front, after, value };
-      if (++passed >= pick) break;
-    }
-    if (best) {
-      const { c, front, after } = best;
-      const r = c.rect;
-      state = after;
-      placedRects.push(r);
-      if (front) clearRects.push(front);
-      byId.set(it.id, r);
-      // 'lh': z mirrored, the front stays the item's local +z (engine models face +Z): yaw π − y, not −y.
-      const yaw = wrapPi(zs > 0 ? r.yaw : Math.PI - r.yaw);
-      placed.push({
-        id: it.id,
-        kind,
-        position: [r.x, floorY, zs * r.z + 0],
-        yawRad: yaw,
-        rotation: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)],
-        footprint: corners(r).map(([x, z]) => [x, zs * z + 0] as [number, number]),
-        wall: c.wall,
-        unknownShare: c.unknown,
+      const kind: ArrangeKind = h?.kind ?? it.kind ?? 'floor';
+      const hx = it.size[0] / 2;
+      const hz = it.size[2] / 2;
+      const clear = Math.max(0, it.frontClearM ?? 0);
+      const near = h?.near !== undefined ? byId.get(h.near) : undefined;
+      const face = h?.face !== undefined ? byId.get(h.face) : undefined;
+      const cands: Candidate[] = [];
+      const add = (rect: Rect, wall: number | null, score: number) => {
+        let s = score;
+        if (near) s -= 2 * hyp(rect.x - near.x, rect.z - near.z);
+        if (h?.wall !== undefined && wall === h.wall) s += 5;
+        const cl = cellsIn(g, rect);
+        let unk = 0;
+        for (const k of cl) if (k < 0 || grid.cells[k] !== FREE) unk++;
+        const share = unk / cl.length;
+        if (unknown === 'avoid') s -= 2 * share;
+        cands.push({ rect, wall, score: s, idx: cands.length, cells: cl, unknown: share });
+      };
+
+      if (kind === 'wall' || kind === 'corner') {
+        for (let wi = 0; wi < g.walls.length; wi++) {
+          const w = g.walls[wi]!;
+          const dx = w.to[0] - w.from[0];
+          const dz = w.to[1] - w.from[1];
+          const len = hyp(dx, dz);
+          if (len < 2 * hx) continue;
+          const tx = dx / len;
+          const tz = dz / len;
+          // The seen start, moved onto the plane.
+          const off = w.normal[0] * w.from[0] + w.normal[1] * w.from[1] - w.d;
+          const fx = w.from[0] - off * w.normal[0];
+          const fz = w.from[1] - off * w.normal[1];
+          const yaw = Math.atan2(w.normal[0], w.normal[1]);
+          const n = Math.floor((len - 2 * hx) / step + 1e-9);
+          for (let k = 0; k <= n; k++) {
+            const s = hx + (n ? (k * (len - 2 * hx)) / n : (len - 2 * hx) / 2);
+            const x = fx + tx * s + w.normal[0] * (hz + wallGap);
+            const z = fz + tz * s + w.normal[1] * (hz + wallGap);
+            // Wall items: the middle of the wall; corner items (fallback when no corner fits): the ends.
+            const score = kind === 'wall' ? -0.5 * Math.abs(s - len / 2) : -3 - Math.min(s - hx, len - hx - s);
+            add({ x, z, yaw, hx, hz }, wi, score);
+          }
+        }
+        if (kind === 'corner') {
+          for (let a = 0; a < g.walls.length; a++)
+            for (let b = 0; b < g.walls.length; b++) {
+              if (a === b) continue;
+              const A = g.walls[a]!;
+              const B = g.walls[b]!;
+              const det = A.normal[0] * B.normal[1] - A.normal[1] * B.normal[0];
+              if (Math.abs(det) < 0.7) continue; // not roughly perpendicular
+              const px = (A.d * B.normal[1] - B.d * A.normal[1]) / det;
+              const pz = (A.normal[0] * B.d - B.normal[0] * A.d) / det;
+              // The corner must be near what was seen of both walls.
+              const segDist = (w: typeof A) => {
+                const ex = w.to[0] - w.from[0];
+                const ez = w.to[1] - w.from[1];
+                const l2 = ex * ex + ez * ez;
+                const t = l2 > 0 ? Math.max(0, Math.min(1, ((px - w.from[0]) * ex + (pz - w.from[1]) * ez) / l2)) : 0;
+                return hyp(px - (w.from[0] + t * ex), pz - (w.from[1] + t * ez));
+              };
+              if (segDist(A) > 1 || segDist(B) > 1) continue;
+              // Back to wall A, side to wall B.
+              const x = px + A.normal[0] * (hz + wallGap) + B.normal[0] * (hx + wallGap);
+              const z = pz + A.normal[1] * (hz + wallGap) + B.normal[1] * (hx + wallGap);
+              add({ x, z, yaw: Math.atan2(A.normal[0], A.normal[1]), hx, hz }, a, 0);
+            }
+        }
+      } else {
+        const x0 = grid.x0;
+        const z0 = grid.z0;
+        const nx = Math.floor((grid.cols * grid.cellM) / step);
+        const nz = Math.floor((grid.rows * grid.cellM) / step);
+        for (let j = 0; j < nz; j++)
+          for (let i = 0; i < nx; i++) {
+            const x = x0 + (i + 0.5) * step;
+            const z = z0 + (j + 0.5) * step;
+            const c = grid.cells[Math.floor((z - z0) / grid.cellM) * grid.cols + Math.floor((x - x0) / grid.cellM)];
+            if (c === OBSTACLE || c === OUTSIDE || (c !== FREE && unknown !== 'allow')) continue;
+            let wallDist = Infinity;
+            for (const w of g.walls) wallDist = Math.min(wallDist, wallDistance(w, x, z));
+            const score = kind === 'center' ? -hyp(x - cx, z - cz) : Number.isFinite(wallDist) ? -Math.max(0, wallDist - Math.max(hx, hz) - 0.3) : 0;
+            if (face) {
+              add({ x, z, yaw: Math.atan2(face.x - x, face.z - z), hx, hz }, null, score);
+            } else {
+              add({ x, z, yaw: mainYaw, hx, hz }, null, score);
+              add({ x, z, yaw: mainYaw + Math.PI / 2, hx, hz }, null, score - 0.01);
+            }
+          }
+      }
+
+      cands.sort((a, b) => {
+        const d = q6(b.score) - q6(a.score);
+        return d !== 0 ? d : a.idx - b.idx;
       });
-    } else skipped.push({ id: it.id, reason });
+
+      // The first `pick` poses that pass every check compete: score plus walkable floor left (m²),
+      // so a bed does not take the middle of a wall when that cuts the room in two narrow halves.
+      let checks = 0;
+      let reason: ArrangeSkipReason = 'no-space';
+      let best: { c: Candidate; front: Rect | null; after: WalkState; value: number } | null = null;
+      let passed = 0;
+      for (const c of cands) {
+        const r = c.rect;
+        if (!insideWalls(g, r)) continue;
+        // Floor under it.
+        if (c.cells.some((k) => k >= 0 && (grid.cells[k] === OBSTACLE || grid.cells[k] === OUTSIDE))) continue;
+        if (c.unknown > 0 && (unknown === 'blocked' || (unknown === 'avoid' && c.unknown > 0.5))) continue;
+        if (obstacleRects.some((b) => rectsHit(r, b, spacing))) continue;
+        if (placedRects.some((p) => rectsHit(r, p, spacing))) continue;
+        if (clearRects.some((p) => rectsHit(r, p, 0))) continue;
+        let front: Rect | null = null;
+        if (clear > 0) {
+          front = frontRect(r, clear);
+          if (!insideWalls(g, front)) continue;
+          if (cellsIn(g, front).some((k) => k >= 0 && (grid.cells[k] === OBSTACLE || grid.cells[k] === OUTSIDE))) continue;
+          if (obstacleRects.some((b) => rectsHit(front!, b, 0)) || placedRects.some((p) => rectsHit(front!, p, 0))) continue;
+        }
+        if (checks >= maxChecks) {
+          if (!best) reason = 'walkway';
+          break;
+        }
+        checks++;
+        const after = walkState(g, walkMap(g, [...placedRects, r], radius, unknownBlocked), minCells, keep);
+        if (after.big > state.big || (state.keepOk && !after.keepOk)) {
+          reason = 'walkway';
+          continue;
+        }
+        const value = c.score + after.area;
+        if (!best || q6(value) > q6(best.value)) best = { c, front, after, value };
+        if (++passed >= pick) break;
+      }
+      if (best) {
+        const { c, front, after } = best;
+        const r = c.rect;
+        state = after;
+        placedRects.push(r);
+        if (front) clearRects.push(front);
+        byId.set(it.id, r);
+        // 'lh': z mirrored, the front stays the item's local +z (engine models face +Z): yaw π − y, not −y.
+        const yaw = wrapPi(zs > 0 ? r.yaw : Math.PI - r.yaw);
+        placed.push({
+          id: it.id,
+          kind,
+          position: [r.x, floorY, zs * r.z + 0],
+          yawRad: yaw,
+          rotation: [0, Math.sin(yaw / 2), 0, Math.cos(yaw / 2)],
+          footprint: corners(r).map(([x, z]) => [x, zs * z + 0] as [number, number]),
+          wall: c.wall,
+          unknownShare: c.unknown,
+        });
+      } else skipped.push({ id: it.id, reason });
+    }
+    return { version: 'room-arrange-v0', placed, skipped, walkableM2: { before: empty.area, after: state.area } };
+  };
+
+  // Greedy order can waste room (an early item takes the only spot a later, bigger one fits). Second chance:
+  // each item that did not fit goes first once; the order that places more items wins.
+  let seq = order;
+  let best = run(seq);
+  const tried = new Set<string>();
+  for (let round = 0; round < order.length; round++) {
+    const miss = best.skipped.find((q) => (q.reason === 'no-space' || q.reason === 'walkway') && !tried.has(q.id));
+    if (!miss) break;
+    tried.add(miss.id);
+    const k = seq.findIndex((e) => e.it.id === miss.id);
+    const alt = [seq[k]!, ...seq.filter((_, i) => i !== k)];
+    const r = run(alt);
+    if (r.placed.length > best.placed.length) (best = r), (seq = alt);
   }
-  return { version: 'room-arrange-v0', placed, skipped, walkableM2: { before, after: state.area } };
+  return best;
 }
 
 // ---------------------------------------------------------------------------

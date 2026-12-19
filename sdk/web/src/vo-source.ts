@@ -53,9 +53,13 @@ export interface VoStart {
   hint: string | null;
 }
 
-/** The map is ready for placing things (metric scale known); true for outputs without start info once posed. */
+function hasPose(out: VoOutput): boolean {
+  return (out.state === 'tracking' || out.state === 'limited') && out.pose !== null && isRigid(out.pose);
+}
+
+/** Metric frame available for placement. Games may additionally require full tracking. */
 export function voReady(out: VoOutput): boolean {
-  return out.pose !== null && (out.state === 'tracking' || out.state === 'limited') && (!out.start || out.start.phase === 'ready');
+  return hasPose(out) && out.consistency !== 'conflict' && (!out.start || out.start.phase === 'ready');
 }
 
 export interface VoSourceOptions {
@@ -70,8 +74,13 @@ export function voFrameSample(out: VoOutput, o: VoSourceOptions = {}): FrameSamp
   const room = o.roomInVo ?? IDENTITY_POSE;
   if (!isRigid(room)) throw new RangeError('roomInVo is not rigid');
   const ready = !out.start || out.start.phase === 'ready';
-  const world = ready ? WORLD[out.state] : out.state === 'lost' ? 'lost' : 'limited';
-  const posed = ready && out.pose !== null && (out.state === 'tracking' || out.state === 'limited');
+  const world = WORLD[out.state];
+  const posed = ready && hasPose(out);
+  // A restarted floor map is a different coordinate frame. A plain 'none'
+  // fix would let STANDARD keep emitting the old binding indefinitely.
+  if (!ready || (!posed && (out.state === 'tracking' || out.state === 'limited'))) {
+    return { captureMonotonicMs: out.tMs, world: out.state === 'lost' ? 'lost' : 'limited', fix: { kind: 'none' }, invalidateRoom: true };
+  }
   const fix: FrameSample['fix'] = !posed
     ? { kind: 'none' }
     : out.consistency === 'conflict'

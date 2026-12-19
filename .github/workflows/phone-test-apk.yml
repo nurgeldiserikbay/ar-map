@@ -75,7 +75,7 @@ jobs:
       - id: build1
         continue-on-error: true
         timeout-minutes: 30
-        uses: game-ci/unity-builder@v4.8.2 # v6 uses game-ci/cli, whose activation fails Personal .ulf licences (see unity.yml)
+        uses: game-ci/unity-builder@v6.0.1 # v6 uses game-ci/cli, whose activation fails Personal .ulf licences (see unity.yml)
         if: steps.lic.outputs.ok == 'true'
         with:
           unityVersion: 6000.3.28f1
@@ -98,7 +98,7 @@ jobs:
       - name: Build again after a failed first attempt
         timeout-minutes: 30
         if: steps.lic.outputs.ok == 'true' && steps.build1.outcome == 'failure'
-        uses: game-ci/unity-builder@v4.8.2
+        uses: game-ci/unity-builder@v6.0.1
         with:
           unityVersion: 6000.3.28f1
           projectPath: examples/unity-sample

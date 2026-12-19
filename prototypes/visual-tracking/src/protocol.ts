@@ -121,6 +121,8 @@ export interface FrameReply {
   workerMs: number;
   /** Worker time to read a sent ImageBitmap into pixels, ms (bitmap grab only; set by worker.ts). */
   readMs?: number;
+  /** Set by worker.ts when it can accept transferred ImageBitmap frames. */
+  bitmapSupported?: boolean;
   /** Adaptive performance state (null when off). */
   perf: { level: number; avgMs: number | null; budgetMs: number; changes: number } | null;
   /** Local BA: implementation in use, calls so far, time of a call made on this frame (ms, null if none). */

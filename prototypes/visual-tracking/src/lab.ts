@@ -8,6 +8,7 @@
  * Privacy: camera frames stay in the worker; the report has numbers, poses
  * and settings only — no images, no map points.
  */
+import { floorResult, isFloorTest } from './floor-result.ts';
 import { markerSvg } from '../../marker-core/src/detector.ts';
 import { hfovDeg } from '../../marker-core/src/intrinsics.ts';
 import { DEVICE_PROFILES, PERF_LEVELS, profileById, type DeviceProfile } from './adaptive.ts';
@@ -104,7 +105,14 @@ const TESTS: TestDef[] = [
   {
     id: 'floor-start',
     label: 'Старт без метки (по полу), 60 с',
-    note: 'Положите напечатанную метку на пол: она здесь только проверяет точность, карта начнётся без неё. Встаньте в 1,5 м от метки, наведите телефон на пол рядом с ней и водите телефоном влево-вправо на 20–30 см, пока не появится «готово». Потом медленно обойдите метку по кругу радиусом около 1,5 м, глядя на неё. Повторите 3 раза; один раз — на однотонном полу без метки (там должно остаться «не готово»).',
+    note: 'Положите напечатанную метку на пол: она здесь только проверяет точность, карта начнётся без неё. Встаньте в 1,5 м от метки, наведите телефон на пол рядом с ней и водите телефоном влево-вправо на 20–30 см, пока не появится «готово». Потом медленно обойдите метку по кругу радиусом около 1,5 м, глядя на неё. Повторите 3 раза на полу с рисунком при дневном свете. Затем выберите тест «Однотонный пол».',
+    seconds: 60,
+    hints: [],
+  },
+  {
+    id: 'floor-blank',
+    label: 'Однотонный пол без метки, 60 с',
+    note: 'Уберите метку. При дневном свете направьте камеру на однотонный пол без узоров, мебели и краёв стен. Плавно двигайте телефон влево-вправо на 20–30 см всю минуту. Ожидается, что «готово» не появится.',
     seconds: 60,
     hints: [],
   },
@@ -194,7 +202,7 @@ let watch: MarkerWatch | null = null;
 let everPosed = false;
 let pendingImu: ImuSample[] = [];
 let imuSource: ImuSource | null = null;
-const imuRate = new RateMeter();
+let imuRate = new RateMeter();
 let profile: DeviceProfile = profileById('default');
 let test: TestDef = TESTS[0]!;
 let variant = 'after';
@@ -306,6 +314,8 @@ async function start(): Promise<void> {
   const hfovStr = $<HTMLInputElement>('hfov').value.trim();
   W = profile.width;
   resetStats();
+  if (isFloorTest(test.id) && variant === 'before') return log('Для теста пола выберите вариант «После» с датчиками движения.');
+  imuRate = new RateMeter();
   const useImu = variant !== 'before';
   pendingImu = [];
   imuApi = 'off';
@@ -348,7 +358,7 @@ async function start(): Promise<void> {
       // ?outdoor=1: street mode (floor holds the scale; docs/outdoor.md).
       outdoor: qs.get('outdoor') === '1',
       // Markerless start test: the map starts from the floor; the marker lying there only checks it.
-      ...(test.id === 'floor-start' ? { markerless: true, floorOnly: true, floorMarkerScale: false } : {}),
+      ...(isFloorTest(test.id) ? { markerless: true, floorOnly: true, floorMarkerScale: false } : {}),
     },
     hfovDeg: hfovStr ? parseFloat(hfovStr) : null,
     focalTimeoutMs: 8000,
@@ -812,12 +822,14 @@ function startSummary() {
   if (c.length >= 5) {
     const mx = med(c.map((x) => x.x));
     const mz = med(c.map((x) => x.z));
-    check = { frames: c.length, scaleErrPct: +((med(c.map((x) => x.scale)) - 1) * 100).toFixed(2), wanderMaxCm: +(Math.max(...c.map((x) => Math.hypot(x.x - mx, x.z - mz))) * 100).toFixed(1) };
+    check = { spanS: (c[c.length - 1]!.t - c[0]!.t) / 1000, frames: c.length, scaleErrPct: +((med(c.map((x) => x.scale)) - 1) * 100).toFixed(2), wanderMaxCm: +(Math.max(...c.map((x) => Math.hypot(x.x - mx, x.z - mz))) * 100).toFixed(1) };
   }
   return { readyS: startLog.readyMs === null ? null : startLog.readyMs / 1000, floorStartS: startLog.floorStartMs === null ? null : startLog.floorStartMs / 1000, restarts: startLog.restarts, sigmaAtReady: startLog.sigmaAtReady, scaleApplied: startLog.scaleApplied, hints: startLog.hints, check };
 }
 
 function report() {
+  const sm = summary();
+  const start = startSummary();
   return {
     format: 'ar-map/tracking-lab-report',
     version: VERSION,
@@ -831,8 +843,9 @@ function report() {
     processing: { width: W, height: H },
     marker: { id: watch?.markerId ?? null, sizeCm: markerCm },
     intrinsics,
-    summary: summary(),
-    start: startLog.firstMs === null ? null : { summary: startSummary(), checks: startLog.checks },
+    summary: sm,
+    start: start ? { summary: start, checks: startLog.checks } : null,
+    ...(isFloorTest(test.id) && !running ? { floorResult: floorResult(test.id, start, sm, pageErrors.length) } : {}),
     scan: scanChecks.length ? scanChecks : null,
     room: roomScans.length ? { tape: $<HTMLInputElement>('roomTape').value.trim() || null, scans: roomScans } : null,
     errors: [...pageErrors],
@@ -957,6 +970,10 @@ function stop(): void {
   if (recorder?.frames.length) saveRecording();
   try {
     logSummary();
+    if (lastReport?.floorResult) {
+      const c = lastReport.start?.summary.check;
+      log(lastReport.floorResult.message + (c ? ` Ошибка масштаба ${c.scaleErrPct} %, смещение до ${c.wanderMaxCm} см.` : ''));
+    }
   } catch (e) {
     log(`итог не посчитан: ${String(e)}`);
   }

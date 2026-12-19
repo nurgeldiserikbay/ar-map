@@ -29,8 +29,19 @@ export interface VoTrackingOptions {
   video: HTMLVideoElement;
   /** Camera stream to use; when absent the runtime opens the rear camera and stops it on stop(). */
   stream?: MediaStream;
-  /** Printed ArUco 36h12 marker that starts the map (id 0..249, side in metres). */
-  marker: { id: number; sizeM: number };
+  /**
+   * Printed ArUco 36h12 marker that starts the map (id 0..249, side in metres). Optional:
+   * without it the map starts from the floor (`markerless`).
+   */
+  marker?: { id: number; sizeM: number } | null;
+  /**
+   * Start without the marker (issue #318): the player points the phone at the floor and
+   * sweeps it sideways; the floor becomes y = 0 and the metric scale is measured from the
+   * accelerometer (needs the IMU). Until `out.start.phase === 'ready'` the scale is only
+   * assumed: do not place things. With a marker given as well, a marker seen before the
+   * floor start still starts the map. Default: true without `marker`, false with it.
+   */
+  markerless?: boolean;
   /** Processing width in pixels (height follows the camera aspect). Default 480. */
   width?: number;
   /** Use the IMU (gyroscope + accelerometer) when the browser gives it. Default true. */
@@ -120,9 +131,11 @@ export function cameraGyro(x: ImuSample, Rcd: Mat3, offsetMs: number, biasDevice
 }
 
 export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking> {
-  const { id, sizeM } = o.marker;
-  if (!(Number.isInteger(id) && id >= 0 && id < 250)) throw new RangeError('marker id must be 0..249');
-  if (!(sizeM > 0.02 && sizeM < 2)) throw new RangeError('marker size must be 0.02..2 m');
+  const markerless = o.markerless ?? !o.marker;
+  if (!o.marker && !markerless) throw new RangeError('a marker is needed unless markerless is on');
+  const { id, sizeM } = o.marker ?? { id: -1, sizeM: 0.15 };
+  if (o.marker && !(Number.isInteger(id) && id >= 0 && id < 250)) throw new RangeError('marker id must be 0..249');
+  if (o.marker && !(sizeM > 0.02 && sizeM < 2)) throw new RangeError('marker size must be 0.02..2 m');
   if (!o.stream && !navigator.mediaDevices?.getUserMedia) throw new Error('camera API unavailable (https or localhost needed)');
 
   let pendingImu: ImuSample[] = [];
@@ -309,7 +322,7 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
     worker.onmessageerror = () => { failRuntime('worker message could not be decoded'); };
     const start: StartMsg = {
       type: 'start',
-      cfg: { markerId: id, markerSizeM: sizeM, imu: !!imu && imu.info.api !== 'none', screenAngleDeg: screen.orientation?.angle ?? 0, outdoor: !!o.outdoor },
+      cfg: { markerId: id, markerSizeM: sizeM, imu: !!imu && imu.info.api !== 'none', screenAngleDeg: screen.orientation?.angle ?? 0, outdoor: !!o.outdoor, markerless },
       hfovDeg: o.hfovDeg ?? null,
       focalTimeoutMs: 8000,
       detectEvery: Math.max(1, Math.round(o.detectEvery ?? 1)),

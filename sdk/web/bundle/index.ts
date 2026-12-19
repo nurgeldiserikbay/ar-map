@@ -13,6 +13,7 @@ export {
   type VoTrackingInfo,
   type VoTrackingOptions,
 } from '../../../prototypes/visual-tracking/src/runtime.ts';
+export type { StartHint, StartStatus } from '../../../prototypes/visual-tracking/src/tracker.ts';
 export {
   buildRoomGeometry,
   floorSpot,

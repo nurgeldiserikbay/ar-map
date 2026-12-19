@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MarkerSpatialSession, voCameraPose, voFrameSample, type PoseEstimate, type TrackingState, type VoOutput } from '../src/index.ts';
+import { MarkerSpatialSession, voCameraPose, voFrameSample, voReady, type PoseEstimate, type TrackingState, type VoOutput } from '../src/index.ts';
 
 const cam = { t: [0.2, 1.3, 1.1] as [number, number, number], q: [0, 0, 0, 1] as [number, number, number, number] };
 const out = (tMs: number, state: VoOutput['state'], consistency: VoOutput['consistency'] = 'unverified'): VoOutput => ({ tMs, state, consistency, pose: state === 'tracking' || state === 'limited' ? cam : null });
@@ -16,6 +16,22 @@ describe('voFrameSample', () => {
     expect(() => voFrameSample(out(7, 'tracking'), { roomInVo: { t: [0, 0, 0], q: [0, 0, 0, 2] } })).toThrow();
     expect(voCameraPose(out(8, 'lost'))).toBeNull();
     expect(voCameraPose(out(9, 'tracking'))).toEqual(cam);
+  });
+
+  it('markerless start: no fix and no ready until the scale is measured, the camera pose meanwhile', () => {
+    const start = (phase: 'searching' | 'measuring' | 'ready') => ({ mode: 'floor' as const, phase, scaleSource: phase === 'ready' ? ('imu' as const) : ('assumed' as const), scaleSigma: phase === 'ready' ? 0.02 : null, hint: phase === 'ready' ? null : 'move-sideways' });
+    const m = { ...out(1, 'tracking'), start: start('measuring') };
+    expect(voFrameSample(m)).toEqual({ captureMonotonicMs: 1, world: 'limited', fix: { kind: 'none' } });
+    expect(voCameraPose(m)).toEqual(cam);
+    expect(voReady(m)).toBe(false);
+    const r = { ...out(2, 'tracking'), start: start('ready') };
+    expect(voFrameSample(r).fix).toMatchObject({ kind: 'ok' });
+    expect(voFrameSample(r).world).toBe('tracking');
+    expect(voReady(r)).toBe(true);
+    expect(voFrameSample({ ...out(3, 'lost'), start: start('measuring') }).world).toBe('lost');
+    // Outputs without start info (older trackers, marker start) behave as before.
+    expect(voReady(out(4, 'tracking'))).toBe(true);
+    expect(voReady(out(5, 'initializing'))).toBe(false);
   });
 
   it('drives a STANDARD session: holds through marker loss, drops on VO loss, new epoch after', () => {

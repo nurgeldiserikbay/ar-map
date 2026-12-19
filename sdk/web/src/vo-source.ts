@@ -18,6 +18,10 @@
  *   lost               → lost: the session drops the room pose, and the next
  *                        pose opens a new epoch (the VO frame may have been
  *                        re-initialised).
+ * Markerless start (issue #318): until the tracker reports `start.phase === 'ready'`
+ * the map's metric scale is only assumed, so the sample is `limited` with no fix
+ * (the session gives no room pose and the game places nothing). The camera pose
+ * (voCameraPose) is available meanwhile, e.g. for a reticle.
  * Estimates stay uncalibrated: VO has no covariance yet.
  *
  * Camera: with VO there is no platform camera (no WebXR), so the game drives
@@ -35,6 +39,23 @@ export interface VoOutput {
   /** map ← camera (graphics camera axes, −Z forward); null when not tracking. */
   pose: RigidPose | null;
   consistency: 'unverified' | 'consistent' | 'conflict';
+  /** How the map started (visual-tracking StartStatus); absent in older trackers = ready once posed. */
+  start?: VoStart;
+}
+
+/** Structural subset of visual-tracking's StartStatus. */
+export interface VoStart {
+  mode: 'marker' | 'floor';
+  phase: 'searching' | 'measuring' | 'ready';
+  scaleSource: 'marker' | 'imu' | 'assumed' | null;
+  /** 1σ of the map scale, relative; null while unknown. */
+  scaleSigma: number | null;
+  hint: string | null;
+}
+
+/** The map is ready for placing things (metric scale known); true for outputs without start info once posed. */
+export function voReady(out: VoOutput): boolean {
+  return out.pose !== null && (out.state === 'tracking' || out.state === 'limited') && (!out.start || out.start.phase === 'ready');
 }
 
 export interface VoSourceOptions {
@@ -48,8 +69,9 @@ const WORLD: Record<VoOutput['state'], WorldTracking> = { tracking: 'tracking', 
 export function voFrameSample(out: VoOutput, o: VoSourceOptions = {}): FrameSample {
   const room = o.roomInVo ?? IDENTITY_POSE;
   if (!isRigid(room)) throw new RangeError('roomInVo is not rigid');
-  const world = WORLD[out.state];
-  const posed = out.pose !== null && (out.state === 'tracking' || out.state === 'limited');
+  const ready = !out.start || out.start.phase === 'ready';
+  const world = ready ? WORLD[out.state] : out.state === 'lost' ? 'lost' : 'limited';
+  const posed = ready && out.pose !== null && (out.state === 'tracking' || out.state === 'limited');
   const fix: FrameSample['fix'] = !posed
     ? { kind: 'none' }
     : out.consistency === 'conflict'

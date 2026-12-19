@@ -3,7 +3,8 @@ import { VisualTracker, type PriorLandmark } from '../src/tracker.ts';
 import { blur121, makeGray, resize, type Gray } from '../src/image.ts';
 import { detectCorners } from '../src/features.ts';
 import { canDescribe, describe as descriptor } from '../src/descriptor.ts';
-import { cameraCenter, vnorm } from '../src/geometry.ts';
+import { raycast, renderGray, room } from '../sim/scene.ts';
+import { cameraCenter, vnorm, vsub, type Rt } from '../src/geometry.ts';
 
 const K = { width: 320, height: 240, fx: 280, fy: 280, cx: 159.5, cy: 119.5 };
 
@@ -81,5 +82,45 @@ describe('descriptor recovery without a visible marker', () => {
       expect(out.reasons).toContain('relocalization-failed');
     }
     expect(run(image).source).toBe('relocalization');
+  });
+});
+
+describe('recovery after moving inside a synthetic room', () => {
+  const scene = { quads: room(), background: 0 };
+  const intrinsics = { ...K, fx: 230, fy: 230 };
+  const pose = (z: number): Rt => ({ R: [1, 0, 0, 0, -1, 0, 0, 0, -1], t: [0, 1.3, z] });
+  const frame = (z: number) => {
+    const g = makeGray(K.width, K.height);
+    g.d.set(renderGray(intrinsics, pose(z), scene));
+    return g;
+  };
+
+  it.each([-1, -1.4, 2])('checks position or rejects ambiguous geometry at z=%s', z => {
+    const image = frame(0);
+    const blur = blur121(image, 2);
+    const points: PriorLandmark[] = [];
+    for (const { x, y } of detectCorners(image, { cell: 16, border: 18, max: 300 })) {
+      const X = raycast(intrinsics, pose(0), scene, x, y);
+      if (X && canDescribe(image, x, y)) points.push({ X, desc: descriptor(blur, x, y) });
+    }
+    const tracker = new VisualTracker({ priorRelocScales: [1] });
+    tracker.loadPriorMap(points);
+    let tMs = 0;
+    const run = (gray: Gray) => {
+      tMs += 60;
+      return tracker.process({ gray, tMs, K: intrinsics, markers: [] });
+    };
+    expect(run(image).camFromMap !== null).toBe(true);
+    expect(run(makeGray(K.width, K.height)).state).toBe('lost');
+    const view = frame(z);
+    for (let i = 0; i < 18; i++) {
+      const out = run(view);
+      if (!out.camFromMap) continue;
+      expect(vnorm(vsub(cameraCenter(out.camFromMap), cameraCenter(pose(z))))).toBeLessThan(0.05);
+      return;
+    }
+    // At +2 m the apparent match on the distant wall used to miss by 44 cm.
+    // Without reliable geometry, staying lost is preferable to a false pose.
+    expect(z).toBe(2);
   });
 });

@@ -2179,12 +2179,14 @@ export class VisualTracker {
     const descs: Uint32Array[] = [];
     const tmp = new Uint32Array(DESC_WORDS);
     let scales = c.relocScales;
+    let alternate = false;
     if (this.priorLoaded && !this.everPosed) {
       scales = c.priorRelocScales;
     } else if (this.autoRecoveryScales && this.relocAttempts >= 3 && this.relocAttempts % 2 === 1) {
       // During prolonged loss a new viewing distance can defeat BRIEF.
       // Alternate native resolution with one other scale per attempt, keeping
       // the normal path and caller-specified scale lists unchanged.
+      alternate = true;
       const alternatives = [1.25, 0.8, 1.56, 0.64];
       scales = [alternatives[((this.relocAttempts - 3) / 2) % alternatives.length]!];
     }
@@ -2210,6 +2212,13 @@ export class VisualTracker {
     const corrs: Corr[] = matches.map((m) => ({ X: this.landmarks.get(this.trainCache!.ids[m.t]!)!.X, p: corners[m.q]! }));
     const r = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.minInliers, rng: this.rng, maxIterations: 400 });
     if (!r) return null;
+    // A small reprojection error can still hide a poorly constrained pose
+    // (e.g. a far wall). Do not reseed from a speculative scale unless the
+    // solution meets the existing uncertainty budget for mapping.
+    if (alternate) {
+      const factor = this.farScene ? c.farLimitedMapFactor : c.limitedMapFactor;
+      if (!(r.relStd1px * c.assumedSigmaPx <= c.maxRelStd * factor)) return null;
+    }
     // Rebuild tracks: inlier matches become mapped tracks.
     this.tracks = [];
     const inl = matches.filter((_, i) => r.inliers[i]);

@@ -72,6 +72,9 @@ export interface FrameSample {
   /** World tracking of the platform for this frame; 'none' for a plain camera (LIGHT). */
   world: WorldTracking;
   fix: RoomFix;
+  /** Discard any previous room binding before a new map has metric scale.
+   * Unlike an ordinary missing fix, this also cancels the LIGHT freeze. */
+  invalidateRoom?: boolean;
 }
 
 /**
@@ -293,6 +296,10 @@ export class MarkerSpatialSession implements SpatialSession {
     if (!Number.isFinite(now) || now <= this.lastCaptureMs) return false; // stale or out of order
     if (sample.fix.kind === 'ok' && !isRigid(sample.fix.sessionFromRoom)) return false;
     this.lastCaptureMs = now;
+    if (sample.invalidateRoom && sample.fix.kind === 'none') {
+      if (this.room) this.loseRoom();
+      return true;
+    }
     if (this.opts.worldTracking) this.stepStandard(sample);
     else this.stepLight(sample);
     return true;

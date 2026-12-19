@@ -21,7 +21,7 @@ describe('voFrameSample', () => {
   it('markerless start: no fix and no ready until the scale is measured, the camera pose meanwhile', () => {
     const start = (phase: 'searching' | 'measuring' | 'ready') => ({ mode: 'floor' as const, phase, scaleSource: phase === 'ready' ? ('imu' as const) : ('assumed' as const), scaleSigma: phase === 'ready' ? 0.02 : null, hint: phase === 'ready' ? null : 'move-sideways' });
     const m = { ...out(1, 'tracking'), start: start('measuring') };
-    expect(voFrameSample(m)).toEqual({ captureMonotonicMs: 1, world: 'limited', fix: { kind: 'none' } });
+    expect(voFrameSample(m)).toEqual({ captureMonotonicMs: 1, world: 'limited', fix: { kind: 'none' }, invalidateRoom: true });
     expect(voCameraPose(m)).toEqual(cam);
     expect(voReady(m)).toBe(false);
     const r = { ...out(2, 'tracking'), start: start('ready') };
@@ -33,6 +33,43 @@ describe('voFrameSample', () => {
     expect(voReady(out(4, 'tracking'))).toBe(true);
     expect(voReady(out(5, 'initializing'))).toBe(false);
   });
+
+  it('does not allow placement with conflicting or invalid poses', () => {
+    expect(voReady(out(1, 'tracking', 'conflict'))).toBe(false);
+    const bad: VoOutput = { ...out(2, 'tracking'), pose: { t: [NaN, 0, 0], q: [0, 0, 0, 1] } };
+    expect(voReady(bad)).toBe(false);
+    expect(voFrameSample(bad).fix).toEqual({ kind: 'none' });
+  });
+
+  for (const worldTracking of [true, false]) {
+    it(`discards cached and queued poses when floor measurement restarts (worldTracking=${worldTracking})`, () => {
+      const q: Array<() => void> = [];
+      const s = new MarkerSpatialSession({ mapId: 'room', mapRevision: '1', worldTracking, source: 'p0-07-vo', sessionId: 'vo', schedule: f => q.push(f) });
+      const poses: PoseEstimate[] = [];
+      const states: TrackingState[] = [];
+      s.subscribePose(p => poses.push(p));
+      s.subscribeState(x => states.push(x));
+      const flush = () => { while (q.length) q.shift()!(); };
+      const floor = (t: number, ready: boolean) => voFrameSample({
+        ...out(t, 'tracking'),
+        start: { mode: 'floor', phase: ready ? 'ready' : 'measuring', scaleSource: ready ? 'imu' : 'assumed', scaleSigma: ready ? 0.02 : null, hint: null },
+      });
+      s.push(floor(1, false));
+      flush();
+      s.push(floor(2, true));
+      flush();
+      s.push(floor(3, true));
+      expect(s.push(floor(1, false))).toBe(false);
+      s.push(floor(4, false));
+      flush();
+      s.push(floor(5, false));
+      flush();
+      s.push(floor(6, true));
+      flush();
+      expect(poses.map(p => [p.captureMonotonicMs, p.sessionEpoch])).toEqual([[2, 'vo#1'], [6, 'vo#2']]);
+      expect(states).toEqual(['tracking', 'lost', 'tracking']);
+    });
+  }
 
   it('drives a STANDARD session: holds through marker loss, drops on VO loss, new epoch after', () => {
     const q: Array<() => void> = [];

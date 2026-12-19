@@ -667,6 +667,8 @@ export class VisualTracker {
   private lastGoodMs = -Infinity;
   private lastPose: Pose | null = null;
   private lostFrames = 0;
+  private relocAttempts = 0;
+  private readonly autoRecoveryScales: boolean;
   private lastMarkerMs = -Infinity;
   private pathSinceMarker = 0;
   /** Time of the last accepted marker reacquisition with a drift correction (postReacqMs). */
@@ -740,6 +742,7 @@ export class VisualTracker {
 
   constructor(cfg: Partial<TrackerConfig> = {}) {
     this.cfg = { ...DEFAULT_CONFIG, ...cfg };
+    this.autoRecoveryScales = cfg.relocScales === undefined;
     this.Rcd = cameraFromDevice(this.cfg.screenAngleDeg);
     this.filter = new InertialFilter(this.Rcd, this.cfg.vio);
     this.imuOffset = this.cfg.imuOffsetPriorMs;
@@ -785,6 +788,7 @@ export class VisualTracker {
     this.lastTMs = this.prevTMs = this.lastGoodMs = this.lastMarkerMs = -Infinity;
     this.lastPose = null;
     this.lostFrames = 0;
+    this.relocAttempts = 0;
     this.pathSinceMarker = 0;
     this.reacqAt = -Infinity;
     this.offset = null;
@@ -1204,10 +1208,11 @@ export class VisualTracker {
     // 6. Relocalisation by descriptors.
     if (!T) {
       this.lostFrames++;
-      if (this.landmarks.size >= c.minInliers && this.lostFrames % c.relocEvery === 1) {
+      if (this.landmarks.size >= c.minInliers && (this.lostFrames - 1) % c.relocEvery === 0) {
         tm = performance.now();
+        this.relocAttempts++;
         const r = this.relocalize(level0, K, f.tMs);
-        timings.relocMs = performance.now() - tm;
+        timings.relocMs += performance.now() - tm;
         if (r) {
           T = r.T;
           refine = r;
@@ -1231,6 +1236,7 @@ export class VisualTracker {
 
     if (T) {
       this.lostFrames = 0;
+      this.relocAttempts = 0;
       if (this.lastT && !gap) {
         const step = vnorm(vsub(cameraCenter(T), cameraCenter(this.lastT)));
         this.pathSinceMarker += step;
@@ -2172,9 +2178,21 @@ export class VisualTracker {
     const corners: { x: number; y: number }[] = [];
     const descs: Uint32Array[] = [];
     const tmp = new Uint32Array(DESC_WORDS);
-    for (const s of this.priorLoaded && !this.everPosed ? c.priorRelocScales : c.relocScales) {
+    let scales = c.relocScales;
+    if (this.priorLoaded && !this.everPosed) {
+      scales = c.priorRelocScales;
+    } else if (this.autoRecoveryScales && this.relocAttempts >= 3 && this.relocAttempts % 2 === 1) {
+      // During prolonged loss a new viewing distance can defeat BRIEF.
+      // Alternate native resolution with one other scale per attempt, keeping
+      // the normal path and caller-specified scale lists unchanged.
+      const alternatives = [1.25, 0.8, 1.56, 0.64];
+      scales = [alternatives[((this.relocAttempts - 3) / 2) % alternatives.length]!];
+    }
+    for (const s of scales) {
       const lg = s === 1 ? g : resize(g, s);
-      const found = this.vision.detectCorners(lg, { cell, border: 18, max: s === 1 ? 300 : 200 }).filter((p) => canDescribe(lg, p.x, p.y));
+      // Enlarged images can exceed the fixed WASM workspace even when g fits.
+      const detector = s < 1 ? tsVision : this.vision;
+      const found = detector.detectCorners(lg, { cell, border: 18, max: s === 1 ? 300 : 200 }).filter((p) => canDescribe(lg, p.x, p.y));
       const bl = s === 1 ? this.blurredImage(g, tMs) : blur121(lg, 2);
       for (const p of found) {
         const x = (p.x + 0.5) * s - 0.5;

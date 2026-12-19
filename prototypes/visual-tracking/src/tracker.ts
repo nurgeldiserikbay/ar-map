@@ -2164,6 +2164,35 @@ export class VisualTracker {
     return used;
   }
 
+  /**
+   * Far-wall matches may constrain the camera poorly despite a small pixel
+   * residual. Check both marginal blocks of the full pose covariance, so
+   * rotation/translation coupling is included. For a left camera-frame
+   * perturbation the centre moves by -R^T v, preserving its principal sigmas.
+   * These are local estimates, not bounds on real device error.
+   */
+  private supportsLimitedRecovery(r: RefineResult): boolean {
+    const c = this.cfg;
+    if (r.nInliers < 2 * c.minInliers || !Number.isFinite(r.relStd1px)) return false;
+    const sigmaPx = Math.max(c.assumedSigmaPx, r.rmsPx / Math.SQRT2);
+    for (const start of [0, 3]) {
+      const block = new Float64Array(9);
+      for (let i = 0; i < 3; i++) {
+        const unit = new Float64Array(6);
+        unit[start + i] = 1;
+        const column = solveSPD(r.H, unit, 6);
+        if (!column) return false;
+        block.set(column.subarray(start, start + 3), i * 3);
+      }
+      const variance = symEigen(block, 3).values[2]!;
+      // Keep the normal angular budget and cap the largest translation
+      // sigma at 5 cm. Never promote this fallback to full tracking.
+      const limit = start === 0 ? c.maxRelStd : 0.05;
+      if (!(variance > 0 && sigmaPx * Math.sqrt(variance) <= limit)) return false;
+    }
+    return true;
+  }
+
   private relocalize(g: Gray, K: Intrinsics, tMs: number): RefineResult | null {
     const c = this.cfg;
     if (!this.trainCache) {
@@ -2194,7 +2223,13 @@ export class VisualTracker {
       const lg = s === 1 ? g : resize(g, s);
       // Enlarged images can exceed the fixed WASM workspace even when g fits.
       const detector = s < 1 ? tsVision : this.vision;
-      const found = detector.detectCorners(lg, { cell, border: 18, max: s === 1 ? 300 : 200 }).filter((p) => canDescribe(lg, p.x, p.y));
+      // Only spend extra work on the enlarged retries. For large maps keep
+      // the old 200-corner budget or cap brute-force comparisons at 600k.
+      const dense = alternate && s < 1;
+      const max = dense ? Math.max(200, Math.min(480, Math.floor(600_000 / this.landmarks.size))) : s === 1 ? 300 : 200;
+      const found = detector.detectCorners(lg, {
+        cell: dense ? Math.max(10, Math.round(cell * s)) : cell, border: 18, max,
+      }).filter((p) => canDescribe(lg, p.x, p.y));
       const bl = s === 1 ? this.blurredImage(g, tMs) : blur121(lg, 2);
       for (const p of found) {
         const x = (p.x + 0.5) * s - 0.5;
@@ -2213,11 +2248,14 @@ export class VisualTracker {
     const r = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.minInliers, rng: this.rng, maxIterations: 400 });
     if (!r) return null;
     // A small reprojection error can still hide a poorly constrained pose
-    // (e.g. a far wall). Do not reseed from a speculative scale unless the
-    // solution meets the existing uncertainty budget for mapping.
+    // (e.g. a far wall). The extra path can only seed a limited pose:
+    // the original relStd is retained for state classification and mapping.
     if (alternate) {
       const factor = this.farScene ? c.farLimitedMapFactor : c.limitedMapFactor;
-      if (!(r.relStd1px * c.assumedSigmaPx <= c.maxRelStd * factor)) return null;
+      const relative = r.relStd1px * c.assumedSigmaPx;
+      if (!(relative <= c.maxRelStd * factor)) {
+        if (!(scales[0]! < 1 && relative > c.maxRelStd && this.supportsLimitedRecovery(r))) return null;
+      }
     }
     // Rebuild tracks: inlier matches become mapped tracks.
     this.tracks = [];

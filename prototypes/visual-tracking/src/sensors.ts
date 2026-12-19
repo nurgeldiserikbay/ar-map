@@ -69,41 +69,62 @@ function startGeneric(hz: number, onSample: (s: ImuSample) => void, notes: strin
         return;
       }
       let lastAcc: Vec3 | null = null;
-      let settled = false;
-      const fail = (e: Event) => {
-        notes.push(`Generic Sensor: ${(e as Event & { error?: Error }).error?.message ?? 'ошибка'}`);
-        gyro.stop();
-        acc.stop();
-        if (!settled) {
-          settled = true;
-          resolve(null);
+      let accMs = -Infinity;
+      let sentMs = -Infinity;
+      let ready = false;
+      let stopped = false;
+      // Allow staggered delivery, but never integrate an indefinitely frozen
+      // accelerometer with fresh gyro data. Both use the sensor time origin.
+      const maxSkewMs = Math.max(100, 2000 / Math.max(1, hz));
+      const timer = setTimeout(() => fail('нет пары измерений за 1,5 с'), 1500);
+      function stop() {
+        if (stopped) return;
+        stopped = true;
+        clearTimeout(timer);
+        gyro.removeEventListener('error', onError);
+        acc.removeEventListener('error', onError);
+        gyro.removeEventListener('reading', readGyro);
+        acc.removeEventListener('reading', readAcc);
+        for (const sensor of [gyro, acc]) {
+          try { sensor.stop(); } catch { /* a sensor may have failed to start */ }
         }
-      };
-      gyro.addEventListener('error', fail);
-      acc.addEventListener('error', fail);
-      acc.addEventListener('reading', () => {
-        if (acc.x !== null && acc.y !== null && acc.z !== null) lastAcc = [acc.x, acc.y, acc.z];
-      });
-      gyro.addEventListener('reading', () => {
-        if (!settled) {
-          settled = true;
-          resolve({ info: { api: 'generic-sensor', requestedHz: hz, notes }, stop: () => (gyro.stop(), acc.stop()) });
+      }
+      function fail(reason: string) {
+        if (stopped) return;
+        notes.push(`Generic Sensor: ${reason}`);
+        stop();
+        if (!ready) resolve(null);
+      }
+      function onError(e: Event) {
+        fail((e as Event & { error?: Error }).error?.message ?? 'ошибка');
+      }
+      function readAcc() {
+        const { x, y, z, timestamp } = acc;
+        if (timestamp === null || timestamp <= accMs || x === null || y === null || z === null) return;
+        if (![timestamp, x, y, z].every(Number.isFinite)) return;
+        accMs = timestamp;
+        lastAcc = [x, y, z];
+      }
+      function readGyro() {
+        const { x, y, z, timestamp } = gyro;
+        if (!lastAcc || timestamp === null || timestamp <= sentMs || x === null || y === null || z === null) return;
+        if (![timestamp, x, y, z].every(Number.isFinite) || Math.abs(timestamp - accMs) > maxSkewMs) return;
+        if (!ready) {
+          ready = true;
+          clearTimeout(timer);
+          resolve({ info: { api: 'generic-sensor', requestedHz: hz, notes }, stop });
         }
-        if (!lastAcc || gyro.x === null || gyro.y === null || gyro.z === null || gyro.timestamp === null) return;
-        onSample({ tMs: gyro.timestamp, gyro: [gyro.x, gyro.y, gyro.z], accel: lastAcc });
-      });
-      gyro.start();
-      acc.start();
-      // No reading within 1.5 s: treat as unavailable.
-      setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          notes.push('Generic Sensor: нет данных за 1,5 с');
-          gyro.stop();
-          acc.stop();
-          resolve(null);
-        }
-      }, 1500);
+        sentMs = timestamp;
+        onSample({ tMs: timestamp, gyro: [x, y, z], accel: lastAcc });
+      }
+      gyro.addEventListener('error', onError);
+      acc.addEventListener('error', onError);
+      gyro.addEventListener('reading', readGyro);
+      acc.addEventListener('reading', readAcc);
+      try {
+        acc.start();
+        if (!stopped) gyro.start();
+      } catch (e) { fail(String(e)); }
     });
   });
 }

@@ -21,6 +21,7 @@ import { roomLine, summarizeRoom, type RoomSummary } from './room-summary.ts';
 import { priorFromDraft, type MapDraftV1 } from './mapping.ts';
 import { MarkerWatch, markerHintRu } from './marker-watch.ts';
 import { Recorder } from './recording.ts';
+import type { StartHint } from './tracker.ts';
 
 const VERSION = '1';
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -99,6 +100,13 @@ const TESTS: TestDef[] = [
       { at: 0, text: 'У маркера: пройдите вбок 30–50 см, пока строится карта' },
       { at: 8, text: 'Медленно обходите комнату: стены, углы, мебель. Иногда жмите «Комната»' },
     ],
+  },
+  {
+    id: 'floor-start',
+    label: 'Старт без метки (по полу), 60 с',
+    note: 'Положите напечатанную метку на пол: она здесь только проверяет точность, карта начнётся без неё. Встаньте в 1,5 м от метки, наведите телефон на пол рядом с ней и водите телефоном влево-вправо на 20–30 см, пока не появится «готово». Потом медленно обойдите метку по кругу радиусом около 1,5 м, глядя на неё. Повторите 3 раза; один раз — на однотонном полу без метки (там должно остаться «не готово»).',
+    seconds: 60,
+    hints: [],
   },
 ];
 
@@ -279,6 +287,7 @@ function resetStats(): void {
   for (const k of Object.keys(eventCounts)) delete eventCounts[k];
   lostAt = null;
   intrinsics = null;
+  resetStartLog();
 }
 
 async function start(): Promise<void> {
@@ -338,6 +347,8 @@ async function start(): Promise<void> {
       bridgeMs: useImu ? 600 : 0,
       // ?outdoor=1: street mode (floor holds the scale; docs/outdoor.md).
       outdoor: qs.get('outdoor') === '1',
+      // Markerless start test: the map starts from the floor; the marker lying there only checks it.
+      ...(test.id === 'floor-start' ? { markerless: true, floorOnly: true, floorMarkerScale: false } : {}),
     },
     hfovDeg: hfovStr ? parseFloat(hfovStr) : null,
     focalTimeoutMs: 8000,
@@ -550,6 +561,7 @@ function onReply(r: FromWorker): void {
   }
   for (const e of o.events) eventCounts[e] = (eventCounts[e] ?? 0) + 1;
   if (o.events.length) log(o.events.join(', '));
+  noteStart(o);
   if (o.drift) drift.push({ t: Math.round(o.tMs - t0), ...pick(o.drift, ['driftM', 'driftDeg', 'pathM', 'gapMs', 'accepted']) });
   if (o.loop) loops.push({ t: Math.round(o.tMs - t0), ...o.loop });
   // Loss → recovery (time without a published pose).
@@ -668,6 +680,7 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
   }
   const sm = summary();
   const el = (performance.now() - t0) / 1000;
+  const st = o.start;
   $('hud').textContent = [
     `${test.label} · ${variant} · ${el.toFixed(0)} с${test.seconds ? ` / ${test.seconds}` : ''}`,
     `${STATE_RU[o.state] ?? o.state}${o.source ? ' · ' + o.source : ''}${o.consistency === 'conflict' ? ' · КОНФЛИКТ' : ''} · ${o.markerVisible ? 'маркер в кадре' : `без маркера ${(o.sinceMarker.ms / 1000).toFixed(0)} с, ${o.sinceMarker.pathM.toFixed(2)} м`}`,
@@ -675,12 +688,17 @@ function draw(perf: { level: number; avgMs: number | null; budgetMs: number } | 
     `карта ${o.stats.landmarks} т. (≈${((o.stats.landmarks * 216) / 1024).toFixed(0)} КБ) · память ${sm.heapMaxMB ?? '—'} МБ${perf ? ` · уровень ${perf.level}/${PERF_LEVELS.length - 1} (${perf.avgMs?.toFixed(0) ?? '—'} из ${perf.budgetMs.toFixed(0)} мс)` : ''}`,
     `IMU ${imuSource?.info.api ?? 'выкл'} ${imuRate.hz.toFixed(0)} Гц · VIO ${o.imu.vio}${o.imu.offsetMs !== null ? ` · сдвиг ${o.imu.offsetMs.toFixed(0)} мс` : ''}`,
     `потери ${sm.losses}${sm.recoveryMs.length ? `, восстановление ${(pct(sm.recoveryMs, 50) / 1000).toFixed(2)} с (медиана)` : ''} · петли ${loops.filter((l) => l.accepted).length}/${loops.length} · дрейф: ${drift.filter((d) => d.accepted).map((d) => (d.driftM * 100).toFixed(1) + ' см').join(', ') || '—'}`,
+    st?.mode === 'floor'
+      ? `старт по полу: ${st.phase === 'ready' ? 'ГОТОВО' : st.phase === 'measuring' ? 'измеряю масштаб' : 'ищу пол'}${st.scaleSigma !== null ? ` · масштаб ±${(st.scaleSigma * 100).toFixed(1)} %` : ''}${st.markerCheck ? ` · метка: масштаб ${((st.markerCheck.scale - 1) * 100).toFixed(1)} %` : ''}`
+      : '',
     relocTimes.length ? `релокализация: ${relocTimes.map((x) => (x / 1000).toFixed(2) + ' с').join(', ')}` : '',
   ]
     .filter(Boolean)
     .join('\n');
   // Until the first pose, say why nothing starts (no marker / another id / too small); then the test's own hints.
-  const markerHint = watch ? markerHintRu(watch.hint(o.tMs, everPosed), watch.markerId, markerCm) : null;
+  // Markerless start: the tracker's own hint until the map is ready.
+  const floorHint = st?.mode === 'floor' ? (st.phase === 'ready' ? null : st.hint ? START_HINT_RU[st.hint] : 'ищу пол…') : null;
+  const markerHint = floorHint ?? (watch && st?.mode !== 'floor' ? markerHintRu(watch.hint(o.tMs, everPosed), watch.markerId, markerCm) : null);
   const hint = markerHint ?? [...test.hints].reverse().find((h) => el >= h.at)?.text;
   const hEl = $('hint');
   hEl.style.display = hint ? 'block' : 'none';
@@ -733,6 +751,72 @@ function drawPlan(g: RoomGeometry): void {
   }
 }
 
+// ------------------------------------------------------------------ markerless start (#318)
+
+const START_HINT_RU: Record<StartHint, string> = {
+  'find-marker': 'наведите на метку',
+  'point-at-floor': 'наведите телефон на пол',
+  'move-sideways': 'водите телефоном влево-вправо на 20–30 см',
+  'keep-moving': 'продолжайте водить телефоном',
+  'low-texture': 'мало деталей: нужен пол с рисунком',
+  'too-dark': 'темно: включите свет',
+  'hold-steady': 'держите телефон ровнее',
+  'no-motion-sensors': 'нет датчиков движения: разрешите их или откройте в другом браузере',
+};
+
+interface StartLog {
+  firstMs: number | null;
+  floorStartMs: number | null;
+  readyMs: number | null;
+  restarts: number;
+  sigmaAtReady: number | null;
+  scaleApplied: number | null;
+  hints: Record<string, number>;
+  /** Marker checks after ready (every 3rd frame): scale (metric per map unit), floor point. */
+  checks: { t: number; scale: number; x: number; z: number; sidePx: number }[];
+}
+const startLog: StartLog = { firstMs: null, floorStartMs: null, readyMs: null, restarts: 0, sigmaAtReady: null, scaleApplied: null, hints: {}, checks: [] };
+let startTick = 0;
+
+function resetStartLog(): void {
+  Object.assign(startLog, { firstMs: null, floorStartMs: null, readyMs: null, restarts: 0, sigmaAtReady: null, scaleApplied: null, hints: {}, checks: [] });
+  startTick = 0;
+}
+
+function noteStart(o: LiteOutput): void {
+  const st = o.start;
+  if (!st || st.mode !== 'floor') return;
+  startLog.firstMs ??= o.tMs;
+  const rel = (t: number) => Math.round(t - t0);
+  if (o.events.includes('floor-start') && startLog.floorStartMs === null) startLog.floorStartMs = rel(o.tMs);
+  if (o.events.includes('floor-restart')) startLog.restarts++;
+  if (st.hint) startLog.hints[st.hint] = (startLog.hints[st.hint] ?? 0) + 1;
+  if (st.phase === 'ready' && startLog.readyMs === null) {
+    startLog.readyMs = rel(o.tMs);
+    startLog.sigmaAtReady = st.scaleSigma;
+    startLog.scaleApplied = st.scaleApplied;
+    log(`готово: ${(startLog.readyMs / 1000).toFixed(1)} с, масштаб ×${st.scaleApplied.toFixed(3)} ± ${((st.scaleSigma ?? NaN) * 100).toFixed(1)} %`);
+  }
+  const m = st.markerCheck;
+  if (st.phase === 'ready' && m && ++startTick % 3 === 0 && startLog.checks.length < 2000) {
+    startLog.checks.push({ t: rel(o.tMs), scale: +m.scale.toFixed(4), x: +m.x.toFixed(4), z: +m.z.toFixed(4), sidePx: +m.sidePx.toFixed(0) });
+  }
+}
+
+/** Marker check summary: scale error (median) and how far the marker's floor point wandered (max from the median point). */
+function startSummary() {
+  if (startLog.firstMs === null) return null;
+  const c = startLog.checks.filter((x) => x.sidePx >= 25);
+  const med = (v: number[]) => [...v].sort((a, b) => a - b)[v.length >> 1]!;
+  let check = null;
+  if (c.length >= 5) {
+    const mx = med(c.map((x) => x.x));
+    const mz = med(c.map((x) => x.z));
+    check = { frames: c.length, scaleErrPct: +((med(c.map((x) => x.scale)) - 1) * 100).toFixed(2), wanderMaxCm: +(Math.max(...c.map((x) => Math.hypot(x.x - mx, x.z - mz))) * 100).toFixed(1) };
+  }
+  return { readyS: startLog.readyMs === null ? null : startLog.readyMs / 1000, floorStartS: startLog.floorStartMs === null ? null : startLog.floorStartMs / 1000, restarts: startLog.restarts, sigmaAtReady: startLog.sigmaAtReady, scaleApplied: startLog.scaleApplied, hints: startLog.hints, check };
+}
+
 function report() {
   return {
     format: 'ar-map/tracking-lab-report',
@@ -748,6 +832,7 @@ function report() {
     marker: { id: watch?.markerId ?? null, sizeCm: markerCm },
     intrinsics,
     summary: summary(),
+    start: startLog.firstMs === null ? null : { summary: startSummary(), checks: startLog.checks },
     scan: scanChecks.length ? scanChecks : null,
     room: roomScans.length ? { tape: $<HTMLInputElement>('roomTape').value.trim() || null, scans: roomScans } : null,
     errors: [...pageErrors],

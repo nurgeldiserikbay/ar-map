@@ -56,10 +56,11 @@ import { Pyramid, blur121, resize, type Gray } from './image.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
 import { ransacPnP, type Corr, type RefineResult } from './pnp.ts';
 import { tsVision, type PatchTemplate, type VisionKernels } from './vision.ts';
+import { AccelScale, type ScaleEstimate } from './accel-scale.ts';
 import { rayParallaxDeg, triangulate } from './triangulate.ts';
 import { localBundleAdjust, type BaPlanePrior, type BaRotationPrior } from './ba.ts';
 import type { BaSolve } from './ba-wasm.ts';
-import { GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro, type ImuSample } from './imu.ts';
+import { GRAVITY, GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro, type ImuSample } from './imu.ts';
 import { InertialFilter, type VioConfig } from './vio.ts';
 import { correctChain } from './posegraph.ts';
 
@@ -257,6 +258,31 @@ export interface TrackerConfig {
   /** Visual rotation drift model: 1σ = deg0 + degPerM · path since the reference. */
   voRotDriftDeg0: number;
   voRotDriftDegPerM: number;
+  /**
+   * Markerless start (issue #318): without the marker in view the map starts from the floor
+   * under the camera (gravity from the accelerometer, the floor is y = 0, the camera at an
+   * assumed height `floorStartHeightM`); the metric scale is then measured from the
+   * accelerometer while the player sweeps the phone (src/accel-scale.ts). Needs the IMU.
+   * The marker, when seen first, still starts the map as before.
+   */
+  markerless: boolean;
+  floorStartHeightM: number;
+  /** Floor points needed to start (one per KLT track whose ray meets the floor). */
+  floorStartMinPoints: number;
+  /** Farthest floor point used to start, m (assumed units). */
+  floorStartMaxM: number;
+  /** The camera's optical axis must point at least this far below the horizon. */
+  floorStartMinDownDeg: number;
+  /** Ready to place when the scale's 1σ (relative) is at most this. */
+  floorReadySigma: number;
+  /** Mean grey level below this: too dark to start. */
+  floorStartMinLuma: number;
+  /** A marker seen in a floor-started map counts for the scale from this side length, px. */
+  floorMarkerMinSidePx: number;
+  /** Markerless: start from the floor even with the marker in view (it then only measures / checks the scale; device checks). */
+  floorOnly: boolean;
+  /** A marker seen before ready gives the scale (false: the scale comes from the IMU only, the marker only checks it). */
+  floorMarkerScale: boolean;
 }
 
 export const DEFAULT_CONFIG: TrackerConfig = {
@@ -346,6 +372,16 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   gyroClosureMinDeg: 0.3,
   voRotDriftDeg0: 0.1,
   voRotDriftDegPerM: 1,
+  markerless: false,
+  floorStartHeightM: 1.25,
+  floorStartMinPoints: 40,
+  floorStartMaxM: 3,
+  floorStartMinDownDeg: 25,
+  floorReadySigma: 0.025,
+  floorStartMinLuma: 30,
+  floorMarkerMinSidePx: 28,
+  floorOnly: false,
+  floorMarkerScale: true,
 };
 
 export interface MarkerInput {
@@ -391,7 +427,10 @@ export type TrackerEvent =
   | 'imu-synced'
   | 'loop-closed'
   | 'loop-rejected'
-  | 'gyro-corrected';
+  | 'gyro-corrected'
+  | 'floor-start'
+  | 'floor-ready'
+  | 'floor-restart';
 
 export interface LoopEvent {
   tMs: number;
@@ -468,7 +507,35 @@ export interface FrameOutput {
   /** Positions of current tracks for the overlay (mapped / unmapped). */
   tracks: { x: number; y: number; mapped: boolean; inlier: boolean }[];
   markerCorners: Px[] | null;
+  /** How the map started and whether it is ready for placing things (see StartStatus). */
+  start: StartStatus;
 }
+
+/**
+ * Start of the map. With the marker: 'searching' until it is seen, then 'ready' (metric at
+ * once). Markerless (TrackerConfig.markerless): 'searching' for the floor, 'measuring' the
+ * scale while the player sweeps the phone, then 'ready'.
+ */
+export interface StartStatus {
+  mode: 'marker' | 'floor';
+  phase: 'searching' | 'measuring' | 'ready';
+  /** Where the metric scale comes from: the marker, the accelerometer, or still the assumed camera height. */
+  scaleSource: 'marker' | 'imu' | 'assumed' | null;
+  /** 1σ of the map scale, relative (0 with the marker: its size is given); null while unknown. */
+  scaleSigma: number | null;
+  /** Scale factor applied to the map so far (metres per assumed unit); 1 with the marker. */
+  scaleApplied: number;
+  /** What the player should do now; null when nothing is needed. */
+  hint: StartHint | null;
+  /**
+   * Floor start with the marker lying on the floor in view (a check, and before ready the
+   * scale): metres per map unit measured by the marker on this frame (1 = the map's scale is
+   * right) and the marker centre on the map floor (x, z). Undefined otherwise.
+   */
+  markerCheck?: { scale: number; x: number; z: number; sidePx: number } | null;
+}
+
+export type StartHint = 'find-marker' | 'point-at-floor' | 'move-sideways' | 'keep-moving' | 'low-texture' | 'too-dark' | 'hold-steady' | 'no-motion-sensors';
 
 interface Landmark {
   id: number;
@@ -700,6 +767,16 @@ export class VisualTracker {
   private farScene = false;
   private planePts = new Float64Array(0);
   private planePtsFor = -1;
+  /** Markerless start (cfg.markerless): phase, scale estimate, hint; null until the floor start. */
+  private floor: { phase: 'measuring' | 'ready'; startMs: number; scaleApplied: number; est: ScaleEstimate | null; sigma: number | null; tick: number; accelOffset: number | null;
+    source: 'imu' | 'marker';
+    /** Marker scales (metres per map unit) seen before ready. */
+    markerScales: number[];
+    /** This frame's marker check (marker on the floor, seen in a floor-started map). */
+    markerCheck: StartStatus['markerCheck'];
+  } | null = null;
+  private accelScale = new AccelScale();
+  private startHint: StartHint | null = null;
   /** Why loop attempts stopped (diagnostics for the bench). */
   readonly loopStats: Record<string, number> = {};
   private loopWhy(k: string): null {
@@ -804,6 +881,9 @@ export class VisualTracker {
     this.lastLoopMs = -Infinity;
     this.gyroChain = null;
     this.baFrames = [];
+    this.floor = null;
+    this.accelScale.clear();
+    this.startHint = null;
   }
 
   /**
@@ -881,7 +961,9 @@ export class VisualTracker {
       for (const x of this.imuBuf.range(tMs + this.imuOffset - 40, tMs + this.imuOffset + 40)) this.gravityEst.add(x.accel, Rwd, x.gyro);
       if (this.gravityEst.gravity) this.filter.gravity = this.gravityEst.gravity;
     }
-    if (this.filter.gravity) {
+    // A floor-started map has no metric scale until it is measured: visual fixes in assumed
+    // units would teach the filter a wrong accelerometer bias and velocity.
+    if (this.filter.gravity && (!this.floor || this.floor.phase === 'ready')) {
       this.filter.addVisual({ tMs, T, sigmaP: good ? 0.01 : 0.03, sigmaTh: ((good ? 0.5 : 1.5) * Math.PI) / 180, anchored });
     }
   }
@@ -1022,10 +1104,29 @@ export class VisualTracker {
       if (!mk || p.sidePx > mk.sidePx) mk = p;
     }
     if (mk) markerCornersOut = mk.corrs.map((x) => x.p);
+    let floorMk: MarkerPose | null = null;
+    if (mk && this.floor) {
+      // A map started from the floor has its own frame: the marker is not its origin. It
+      // still measures the scale (and checks it, once ready): floorStep.
+      reasons.push('marker-in-floor-map');
+      floorMk = mk;
+      mk = null;
+    }
     timings.markerMs = performance.now() - tm;
 
     // Not initialised: wait for the marker.
     if (this.state === 'initializing') {
+      if (mk && c.markerless && c.floorOnly) {
+        reasons.push('marker-not-used-for-start');
+        mk = null;
+      }
+      if (!mk && c.markerless) {
+        const T0 = this.tryFloorStart(f, level0, K, reasons);
+        if (T0) {
+          events.push('initialized', 'floor-start');
+          return this.finish(f, t0, timings, { state: 'limited', T: T0, source: 'map', consistency: 'unverified', events, reasons, mk: null, markerCornersOut, ignoredMarkers, refine: null, newLandmarks: this.landmarks.size });
+        }
+      }
       if (!mk) {
         reasons.push('waiting-for-marker');
         return this.finish(f, t0, timings, { state: 'initializing', T: null, source: null, consistency: 'unverified', events, reasons, mk: null, markerCornersOut, ignoredMarkers, refine: null, newLandmarks: 0 });
@@ -1350,6 +1451,17 @@ export class VisualTracker {
     if (T && !inertial) this.imuAfterVisual(f.tMs, T, state === 'tracking' && !imuVerified && (source === 'map' || source === 'marker+map' || source === 'marker'), (source === 'marker' || source === 'marker+map') && consistency !== 'conflict', events);
     this.frameImuSigma = ip?.kind === 'vio' ? ip.sigmaP : null;
 
+    if (this.floor) {
+      const r = this.floorStep(f.tMs, K, T, state, source, refine, mapped.length, events, floorMk);
+      if (r === 'restart') {
+        this.reset();
+        events.push('floor-restart');
+        reasons.push('floor-start-lost');
+        return this.finish(f, t0, timings, { state: 'initializing', T: null, source: null, consistency: 'unverified', events, reasons, mk: null, markerCornersOut, ignoredMarkers, refine: null, newLandmarks: 0 });
+      }
+      T = r;
+    }
+
     return this.finish(f, t0, timings, { state: T ? state : 'lost', T, source, consistency, events, reasons, mk, markerCornersOut, ignoredMarkers, refine, newLandmarks, drift, loop });
   }
 
@@ -1446,9 +1558,265 @@ export class VisualTracker {
       imu,
       tracks: this.tracks.map((t) => ({ x: t.x, y: t.y, mapped: !!t.lm, inlier: isInlier(t) })),
       markerCorners: r.markerCornersOut,
+      start: this.startStatus(),
     };
     this.lastOut = out;
     return out;
+  }
+
+  private startStatus(): StartStatus {
+    const fl = this.floor;
+    if (fl) {
+      return {
+        mode: 'floor',
+        phase: fl.phase,
+        scaleSource: fl.phase === 'ready' ? fl.source : 'assumed',
+        scaleSigma: fl.sigma,
+        scaleApplied: fl.scaleApplied,
+        hint: fl.phase === 'ready' ? null : this.startHint,
+        markerCheck: fl.markerCheck,
+      };
+    }
+    if (this.everPosed) return { mode: 'marker', phase: 'ready', scaleSource: 'marker', scaleSigma: 0, scaleApplied: 1, hint: null };
+    return {
+      mode: this.cfg.markerless ? 'floor' : 'marker',
+      phase: 'searching',
+      scaleSource: null,
+      scaleSigma: null,
+      scaleApplied: 1,
+      hint: this.cfg.markerless ? this.startHint : 'find-marker',
+    };
+  }
+
+  /**
+   * "Up" in the camera frame from the accelerometer over the last ~0.3 s, when the phone is
+   * steady enough for the specific force to be gravity; null otherwise.
+   */
+  private recentUp(): Vec3 | null {
+    const last = this.imuBuf.last;
+    if (!last) return null;
+    const S = this.imuBuf.range(last.tMs - 300, last.tMs);
+    if (S.length < 4) return null;
+    let a: Vec3 = [0, 0, 0];
+    let w = 0;
+    for (const x of S) {
+      a = [a[0] + x.accel[0], a[1] + x.accel[1], a[2] + x.accel[2]];
+      w = Math.max(w, vnorm(x.gyro));
+    }
+    a = vscale(a, 1 / S.length);
+    if (Math.abs(vnorm(a) - GRAVITY) > 1.2 || w > 1.0) return null;
+    // Specific force at rest points up (a phone face up reads +g on its screen normal).
+    return vunit(mvec(this.Rcd as Mat3, a));
+  }
+
+  /**
+   * Markerless start: the floor under the camera becomes the map. World Y = up (gravity),
+   * −Z = the camera's heading on the floor, origin = the floor point under the camera, camera
+   * at the assumed height. Every KLT corner whose ray meets the floor nearby becomes a floor
+   * landmark. Null (with a hint) when the view or the sensors do not allow it yet.
+   */
+  private tryFloorStart(f: FrameInput, g: Gray, K: Intrinsics, reasons: string[]): Rt | null {
+    const c = this.cfg;
+    this.startHint = null;
+    let sum = 0;
+    let n = 0;
+    for (let i = 0; i < g.d.length; i += 7) {
+      sum += g.d[i]!;
+      n++;
+    }
+    if (sum / n < c.floorStartMinLuma) {
+      this.startHint = 'too-dark';
+      reasons.push('too-dark');
+      return null;
+    }
+    if (!c.imu || !this.imuBuf.length || f.tMs - this.imuBuf.last!.tMs > 1500) {
+      this.startHint = 'no-motion-sensors';
+      reasons.push('no-imu');
+      return null;
+    }
+    const up = this.recentUp();
+    if (!up) {
+      this.startHint = 'hold-steady';
+      reasons.push('no-gravity');
+      return null;
+    }
+    // Optical axis (camera +Z) below the horizon.
+    if (-up[2] < Math.sin((c.floorStartMinDownDeg * Math.PI) / 180)) {
+      this.startHint = 'point-at-floor';
+      reasons.push('not-looking-down');
+      return null;
+    }
+    // Heading: the optical axis on the floor; straight down, the top of the image instead.
+    let fwd: Vec3 = vsub([0, 0, 1], vscale(up, up[2]));
+    if (vnorm(fwd) < 0.2) fwd = vsub([0, -1, 0], vscale(up, -up[1]));
+    fwd = vunit(fwd);
+    const zW = vscale(fwd, -1); // world +Z in camera coordinates
+    const xW = vunit([up[1] * zW[2] - up[2] * zW[1], up[2] * zW[0] - up[0] * zW[2], up[0] * zW[1] - up[1] * zW[0]]);
+    // R_cw columns are the world axes in camera coordinates.
+    const R: Mat3 = [xW[0], up[0], zW[0], xW[1], up[1], zW[1], xW[2], up[2], zW[2]];
+    const C: Vec3 = [0, c.floorStartHeightM, 0];
+    const T: Rt = { R, t: vscale(mvec(R, C), -1) };
+    this.tracks = [];
+    this.landmarks.clear();
+    this.spawnTracks(g, T);
+    const kfId = this.nextId++;
+    let seeded = 0;
+    for (const t of this.tracks) if (this.seedOnFloor(g, K, T, f.tMs, t, kfId, false, c.floorStartMaxM)) seeded++;
+    if (seeded < c.floorStartMinPoints) {
+      this.tracks = [];
+      this.landmarks.clear();
+      this.startHint = 'low-texture';
+      reasons.push('few-floor-points');
+      return null;
+    }
+    this.trainCache = null;
+    this.keyframes.push({ id: kfId, tMs: f.tMs, T: rtCopy(T), landmarks: seeded, odo: 0, sinceMarkerM: 0 });
+    this.floor = { phase: 'measuring', startMs: f.tMs, scaleApplied: 1, est: null, sigma: null, tick: 0, accelOffset: null, source: 'imu', markerScales: [], markerCheck: null };
+    this.accelScale.clear();
+    this.startHint = 'move-sideways';
+    return T;
+  }
+
+  /**
+   * Per frame of a floor-started map: feed the scale estimator, and once the scale is known
+   * well enough rescale the map to metres and declare it ready. Returns the (possibly
+   * rescaled) pose, or 'restart' when the start failed (lost before it was ready).
+   */
+  private floorStep(tMs: number, K: Intrinsics, T: Rt | null, state: TrackingState, source: PoseSource | null, refine: RefineResult | null, mapped: number, events: TrackerEvent[], mk: MarkerPose | null): Rt | null | 'restart' {
+    const c = this.cfg;
+    const fl = this.floor!;
+    fl.markerCheck = null;
+    if (T && mk) {
+      // The marker lies on the floor: its centre's floor point in the map vs its metric distance.
+      const q = project(K, mk.T, [0, 0, 0]);
+      const C = cameraCenter(T);
+      const d = q ? vunit(mvec(mT(T.R), bearing(K, q))) : null;
+      if (d && d[1] < -0.1 && C[1] > 0) {
+        const k = -C[1] / d[1];
+        const X: Vec3 = [C[0] + k * d[0], 0, C[2] + k * d[2]];
+        const scale = vnorm(mk.T.t) / vnorm(vsub(X, C));
+        fl.markerCheck = { scale, x: X[0], z: X[2], sidePx: mk.sidePx };
+        if (fl.phase === 'measuring' && c.floorMarkerScale && mk.sidePx >= c.floorMarkerMinSidePx) {
+          fl.markerScales.push(scale);
+          if (fl.markerScales.length > 15) fl.markerScales.shift();
+        }
+      }
+    }
+    // Before ready, a marker seen well for a few frames gives the scale at once (its size is known).
+    if (T && fl.phase === 'measuring' && fl.markerScales.length >= 5) {
+      const v = [...fl.markerScales].sort((a, b) => a - b);
+      const med = v[v.length >> 1]!;
+      const spread = (v[Math.floor(v.length * 0.8)]! - v[Math.floor(v.length * 0.2)]!) / med;
+      if (spread <= 0.03) {
+        const T1: Rt = { R: [...T.R] as Mat3, t: vscale(T.t, med) };
+        this.rescaleMap(med);
+        fl.scaleApplied *= med;
+        this.rescaleMarkerCheck(med);
+        fl.phase = 'ready';
+        fl.source = 'marker';
+        fl.sigma = Math.max(0.01, spread / 2);
+        this.startHint = null;
+        events.push('floor-ready');
+        return T1;
+      }
+    }
+    if (fl.phase === 'measuring' && (!T || source === 'inertial')) {
+      this.startHint = 'keep-moving';
+      return tMs - this.lastGoodMs > 1000 ? 'restart' : T;
+    }
+    if (!T) return T;
+    const good = state === 'tracking' && !!refine && source !== 'inertial';
+    if (good) this.accelScale.addFrame(tMs, T);
+    if (++fl.tick % (fl.phase === 'ready' ? 10 : 3) !== 0) return T;
+    // Time offset: the gyroscope's when known, else from the accelerometer (a sideways sweep
+    // has too little rotation for the gyroscope alignment), searched again every ~1.5 s.
+    let off = this.imuOffset;
+    if (off === null) {
+      if (fl.accelOffset === null || fl.tick % 30 === 0) fl.accelOffset = this.accelScale.findOffset(this.imuBuf, this.Rcd as Mat3) ?? fl.accelOffset;
+      off = fl.accelOffset;
+    }
+    if (off === null) {
+      if (fl.phase === 'measuring') this.startHint = 'move-sideways';
+      return T;
+    }
+    const est = this.accelScale.estimate(this.imuBuf, off, this.Rcd as Mat3);
+    fl.est = est;
+    if (fl.phase === 'ready') {
+      // Keep measuring for the report; the map is not rescaled any more (things are placed).
+      if (est) fl.sigma = Math.hypot(est.sigma, est.scale - 1);
+      return T;
+    }
+    if (!est) {
+      this.startHint = 'move-sideways';
+      return T;
+    }
+    fl.sigma = est.sigma;
+    // The floor really is a plane under the camera: the map made from it keeps tracking well.
+    const planeOk = good && refine!.nInliers >= c.minInliers && refine!.nInliers >= 0.5 * mapped;
+    // At least three windows: one window has no spread to check its formal error against.
+    if (est.sigma > c.floorReadySigma || est.windows < 3 || !planeOk) {
+      this.startHint = est.excitation < 1.2 ? 'move-sideways' : 'keep-moving';
+      return T;
+    }
+    const s = est.scale;
+    // Copy first: T may be shared with map state that rescaleMap scales in place (BA window).
+    const T1: Rt = { R: [...T.R] as Mat3, t: vscale(T.t, s) };
+    this.rescaleMap(s);
+    fl.scaleApplied *= s;
+    this.rescaleMarkerCheck(s);
+    fl.phase = 'ready';
+    this.startHint = null;
+    events.push('floor-ready');
+    return T1;
+  }
+
+  /** This frame's marker check was taken in the old units. */
+  private rescaleMarkerCheck(s: number): void {
+    const m = this.floor?.markerCheck;
+    if (m) this.floor!.markerCheck = { ...m, scale: m.scale / s, x: m.x * s, z: m.z * s };
+  }
+
+  /** Scale every metric quantity of the map about its origin (floor start: assumed units → metres). */
+  private rescaleMap(s: number): void {
+    // Poses can be shared between lists (keyframes, BA window, last pose): scale each object once.
+    const done = new Set<Rt>();
+    const sc = (T: Rt) => {
+      if (done.has(T)) return;
+      done.add(T);
+      T.t = vscale(T.t, s);
+    };
+    const s2 = 1 / (s * s);
+    for (const lm of this.landmarks.values()) {
+      lm.X = vscale(lm.X, s);
+      // A = Σ w (I − ddᵀ), b = Σ w (I − ddᵀ) C with w = 1/range²: A/s², b/s.
+      for (let i = 0; i < 9; i++) lm.A[i]! *= s2;
+      for (let i = 0; i < 3; i++) lm.b[i]! /= s;
+      if (lm.frozenA) for (let i = 0; i < 9; i++) lm.frozenA[i]! *= s2;
+      if (lm.driftM !== undefined) lm.driftM *= s;
+      if (lm.sinceMarkerM !== undefined) lm.sinceMarkerM *= s;
+    }
+    for (const k of this.keyframes) {
+      sc(k.T);
+      k.odo *= s;
+      if (k.sinceMarkerM !== undefined) k.sinceMarkerM *= s;
+    }
+    for (const t of this.tracks) if (t.birth) sc(t.birth.T);
+    for (const b of this.baFrames) sc(b.T);
+    if (this.lastT) sc(this.lastT);
+    if (this.prevT) sc(this.prevT);
+    if (this.ref) sc(this.ref.T);
+    if (this.offset) sc(this.offset.T0);
+    for (const l of this.loopCands) l.dC = vscale(l.dC, s);
+    this.lastPose = null;
+    this.odometer *= s;
+    this.pathSinceMarker *= s;
+    this.sceneDepthM *= s;
+    this.planePtsFor = -1;
+    this.trainCache = null;
+    this.accelScale.rescale(s);
+    // The inertial filter starts again from metric fixes.
+    this.filter.reset();
+    if (this.gravityEst.gravity) this.filter.gravity = this.gravityEst.gravity;
   }
 
   private spawnTracks(g: Gray, T: Rt): void {
@@ -1545,7 +1913,7 @@ export class VisualTracker {
   }
 
   /** Place an unmapped track on the floor (y = 0) where its ray meets it; true when made. */
-  private seedOnFloor(g: Gray, K: Intrinsics, T: Rt, tMs: number, t: Track, kfId: number, markerVisible: boolean): boolean {
+  private seedOnFloor(g: Gray, K: Intrinsics, T: Rt, tMs: number, t: Track, kfId: number, markerVisible: boolean, maxM = this.cfg.floorSeedMaxM): boolean {
     const c = this.cfg;
     const p = { x: t.x, y: t.y };
     const C = cameraCenter(T);
@@ -1554,7 +1922,7 @@ export class VisualTracker {
     if (d[1] > -0.14) return false;
     const s = -C[1] / d[1];
     const X: Vec3 = [C[0] + s * d[0], 0, C[2] + s * d[2]];
-    if (Math.hypot(X[0] - C[0], X[2] - C[2]) > c.floorSeedMaxM) return false;
+    if (Math.hypot(X[0] - C[0], X[2] - C[2]) > maxM) return false;
     if (!canDescribe(g, t.x, t.y)) return false;
     const lm: Landmark = {
       id: this.nextId++,

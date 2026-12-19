@@ -60,6 +60,22 @@ if (pose && (session.state === 'tracking' || session.state === 'limited')) {
 - **Потеря трекинга:** при `lost` предметы, привязанные к комнате, не показывать и не давать ставить новые. Для подсказок игроку использовать `WorldTrackingMonitor` (отдельная лёгкая точка входа `@ar-map/sdk-web/world-tracking`): он не дёргает интерфейс на коротких провалах.
 - На телефоне с ARCore игра может оставить WebXR для позы камеры, а AR Map использовать как общий слой состояния (`xrWorldTracking` → `WorldTrackingMonitor`) и для всего, что ниже.
 
+### Старт без метки (issue #318)
+
+Без `marker` карта начинается с пола: игрок наводит телефон на пол с рисунком и водит им влево-вправо, пока SDK измеряет масштаб по акселерометру (нужен IMU; подробно — [markerless-start.md](../markerless-start.md)).
+
+```js
+const tracking = await startVoTracking({ video, width: 640 });   // без marker
+tracking.onFrame((f) => {
+  session.push(voFrameSample(f.out));        // до готовности: limited, без позы комнаты
+  const st = f.out.start;                    // { phase: 'searching' | 'measuring' | 'ready', hint, scaleSigma, ... }
+  showHint(st.phase === 'ready' ? null : st.hint);   // 'move-sideways', 'low-texture', 'too-dark', 'point-at-floor', ...
+  canPlace = voReady(f.out);                 // ставить предметы только когда true
+});
+```
+
+Пол — y = 0, единицы — метры после готовности (`scaleSigma` — 1σ масштаба). Начало координат — точка пола под телефоном в момент старта; в следующей сессии это будет другое место (узнавание комнаты — отдельная тема). Метку можно передать вместе с `markerless: true`: если она видна при старте, карта начнётся с неё.
+
 ### Контроль остановки кадров и профили устройств
 
 Для браузерной игры, в том числе Virtual World, из `@ar-map/sdk-web` доступны `DEVICE_PROFILES` и `profileById(id)`. Начальные настройки (не подтверждённые замерами):

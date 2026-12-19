@@ -316,7 +316,8 @@ export class WorkerCore {
       this.Ksource = 'estimated';
       return (this.K = this.focal.intrinsics(w, h));
     }
-    if (this.firstMs >= 0 && tMs - this.firstMs > s.focalTimeoutMs) {
+    // Markerless start: no marker to measure the lens with, start on the prior at once.
+    if (this.tracker?.cfg.markerless || (this.firstMs >= 0 && tMs - this.firstMs > s.focalTimeoutMs)) {
       this.Ksource = 'prior';
       return (this.K = priorIntrinsics(w, h));
     }
@@ -340,7 +341,8 @@ export class WorkerCore {
     this.gray = rgbaToGray(rgba, m.width, m.height, this.gray ?? undefined);
     // Skip the detector only while the map itself carries a well-supported pose (see
     // Tracker.detectorSkippable).
-    const runDet = !this.tracker.detectorSkippable || this.n % Math.max(1, this.detectEvery) === 0;
+    // No marker configured (markerless start without one): no detector at all.
+    const runDet = this.tracker.cfg.markerId >= 0 && (!this.tracker.detectorSkippable || this.n % Math.max(1, this.detectEvery) === 0);
     this.n++;
     let markers: MarkerInput[] | null = null;
     let detectMs = 0;

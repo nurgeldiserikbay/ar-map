@@ -201,12 +201,15 @@ export class TimeOffsetEstimator {
 
   constructor(
     readonly opts = {
+      /** Search range of the offset, ms. */
+      minMs: -120,
+      maxMs: 120,
       /**
-       * Search range of the offset, ms. Wide: on phones the camera frame time can be a
-       * presentation time well after capture (2026-12-20: no phone run ever synced at ±120).
+       * Searched when the range above gives no confident estimate: on phones the camera frame
+       * time can lag capture far more (2026-12-20: no phone run ever synced at ±120 ms).
        */
-      minMs: -500,
-      maxMs: 500,
+      wideMinMs: -500,
+      wideMaxMs: 500,
       /** Window length and step, ms. */
       windowMs: 500,
       windowStepMs: 100,
@@ -253,7 +256,7 @@ export class TimeOffsetEstimator {
   }
 
   /** Windows of contiguous frames (no gap > 200 ms) of about windowMs. */
-  private windows(buf: ImuBuffer): { t0: number; t1: number; w: Vec3 }[] {
+  private windows(buf: ImuBuffer, minMs = this.opts.minMs, maxMs = this.opts.maxMs): { t0: number; t1: number; w: Vec3 }[] {
     const o = this.opts;
     const out: { t0: number; t1: number; w: Vec3 }[] = [];
     const fr = this.frames;
@@ -267,7 +270,7 @@ export class TimeOffsetEstimator {
       if (j === i || fr[j]!.t - fr[i]!.t < o.windowMs * 0.6) continue;
       const a = fr[i]!;
       const b = fr[j]!;
-      if (a.t + o.minMs < first || !buf.covers(b.t + o.maxMs)) continue;
+      if (a.t + minMs < first || !buf.covers(b.t + maxMs)) continue;
       out.push({ t0: a.t, t1: b.t, w: logSO3(mmul(mT(a.Rwd), b.Rwd)) });
       nextStart = a.t + o.windowStepMs;
     }
@@ -277,23 +280,40 @@ export class TimeOffsetEstimator {
   /** Re-estimate when due. Returns the current estimate. */
   update(buf: ImuBuffer, nowMs: number): TimeOffsetEstimate | null {
     if (nowMs - this.lastSolveMs < this.opts.everyMs) return this.est;
+    const o = this.opts;
     const ws = this.windows(buf);
     if (ws.length < 10) return this.est;
     this.lastSolveMs = nowMs;
+    let est = this.solve(buf, ws, o.minMs, o.maxMs, 8);
+    if (!est.confident) {
+      // Wide search (coarser first step): kept only when it is confident.
+      const ww = this.windows(buf, o.wideMinMs, o.wideMaxMs);
+      if (ww.length >= 10) {
+        const wide = this.solve(buf, ww, o.wideMinMs, o.wideMaxMs, 16);
+        if (wide.confident) est = wide;
+      }
+    }
+    this.est = est;
+    return this.est;
+  }
+
+  private solve(buf: ImuBuffer, ws: { t0: number; t1: number; w: Vec3 }[], minMs: number, maxMs: number, step: number): TimeOffsetEstimate {
     const o = this.opts;
     const exc = ws.reduce((a, p) => a + vnorm(p.w), 0) * (o.windowStepMs / o.windowMs);
-    const scan = (from: number, to: number, step: number) => {
+    const scan = (from: number, to: number, st: number) => {
       const c: { off: number; cost: number }[] = [];
-      for (let off = from; off <= to + 1e-9; off += step) c.push({ off, cost: this.costAt(buf, ws, off).cost });
+      for (let off = from; off <= to + 1e-9; off += st) c.push({ off, cost: this.costAt(buf, ws, off).cost });
       let k = 0;
       for (let i = 1; i < c.length; i++) if (c[i]!.cost < c[k]!.cost) k = i;
       return { c, k };
     };
-    const coarse = scan(o.minMs, o.maxMs, 16);
-    const c1 = coarse.c[coarse.k]!.off;
-    const mid = scan(Math.max(o.minMs, c1 - 16), Math.min(o.maxMs, c1 + 16), 4);
-    const c0 = mid.c[mid.k]!.off;
-    const fine = scan(Math.max(o.minMs, c0 - 4), Math.min(o.maxMs, c0 + 4), 1);
+    const coarse = scan(minMs, maxMs, step);
+    let c0 = coarse.c[coarse.k]!.off;
+    if (step > 8) {
+      const mid = scan(Math.max(minMs, c0 - step), Math.min(maxMs, c0 + step), 8);
+      c0 = mid.c[mid.k]!.off;
+    }
+    const fine = scan(Math.max(minMs, c0 - 8), Math.min(maxMs, c0 + 8), 1);
     const { c, k } = fine;
     let off = c[k]!.off;
     if (k > 0 && k < c.length - 1) {
@@ -312,7 +332,7 @@ export class TimeOffsetEstimator {
     const a = (lo + hi - 2 * fin.cost) / (2 * 20 * 20);
     const nEff = Math.max(1, ws.length * (o.windowStepMs / o.windowMs));
     const sigmaMs = a > 0 ? Math.sqrt(fin.cost / (nEff * a)) : Infinity;
-    this.est = {
+    return {
       offsetMs: off,
       bias: fin.bias,
       rmsRadS: rms,
@@ -322,7 +342,6 @@ export class TimeOffsetEstimator {
       sigmaMs,
       confident: exc >= o.minExcitationRad && rms <= o.maxRmsRadS && sigmaMs <= o.maxSigmaMs,
     };
-    return this.est;
   }
 
   private costAt(buf: ImuBuffer, ws: { t0: number; t1: number; w: Vec3 }[], off: number): { cost: number; bias: Vec3 } {

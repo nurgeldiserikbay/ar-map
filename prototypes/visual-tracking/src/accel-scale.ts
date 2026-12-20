@@ -213,8 +213,10 @@ export class AccelScale {
    * sideways sweep), where the gyroscope alignment (imu.ts TimeOffsetEstimator) has no
    * rotation to go by. Null when the fit has no clear minimum.
    */
-  findOffset(imu: ImuBuffer, Rcd: Mat3, lo = -120, hi = 200): number | null {
-    const ws = this.windows();
+  findOffset(imu: ImuBuffer, Rcd: Mat3, lo = -500, hi = 500): number | null {
+    // Only windows the IMU covers at every offset searched, so all offsets are judged on the same data.
+    const first = imu.samples[0]?.tMs ?? Infinity;
+    const ws = this.windows().filter(([i0, i1]) => this.frames[i0]!.tMs + lo >= first && imu.covers(this.frames[i1]!.tMs + hi));
     if (ws.length < 2) return null;
     const cost = (off: number) => {
       let c = 0;
@@ -231,18 +233,28 @@ export class AccelScale {
     let best = NaN;
     let bc = Infinity;
     const coarse = new Map<number, number>();
-    for (let off = lo; off <= hi; off += 20) {
-      const c = cost(off);
-      coarse.set(off, c);
+    // Coarse 40 ms (the sweep's acceleration is slow), then 20 ms next to the best.
+    const at = (off: number) => {
+      if (!coarse.has(off)) coarse.set(off, cost(off));
+      const c = coarse.get(off)!;
       if (c < bc) {
         bc = c;
         best = off;
       }
-    }
+    };
+    for (let off = lo; off <= hi; off += 40) at(off);
+    if (!Number.isFinite(bc)) return null;
+    const b0 = best;
+    at(b0 - 20);
+    at(b0 + 20);
     if (!Number.isFinite(bc)) return null;
     // A clear minimum: 40 ms away the fit is clearly worse on both sides.
-    const l = coarse.get(best - 40) ?? Infinity;
-    const h = coarse.get(best + 40) ?? Infinity;
+    const val = (off: number) => {
+      if (!coarse.has(off)) coarse.set(off, off < lo || off > hi ? Infinity : cost(off));
+      return coarse.get(off)!;
+    };
+    const l = val(best - 40);
+    const h = val(best + 40);
     if (Math.min(l, h) < 1.5 * bc) return null;
     let fine = best;
     for (let off = best - 15; off <= best + 15; off += 5) {

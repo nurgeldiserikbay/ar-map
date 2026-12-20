@@ -66,6 +66,23 @@ describe('camera ↔ IMU time offset', () => {
     const { bg } = simulatedBiases();
     expect(vnorm(vsub(e!.bias, bg))).toBeLessThan(0.004);
   });
+
+  it('finds a 300 ms offset (outside the first ±120 ms search) with the wide search', () => {
+    const buf = new ImuBuffer(1e9);
+    for (const s of simulateImu(traj, { offsetMs: 300 })) buf.push(s);
+    const est = new TimeOffsetEstimator();
+    const Rcd = cameraFromDevice(0);
+    let prev: { t: number; R: number[] } | null = null;
+    let e = null;
+    for (let t = 0; t < 14; t += 0.05) {
+      const R = traj.at(t).R;
+      if (prev) est.addVisual(prev.t, prev.R, t * 1000, R, Rcd);
+      prev = { t: t * 1000, R };
+      e = est.update(buf, t * 1000);
+    }
+    expect(e?.confident).toBe(true);
+    expect(Math.abs(e!.offsetMs - 300)).toBeLessThan(5);
+  });
 });
 
 describe('inertial filter (ESKF)', () => {

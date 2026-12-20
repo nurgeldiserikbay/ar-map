@@ -116,6 +116,16 @@ const TESTS: TestDef[] = [
     seconds: 60,
     hints: [],
   },
+  {
+    id: 'room-markerless',
+    label: 'Геометрия комнаты без метки',
+    note: 'Как «Геометрия комнаты», но метка не нужна. Впишите размеры по рулетке в поле ниже. Наведите телефон на пол с рисунком и водите влево-вправо на 20–30 см, пока не появится «готово». Затем медленно обойдите комнату, глядя на стены, углы и мебель. Каждые 20–30 с нажимайте «Комната». Через 2–3 минуты нажмите «Стоп».',
+    seconds: null,
+    hints: [
+      { at: 0, text: 'Наведите на пол и водите телефоном влево-вправо, пока не появится «готово»' },
+      { at: 10, text: 'Медленно обходите комнату: стены, углы, мебель. Иногда жмите «Комната»' },
+    ],
+  },
 ];
 
 // ------------------------------------------------------------------ setup UI
@@ -315,7 +325,7 @@ async function start(): Promise<void> {
   const hfovStr = $<HTMLInputElement>('hfov').value.trim();
   W = profile.width;
   resetStats();
-  if (isFloorTest(test.id) && variant === 'before') return log('Для теста пола выберите вариант «После» с датчиками движения.');
+  if ((isFloorTest(test.id) || test.id === 'room-markerless') && variant === 'before') return log('Для теста без метки выберите вариант «После» с датчиками движения.');
   imuRate = new RateMeter();
   const useImu = variant !== 'before';
   pendingImu = [];
@@ -361,6 +371,8 @@ async function start(): Promise<void> {
       outdoor: qs.get('outdoor') === '1',
       // Markerless start test: the map starts from the floor; the marker lying there only checks it.
       ...(isFloorTest(test.id) ? { markerless: true, floorOnly: true, floorMarkerScale: false } : {}),
+      // Room geometry without the marker: floor start; a marker, if one is seen, gives the scale.
+      ...(test.id === 'room-markerless' ? { markerless: true } : {}),
     },
     hfovDeg: hfovStr ? parseFloat(hfovStr) : null,
     focalTimeoutMs: 8000,

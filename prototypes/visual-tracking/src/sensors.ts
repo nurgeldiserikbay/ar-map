@@ -19,6 +19,40 @@ export interface ImuSourceInfo {
   requestedHz: number;
   /** Why the preferred API was not used / why there is no IMU. */
   notes: string[];
+  /**
+   * Sensor timestamps were not in the page clock (performance.now) and were moved by this many
+   * ms; null = used as they are. Set after the first samples.
+   */
+  clockShiftMs?: number | null;
+}
+
+/**
+ * Puts Generic Sensor timestamps into the page clock (performance.now), which the camera
+ * frame times use. The spec says they already are, but on the 2026-12-20 phone runs (Chrome
+ * 159, A51 and Redmi Note 13 Pro 4G) they were hours to days off (now − timestamp =
+ * −2.4e7 and −3.5e8 ms), so the camera/IMU time sync never found an offset.
+ * When the first sample is more than 1 s off, the shift is the smallest delivery lag
+ * (now − timestamp) seen over the first `learnMs`, then kept fixed; otherwise timestamps
+ * pass unchanged.
+ */
+export class SensorClock {
+  private shift: number | null | undefined = undefined;
+  private firstNow = 0;
+  constructor(readonly learnMs = 2000) {}
+  /** Shift applied (ms), null when none, undefined before the first sample. */
+  get shiftMs(): number | null | undefined {
+    return this.shift;
+  }
+  map(timestamp: number, nowMs: number): number {
+    const lag = nowMs - timestamp;
+    if (this.shift === undefined) {
+      this.firstNow = nowMs;
+      this.shift = Math.abs(lag) > 1000 ? lag : null;
+    } else if (this.shift !== null && lag < this.shift && nowMs - this.firstNow <= this.learnMs) {
+      this.shift = lag;
+    }
+    return this.shift === null ? timestamp : timestamp + this.shift;
+  }
 }
 
 export interface ImuSource {
@@ -69,6 +103,8 @@ function startGeneric(hz: number, onSample: (s: ImuSample) => void, notes: strin
         return;
       }
       let lastAcc: Vec3 | null = null;
+      const clock = new SensorClock();
+      const info: ImuSourceInfo = { api: 'generic-sensor', requestedHz: hz, notes, clockShiftMs: null };
       let accMs = -Infinity;
       let sentMs = -Infinity;
       let ready = false;
@@ -112,10 +148,12 @@ function startGeneric(hz: number, onSample: (s: ImuSample) => void, notes: strin
         if (!ready) {
           ready = true;
           clearTimeout(timer);
-          resolve({ info: { api: 'generic-sensor', requestedHz: hz, notes }, stop });
+          resolve({ info, stop });
         }
         sentMs = timestamp;
-        onSample({ tMs: timestamp, gyro: [x, y, z], accel: lastAcc });
+        const tMs = clock.map(timestamp, performance.now());
+        info.clockShiftMs = clock.shiftMs ?? null;
+        onSample({ tMs, gyro: [x, y, z], accel: lastAcc });
       }
       gyro.addEventListener('error', onError);
       acc.addEventListener('error', onError);

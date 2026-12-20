@@ -822,6 +822,8 @@ function clockSummary() {
   const p = (v: number[], q: number) => (v.length ? +[...v].sort((a, b) => a - b)[Math.floor(q * (v.length - 1))]!.toFixed(1) : null);
   return {
     frames: clockLog.frames,
+    /** Sensor timestamps moved into the page clock by this much (sensors.ts SensorClock); null = not needed. */
+    imuShiftMs: imuSource?.info.clockShiftMs ?? null,
     captureTimeShare: clockLog.frames ? +(clockLog.withCaptureTime / clockLog.frames).toFixed(3) : null,
     presentMinusCaptureMsP50: med(clockLog.presentMinusCapture),
     imuAgeMsP10: p(clockLog.imuAge, 0.1),

@@ -533,6 +533,12 @@ export interface StartStatus {
    * right) and the marker centre on the map floor (x, z). Undefined otherwise.
    */
   markerCheck?: { scale: number; x: number; z: number; sidePx: number } | null;
+  /**
+   * Floor start diagnostics (for reports, not for game logic): the IMU − camera time offset in use
+   * (from the gyroscope, else the accelerometer; null while not found) and the last scale
+   * estimate's excitation (m/s² RMS) and window count.
+   */
+  diag?: { offsetMs: number | null; offsetFrom: 'gyro' | 'accel' | null; excitation: number | null; windows: number; scale: number | null };
 }
 
 export type StartHint = 'find-marker' | 'point-at-floor' | 'move-sideways' | 'keep-moving' | 'low-texture' | 'too-dark' | 'hold-steady' | 'no-motion-sensors';
@@ -1575,6 +1581,13 @@ export class VisualTracker {
         scaleApplied: fl.scaleApplied,
         hint: fl.phase === 'ready' ? null : this.startHint,
         markerCheck: fl.markerCheck,
+        diag: {
+          offsetMs: this.imuOffset ?? fl.accelOffset,
+          offsetFrom: this.imuOffset !== null ? 'gyro' : fl.accelOffset !== null ? 'accel' : null,
+          excitation: fl.est ? fl.est.excitation : null,
+          windows: fl.est ? fl.est.windows : 0,
+          scale: fl.est ? fl.est.scale : null,
+        },
       };
     }
     if (this.everPosed) return { mode: 'marker', phase: 'ready', scaleSource: 'marker', scaleSigma: 0, scaleApplied: 1, hint: null };

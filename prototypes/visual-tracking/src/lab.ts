@@ -296,6 +296,7 @@ function resetStats(): void {
   lostAt = null;
   intrinsics = null;
   resetStartLog();
+  resetClockLog();
 }
 
 async function start(): Promise<void> {
@@ -324,6 +325,7 @@ async function start(): Promise<void> {
       pendingImu.push(x);
       if (pendingImu.length > 600) pendingImu.shift();
       imuRate.add(x.tMs);
+      if (clockLog.imuAge.length < 5000) clockLog.imuAge.push(performance.now() - x.tMs);
     }, profile.imuHz);
     imuApi = imuSource.info.api;
     log(`IMU: ${imuSource.info.api}${imuSource.info.notes.length ? ' (' + imuSource.info.notes.join('; ') + ')' : ''}`);
@@ -400,7 +402,15 @@ function post(m: ToWorker, transfer: Transferable[] = []): void {
 function scheduleNext(): void {
   if (!running) return;
   const v = video as HTMLVideoElement & { requestVideoFrameCallback?: (cb: (now: number, meta: { captureTime?: number }) => void) => number };
-  if (v.requestVideoFrameCallback) v.requestVideoFrameCallback((now, meta) => step(meta?.captureTime ?? now));
+  if (v.requestVideoFrameCallback)
+    v.requestVideoFrameCallback((now, meta) => {
+      clockLog.frames++;
+      if (meta?.captureTime !== undefined) {
+        clockLog.withCaptureTime++;
+        if (clockLog.presentMinusCapture.length < 5000) clockLog.presentMinusCapture.push(now - meta.captureTime);
+      }
+      step(meta?.captureTime ?? now);
+    });
   else requestAnimationFrame(() => step(performance.now()));
 }
 
@@ -784,13 +794,40 @@ interface StartLog {
   hints: Record<string, number>;
   /** Marker checks after ready (every 3rd frame): scale (metric per map unit), floor point. */
   checks: { t: number; scale: number; x: number; z: number; sidePx: number }[];
+  /** Once a second: what the scale measurement sees (IMU time offset, motion, windows). */
+  diag: { t: number; hint: string | null; offsetMs: number | null; from: string | null; exc: number | null; windows: number; scale: number | null; sigma: number | null }[];
 }
-const startLog: StartLog = { firstMs: null, floorStartMs: null, readyMs: null, restarts: 0, sigmaAtReady: null, scaleApplied: null, hints: {}, checks: [] };
+const startLog: StartLog = { firstMs: null, floorStartMs: null, readyMs: null, restarts: 0, sigmaAtReady: null, scaleApplied: null, hints: {}, checks: [], diag: [] };
 let startTick = 0;
+let lastDiagMs = -Infinity;
 
 function resetStartLog(): void {
-  Object.assign(startLog, { firstMs: null, floorStartMs: null, readyMs: null, restarts: 0, sigmaAtReady: null, scaleApplied: null, hints: {}, checks: [] });
+  Object.assign(startLog, { firstMs: null, floorStartMs: null, readyMs: null, restarts: 0, sigmaAtReady: null, scaleApplied: null, hints: {}, checks: [], diag: [] });
   startTick = 0;
+  lastDiagMs = -Infinity;
+}
+
+/**
+ * Clocks of camera frames and motion samples (2026-12-20: the gyro/accel time sync never
+ * succeeded on a phone, so the report says how the frame and sensor times relate).
+ */
+const clockLog = { frames: 0, withCaptureTime: 0, presentMinusCapture: [] as number[], imuAge: [] as number[] };
+
+function resetClockLog(): void {
+  Object.assign(clockLog, { frames: 0, withCaptureTime: 0, presentMinusCapture: [], imuAge: [] });
+}
+
+function clockSummary() {
+  const med = (v: number[]) => (v.length ? +[...v].sort((a, b) => a - b)[v.length >> 1]!.toFixed(1) : null);
+  const p = (v: number[], q: number) => (v.length ? +[...v].sort((a, b) => a - b)[Math.floor(q * (v.length - 1))]!.toFixed(1) : null);
+  return {
+    frames: clockLog.frames,
+    captureTimeShare: clockLog.frames ? +(clockLog.withCaptureTime / clockLog.frames).toFixed(3) : null,
+    presentMinusCaptureMsP50: med(clockLog.presentMinusCapture),
+    imuAgeMsP10: p(clockLog.imuAge, 0.1),
+    imuAgeMsP50: med(clockLog.imuAge),
+    imuAgeMsP90: p(clockLog.imuAge, 0.9),
+  };
 }
 
 function noteStart(o: LiteOutput): void {
@@ -801,6 +838,12 @@ function noteStart(o: LiteOutput): void {
   if (o.events.includes('floor-start') && startLog.floorStartMs === null) startLog.floorStartMs = rel(o.tMs);
   if (o.events.includes('floor-restart')) startLog.restarts++;
   if (st.hint) startLog.hints[st.hint] = (startLog.hints[st.hint] ?? 0) + 1;
+  if (st.diag && o.tMs - lastDiagMs >= 1000 && startLog.diag.length < 600) {
+    lastDiagMs = o.tMs;
+    const d = st.diag;
+    const r = (x: number | null, k: number) => (x === null ? null : +x.toFixed(k));
+    startLog.diag.push({ t: rel(o.tMs), hint: st.hint, offsetMs: r(d.offsetMs, 0), from: d.offsetFrom, exc: r(d.excitation, 2), windows: d.windows, scale: r(d.scale, 3), sigma: r(st.scaleSigma, 3) });
+  }
   if (st.phase === 'ready' && startLog.readyMs === null) {
     startLog.readyMs = rel(o.tMs);
     startLog.sigmaAtReady = st.scaleSigma;
@@ -844,7 +887,8 @@ function report() {
     marker: { id: watch?.markerId ?? null, sizeCm: markerCm },
     intrinsics,
     summary: sm,
-    start: start ? { summary: start, checks: startLog.checks } : null,
+    start: start ? { summary: start, checks: startLog.checks, diag: startLog.diag } : null,
+    clock: clockSummary(),
     ...(isFloorTest(test.id) && !running ? { floorResult: floorResult(test.id, start, sm, pageErrors.length) } : {}),
     scan: scanChecks.length ? scanChecks : null,
     room: roomScans.length ? { tape: $<HTMLInputElement>('roomTape').value.trim() || null, scans: roomScans } : null,

@@ -201,9 +201,12 @@ export class TimeOffsetEstimator {
 
   constructor(
     readonly opts = {
-      /** Search range of the offset, ms. */
-      minMs: -120,
-      maxMs: 120,
+      /**
+       * Search range of the offset, ms. Wide: on phones the camera frame time can be a
+       * presentation time well after capture (2026-12-20: no phone run ever synced at ±120).
+       */
+      minMs: -500,
+      maxMs: 500,
       /** Window length and step, ms. */
       windowMs: 500,
       windowStepMs: 100,
@@ -286,9 +289,11 @@ export class TimeOffsetEstimator {
       for (let i = 1; i < c.length; i++) if (c[i]!.cost < c[k]!.cost) k = i;
       return { c, k };
     };
-    const coarse = scan(o.minMs, o.maxMs, 8);
-    const c0 = coarse.c[coarse.k]!.off;
-    const fine = scan(Math.max(o.minMs, c0 - 8), Math.min(o.maxMs, c0 + 8), 1);
+    const coarse = scan(o.minMs, o.maxMs, 16);
+    const c1 = coarse.c[coarse.k]!.off;
+    const mid = scan(Math.max(o.minMs, c1 - 16), Math.min(o.maxMs, c1 + 16), 4);
+    const c0 = mid.c[mid.k]!.off;
+    const fine = scan(Math.max(o.minMs, c0 - 4), Math.min(o.maxMs, c0 + 4), 1);
     const { c, k } = fine;
     let off = c[k]!.off;
     if (k > 0 && k < c.length - 1) {

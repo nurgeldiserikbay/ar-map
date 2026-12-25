@@ -110,6 +110,15 @@ export interface TrackerConfig {
   refineGateRad: number;
   /** Rotation-compensated ray angle needed to triangulate, degrees. */
   minParallaxDeg: number;
+  /**
+   * With fewer mapped tracks than this the map is running out: a slow turn to an unmapped wall moves
+   * the camera too little for 3° of ray angle, and once the pose is lost no relocalisation finds a wall
+   * that was never mapped. With the gyroscope holding the rotation, new points are then made from
+   * starvingParallaxDeg. The native tracker has the same rule at 20 tracks and 2.5° (core/src/vo.cpp,
+   * kStarvingTracks); a portrait phone frame is narrower and runs out sooner. 0 = off.
+   */
+  starvingTracks: number;
+  starvingParallaxDeg: number;
   /** New landmarks farther than this from the camera are not created (bad depth from a short baseline). */
   maxTriDepthM: number;
   /**
@@ -313,6 +322,8 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   reprojPx: 2,
   refineGateRad: 0.012,
   minParallaxDeg: 3,
+  starvingTracks: 30,
+  starvingParallaxDeg: 2,
   maxTriDepthM: 20,
   farSceneDepthM: 6,
   farPointDepthM: 6,
@@ -1989,7 +2000,10 @@ export class VisualTracker {
     // walking never gives it 3°; a near point still needs the room value (it gets there soon).
     // Not in rooms: low-angle points there made a long room worse (large-area 6 → 14 cm).
     const farOk = this.farScene;
-    const minPar = farOk ? Math.min(c.minParallaxDeg, c.farMinParallaxDeg) : c.minParallaxDeg;
+    let mapped = 0;
+    for (const t of this.tracks) if (t.lm) mapped++;
+    const nearPar = this.imuOffset !== null && mapped < c.starvingTracks ? Math.min(c.minParallaxDeg, c.starvingParallaxDeg) : c.minParallaxDeg;
+    const minPar = farOk ? Math.min(nearPar, c.farMinParallaxDeg) : nearPar;
     let created = 0;
     const kfId = this.nextId++;
     const seed = this.floorSeedOk(T);
@@ -2016,8 +2030,8 @@ export class VisualTracker {
       const tri = triangulate(K, t.birth.T, t.birth, T, p);
       // Not triangulable well (e.g. moving object, bad track): forget the birth, re-born now.
       const far = farOk && !!tri && tri.depth >= c.farPointDepthM;
-      if (tri && !far && par < c.minParallaxDeg) continue; // near point: wait for more angle, keep the birth
-      if (!tri || tri.reprojPx > 2 * c.reprojPx || tri.depth > (far ? c.farMaxTriDepthM : c.maxTriDepthM) || tri.parallaxDeg < (far ? c.farMinParallaxDeg : c.minParallaxDeg) * 0.8) {
+      if (tri && !far && par < nearPar) continue; // near point: wait for more angle, keep the birth
+      if (!tri || tri.reprojPx > 2 * c.reprojPx || tri.depth > (far ? c.farMaxTriDepthM : c.maxTriDepthM) || tri.parallaxDeg < (far ? c.farMinParallaxDeg : nearPar) * 0.8) {
         t.birth = { x: t.x, y: t.y, T: rtCopy(T) };
         continue;
       }

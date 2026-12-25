@@ -3,11 +3,13 @@
  * filter, on SYNTHETIC streams from ground-truth trajectories (sim/imu.ts).
  */
 import { describe, expect, it } from 'vitest';
-import { cameraCenter, mdet, mmul, mT, mvec, rotAngle, vnorm, vsub, type Rt } from '../src/geometry.ts';
+import { gauss, rng } from '../../../bench/src/synthetic.ts';
+import { cameraCenter, expSO3, mdet, mmul, mT, mvec, rotAngle, vnorm, vsub, type Rt, type Vec3 } from '../src/geometry.ts';
 import { GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro } from '../src/imu.ts';
 import { InertialFilter } from '../src/vio.ts';
 import { simulateImu, simulatedBiases } from '../sim/imu.ts';
 import { scenario } from '../sim/scenarios.ts';
+import { GaitTrajectory } from '../sim/trajectory.ts';
 
 const traj = scenario('walk-1m').traj;
 const deg = (r: number) => (r * 180) / Math.PI;
@@ -82,6 +84,42 @@ describe('camera ↔ IMU time offset', () => {
     }
     expect(e?.confident).toBe(true);
     expect(Math.abs(e!.offsetMs - 300)).toBeLessThan(5);
+  });
+
+  /** First confident estimate on a slow walk with visual rotations that wander like a tracked pose. */
+  const slowWalk = (offsetMs: number, seed: number, opts: Partial<TimeOffsetEstimator['opts']> = {}) => {
+    const walk = new GaitTrajectory(scenario('twin-walls').traj.waypoints);
+    const imu = simulateImu(walk, { offsetMs, seed });
+    const buf = new ImuBuffer(1e9);
+    const est = new TimeOffsetEstimator({ ...new TimeOffsetEstimator().opts, ...opts });
+    const Rcd = cameraFromDevice(0);
+    const r = rng(seed);
+    const sigma = (0.15 * Math.PI) / 180;
+    let err: Vec3 = [0, 0, 0];
+    let k = 0;
+    for (let t = 0; t <= walk.duration; t += 1 / 15) {
+      while (k < imu.length && imu[k]!.tMs <= t * 1000 + offsetMs + 20) buf.push(imu[k++]!);
+      err = err.map((x) => 0.9 * x + 0.44 * sigma * gauss(r)) as Vec3;
+      est.addFrame(t * 1000, mmul(expSO3(err), walk.at(t).R), Rcd);
+      const e = est.update(buf, t * 1000);
+      if (e?.confident) return { t, e };
+    }
+    return null;
+  };
+
+  it('a slow walk syncs early: a wider 1σ is enough when it costs little rotation', () => {
+    for (const seed of [2, 3, 4, 5]) {
+      const hit = slowWalk(30, seed);
+      expect(hit, `seed ${seed}`).not.toBeNull();
+      expect(hit!.t).toBeLessThan(6);
+      expect(Math.abs(hit!.e.offsetMs - 30)).toBeLessThan(10);
+      // With the 12 ms limit alone the tracker walks on without the gyroscope.
+      expect(slowWalk(30, seed, { slowSigmaMs: 0 })?.t ?? Infinity).toBeGreaterThan(9);
+    }
+  });
+
+  it('an offset outside every search range is never accepted', () => {
+    for (const offsetMs of [700, 2000]) for (const seed of [1, 2, 3]) expect(slowWalk(offsetMs, seed)).toBeNull();
   });
 });
 

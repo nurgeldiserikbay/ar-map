@@ -280,12 +280,16 @@ export class TimeOffsetEstimator {
       keepMs: 20000,
       /** Accept an estimate only if the mismatch is below this, rad/s. */
       maxRmsRadS: 0.1,
-      /**
-       * Accept when the offset is known to this 1σ, ms. An offset error δ costs
-       * |ω|·δ of rotation: where the motion is too slow to pin the offset down,
-       * the offset also matters little.
-       */
+      /** Accept when the offset is known to this 1σ, ms... */
       maxSigmaMs: 12,
+      /**
+       * ... or, up to slowSigmaMs, when the rotation it costs at the speed seen so far, |ω|·σ, is below
+       * this, rad: motion too slow to pin the offset down is also motion where the offset matters
+       * little, and it is refined as the camera turns more. Waiting for 12 ms left slow walks without
+       * the gyroscope for 5–20 s, or for good.
+       */
+      maxSlipRad: 0.004,
+      slowSigmaMs: 20,
     },
   ) {}
 
@@ -392,6 +396,7 @@ export class TimeOffsetEstimator {
     const a = (lo + hi - 2 * fin.cost) / (2 * 20 * 20);
     const nEff = Math.max(1, ws.length * (o.windowStepMs / o.windowMs));
     const sigmaMs = a > 0 ? Math.sqrt(fin.cost / (nEff * a)) : Infinity;
+    const slipRad = (exc / Math.max(1e-3, (ws.length * o.windowStepMs) / 1000)) * (sigmaMs / 1000);
     return {
       offsetMs: off,
       bias: fin.bias,
@@ -400,7 +405,7 @@ export class TimeOffsetEstimator {
       excitationRad: exc,
       sharpness,
       sigmaMs,
-      confident: exc >= o.minExcitationRad && rms <= o.maxRmsRadS && sigmaMs <= o.maxSigmaMs,
+      confident: exc >= o.minExcitationRad && rms <= o.maxRmsRadS && (sigmaMs <= o.maxSigmaMs || (sigmaMs <= o.slowSigmaMs && slipRad <= o.maxSlipRad)),
     };
   }
 

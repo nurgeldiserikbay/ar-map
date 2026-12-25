@@ -75,6 +75,23 @@ describe('tracker on synthetic sequences', () => {
     expect(checkExpectations(scenario('wrong-marker'), computeMetrics(run))).toEqual([]);
   }, 60_000);
 
+  it('dark blank walls with strong sensor noise: noise does not become a map and a pose (negative fixture)', () => {
+    const run = runScenario(scenario('dark-low-texture'), { fps: 15, maxSeconds: 13, noise: 5, width: 320, height: 426, hfovDeg: 51, trackFull: true });
+    const m = computeMetrics(run);
+    expect(m.initialized).toBe(true);
+    expect(m.grossErrors).toBe(0);
+    expect(run.frames.filter((f) => f.tMs > 11_000).every((f) => f.out.camFromMap === null)).toBe(true);
+  }, 60_000);
+
+  it('dark room: keeps the pose after the marker leaves; with the fixed corner threshold it is lost', () => {
+    const o = { fps: 10, maxSeconds: 13 };
+    const late = (r: ReturnType<typeof runScenario>) => r.frames.filter((f) => f.tMs > 10_500);
+    const lit = late(runScenario(scenario('dark-room'), o));
+    expect(lit.filter((f) => f.out.camFromMap !== null).length).toBeGreaterThan(0.9 * lit.length);
+    const fixed = late(runScenario(scenario('dark-room'), { ...o, tracker: { cornerRefLuma: 0, spawnRefLuma: 0 } }));
+    expect(fixed.filter((f) => f.out.camFromMap !== null).length).toBe(0);
+  }, 60_000);
+
   it('does not fabricate a pose on blank walls once the marker is gone (negative fixture)', () => {
     const run = runScenario(scenario('low-texture'), { fps: 10, maxSeconds: 9 });
     const m = computeMetrics(run);

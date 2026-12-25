@@ -23,7 +23,7 @@
 import { type Intrinsics, type Px, bearing, inImage, project } from './camera.ts';
 import { AFFINE_REACH, DESC_REACH, DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, matchDescriptors } from './descriptor.ts';
 import { planeAffine, planeFrame, surfaceNormal, type PlaneFrame } from './plane-desc.ts';
-import { occupancy, gridSize } from './features.ts';
+import { cornerMinScore, occupancy, gridSize } from './features.ts';
 import {
   cameraCenter,
   logSO3,
@@ -108,6 +108,16 @@ export interface TrackerConfig {
    * pose outlier (reprojPx) twice in a row loses its landmark.
    */
   refineGateRad: number;
+  /**
+   * Images darker than this on average (grey levels) get a lower corner threshold (features.ts
+   * cornerMinScore): the map is made and found again in a dim room too. 0 = the same threshold always.
+   */
+  cornerRefLuma: number;
+  /**
+   * The same for new tracks. Lower than `cornerRefLuma`: a map made in good light needs its own
+   * corners found again, while tracking does well on the strong ones until it is really dark.
+   */
+  spawnRefLuma: number;
   /** Rotation-compensated ray angle needed to triangulate, degrees. */
   minParallaxDeg: number;
   /**
@@ -321,6 +331,8 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   detectSkipMinInliers: 40,
   reprojPx: 2,
   refineGateRad: 0.012,
+  cornerRefLuma: 90,
+  spawnRefLuma: 60,
   minParallaxDeg: 3,
   starvingTracks: 30,
   starvingParallaxDeg: 2,
@@ -1862,7 +1874,7 @@ export class VisualTracker {
     const occ = occupancy(g.w, g.h, cell, this.tracks);
     const { cols, rows } = gridSize(g.w, g.h, cell);
     if (occ.reduce((a, b) => a + b, 0) >= cols * rows) return;
-    const corners = this.vision.detectCorners(g, { cell, occupied: occ, border: 10, max: c.maxTracks - this.tracks.length });
+    const corners = this.vision.detectCorners(g, { cell, occupied: occ, minScore: cornerMinScore(g, c.spawnRefLuma), border: 10, max: c.maxTracks - this.tracks.length });
     const tpls = this.vision.newTemplates(g, corners);
     corners.forEach((p, i) => {
       const tpl = tpls[i]!;
@@ -2411,7 +2423,7 @@ export class VisualTracker {
     }
     if (cand.length < c.loopMinInliers * 2) return this.loopWhy('few-candidates');
     const cell = Math.max(10, Math.round(g.w / 20));
-    const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
+    const corners = this.vision.detectCorners(g, { cell, minScore: cornerMinScore(g, c.cornerRefLuma), border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
     if (corners.length < c.loopMinInliers) return this.loopWhy('few-corners');
     // Guided search: the drift the gate allows for the path since the candidates were made, in pixels.
     const kfOdo = Math.min(...cand.map((l) => kfById.get(l.kf)!.odo));
@@ -2496,7 +2508,7 @@ export class VisualTracker {
   private relocalizeGuided(g: Gray, K: Intrinsics, tMs: number, predT: Rt): RefineResult | null {
     const c = this.cfg;
     const cell = Math.max(10, Math.round(g.w / 20));
-    const corners = this.vision.detectCorners(g, { cell, border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
+    const corners = this.vision.detectCorners(g, { cell, minScore: cornerMinScore(g, c.cornerRefLuma), border: 18, max: 300 }).filter((p) => canDescribe(g, p.x, p.y));
     if (corners.length < c.minInliers) return null;
     const used = this.guidedMatch(g, tMs, K, predT, corners, this.landmarks.values(), c.guidedRadiusPx, 0.9);
     if (used.size < c.minInliers) return null;
@@ -2619,6 +2631,7 @@ export class VisualTracker {
       this.trainCache = { desc, ids: ls.map((l) => l.id) };
     }
     const cell = Math.max(10, Math.round(g.w / 20));
+    const minScore = cornerMinScore(g, c.cornerRefLuma);
     // Query descriptors at several image scales: the map's descriptors were taken
     // from wherever the first visit stood, and BRIEF does not survive a 1.5× change.
     const corners: { x: number; y: number }[] = [];
@@ -2645,7 +2658,7 @@ export class VisualTracker {
       const dense = alternate && s < 1;
       const max = dense ? Math.max(200, Math.min(480, Math.floor(600_000 / this.landmarks.size))) : s === 1 ? 300 : 200;
       const found = detector.detectCorners(lg, {
-        cell: dense ? Math.max(10, Math.round(cell * s)) : cell, border: 18, max,
+        cell: dense ? Math.max(10, Math.round(cell * s)) : cell, minScore, border: 18, max,
       }).filter((p) => canDescribe(lg, p.x, p.y));
       const bl = s === 1 ? this.blurredImage(g, tMs) : blur121(lg, 2);
       for (const p of found) {

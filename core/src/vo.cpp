@@ -31,6 +31,11 @@ constexpr double kMaxRelStd = 0.02;
 constexpr double kLimitedMapFactor = 3.5;
 constexpr double kReprojPx = 2;
 constexpr double kMinParallaxDeg = 3;
+// Corner threshold (features.ts cornerMinScore): an image darker than the reference on average scores its corners
+// lower by the square of that, so the threshold goes down with it, but not into the sensor noise (kNoiseScore * sigma^2);
+// above the reference nothing changes. Finding a map again needs its own corners (cornerRefLuma); new tracks do well on
+// the strong ones until it is really dark (spawnRefLuma).
+constexpr double kCornerMinScore = 60, kCornerMinScoreDark = 5, kCornerRefLuma = 90, kSpawnRefLuma = 60, kNoiseScore = 1.5;
 constexpr uint32_t kStarvingTracks = 20;     // fewer mapped tracks than this: the map is running out
 constexpr double kStarvingParallaxDeg = 2.5;  // ... and new points may be made from this ray angle (gyro only)
 constexpr double kMaxTriDepthM = 20;
@@ -617,6 +622,31 @@ void build_pyramid(Vo* v, int s, const VoFrame& f) {
   v->levels[s] = n;
 }
 
+// features.ts noiseSigma: median |second difference| in quarters of a grey level.
+double noise_sigma(const float* g, size_t len) {
+  uint32_t hist[256] = {};
+  uint32_t n = 0;
+  for (size_t i = 7; i + 1 < len; i += 7, n++) {
+    const double v = std::fabs(static_cast<double>(g[i - 1]) - 2 * static_cast<double>(g[i]) + static_cast<double>(g[i + 1]));
+    hist[static_cast<int>(std::min(255.0, std::floor(4 * v + 0.5)))]++;
+  }
+  int b = 0;
+  for (uint32_t c = hist[0]; b < 255 && 2 * c <= n;) c += hist[++b];
+  return b / 4.0 / 1.6521;
+}
+
+// features.ts cornerMinScore: the same samples in the same order, so both trackers use the same threshold.
+double corner_min_score(const float* g, int w, int h, double ref_luma) {
+  const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+  double sum = 0;
+  size_t c = 0;
+  for (size_t i = 0; i < n; i += 7, c++) sum += g[i];
+  const double k = sum / static_cast<double>(c) / ref_luma;
+  if (k >= 1) return kCornerMinScore;
+  const double sigma = noise_sigma(g, n);
+  return std::min(kCornerMinScore, std::max({kCornerMinScoreDark, kCornerMinScore * k * k, kNoiseScore * sigma * sigma}));
+}
+
 // tracker.ts spawnTracks: a Shi–Tomasi corner per free grid cell, each with its template and birth pose.
 void spawn_tracks(Vo* v, const VoFrame& f, const double* T) {
   if (v->n_tracks >= kMaxTracks) return;
@@ -634,7 +664,7 @@ void spawn_tracks(Vo* v, const VoFrame& f, const double* T) {
     }
   }
   if (filled >= static_cast<uint32_t>(cols * rows)) return;
-  const double opts[5] = {static_cast<double>(cell), 2, 60, 10, static_cast<double>(kMaxTracks - v->n_tracks)};
+  const double opts[5] = {static_cast<double>(cell), 2, corner_min_score(g, w, h, kSpawnRefLuma), 10, static_cast<double>(kMaxTracks - v->n_tracks)};
   uint32_t n = 0;
   if (corners_detect(g, w, h, opts, v->occ, v->corner_cap, v->corner_out, &n, v->corner_scratch) != AR_OK) return;
   for (uint32_t i = 0; i < n && v->n_tracks < kMaxTracks && v->n_free; i++) {
@@ -1063,7 +1093,8 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
   const int w = static_cast<int>(f.width), h = static_cast<int>(f.height);
   const float* g = v->pyr[v->cur];
   const int cell = std::max(10, static_cast<int>(std::lround(w / 20.0)));
-  const double opts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxCorners};
+  const double min_score = corner_min_score(g, w, h, kCornerRefLuma);
+  const double opts[5] = {static_cast<double>(cell), 2, min_score, 18, kRelocMaxCorners};
   uint32_t nc = 0;
   if (corners_detect(g, w, h, opts, nullptr, v->corner_cap, v->corner_out, &nc, v->corner_scratch) != AR_OK) return false;
   const float* bl = blurred_level0(v, f);
@@ -1085,7 +1116,7 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
     // image.ts resize: bilinear, 1/s the size; corners and descriptors there, positions mapped back.
     const int sw = static_cast<int>(std::floor(w / s + 0.5)), sh = static_cast<int>(std::floor(h / s + 0.5));
     resize_image(g, w, h, s, v->s_img, sw, sh);
-    const double sopts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxScaledCorners};
+    const double sopts[5] = {static_cast<double>(cell), 2, min_score, 18, kRelocMaxScaledCorners};
     uint32_t ns = 0;
     if (corners_detect(v->s_img, sw, sh, sopts, nullptr, v->s_corner_cap, v->s_corner_out, &ns, v->s_corner_scratch) != AR_OK)
       continue;
@@ -1468,7 +1499,8 @@ bool try_loop(Vo* v, const VoFrame& f, const double* T, double* Tout) {
   // Corners of this frame with descriptors (as relocalize).
   const float* g = v->pyr[v->cur];
   const int cell = std::max(10, static_cast<int>(std::lround(w / 20.0)));
-  const double opts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxCorners};
+  const double min_score = corner_min_score(g, static_cast<int>(w), static_cast<int>(h), kCornerRefLuma);
+  const double opts[5] = {static_cast<double>(cell), 2, min_score, 18, kRelocMaxCorners};
   uint32_t ncorn = 0;
   if (corners_detect(g, static_cast<int>(w), static_cast<int>(h), opts, nullptr, v->corner_cap, v->corner_out, &ncorn,
                      v->corner_scratch) != AR_OK)

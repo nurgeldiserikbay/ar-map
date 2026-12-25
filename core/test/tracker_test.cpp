@@ -615,7 +615,7 @@ struct PriorRun {
   int posed = 0;
 };
 
-PriorRun prior_walk(const std::vector<ar_tracker_map_landmark_v1>& map, double height, double yaw0, ar_tracker** keep = nullptr) {
+PriorRun prior_walk(const std::vector<ar_tracker_map_landmark_v1>& map, double height, double yaw0, ar_tracker** keep = nullptr, double light = 1) {
   auto c = config();
   ar_tracker* t = nullptr;
   check(ar_tracker_create(&c, &t) == AR_OK, "prior: create");
@@ -626,6 +626,7 @@ PriorRun prior_walk(const std::vector<ar_tracker_map_landmark_v1>& map, double h
     Cam cam{{0.25 + 0.004 * i, height, 0.72 - 0.002 * i}, yaw0 + 0.004 * i, -0.95};
     Frame fr(5000 + 50000LL * i);
     render_floor(cam, 300, 160, 120, fr);
+    if (light < 1) for (auto& p : fr.px) p = static_cast<uint8_t>(p * light + 0.5);
     check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK, "prior: frame");
     if (!r.pose_valid) {
       check(run.first_pose < 0 && r.state == AR_TRACK_INITIALIZING, "prior: initializing until the map is found");
@@ -657,6 +658,12 @@ void prior_map() {
   check(same.worst < 0.03, "prior: position in the saved map's frame");
   check(far.first_pose >= 0 && far.first_pose <= 6 && far.posed >= 34, "prior: found from farther away (scales)");
   check(far.worst < 0.04, "prior: position from farther away");
+  // The map was made in good light; the second visit has 30 % of it. With a fixed corner threshold it was never found.
+  const PriorRun dark = prior_walk(map, 1.0, 0.3, nullptr, 0.3);
+  std::cout << "tracker: prior map in 30 % of the light: frame " << dark.first_pose << ", " << dark.posed << "/40, worst "
+            << dark.worst * 100 << " cm\n";
+  check(dark.first_pose >= 0 && dark.first_pose <= 2 && dark.posed >= 38, "prior: found in a dim room");
+  check(dark.worst < 0.04, "prior: position in a dim room");
   // The loaded points are frozen: they come first in the export, bit-identical, after the whole walk.
   uint32_t n = 0;
   check(ar_tracker_map_export(t, nullptr, 0, &n) == AR_OK && n >= map.size(), "prior: map kept");

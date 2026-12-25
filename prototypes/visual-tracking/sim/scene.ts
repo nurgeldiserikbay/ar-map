@@ -172,6 +172,11 @@ export function floorMarker(id: number, sizeM: number, x = 0, z = 0, yaw = 0): Q
   return quad(origin, u, v, full, full, tex, { bias: 1e-3 });
 }
 
+/** The same scene in `gain` times the light. The sensor noise is added after it (RenderOptions.noise): a dim room is a noisier one. */
+export function dimScene(s: Scene, gain: number): Scene {
+  return { ...s, background: s.background * gain, quads: s.quads.map((q) => ({ ...q, tex: (a, b) => q.tex(a, b) * gain })) };
+}
+
 /** Axis-aligned textured box (5 visible faces) moving with `motion`. */
 export function movingBox(min: Vec3, size: Vec3, seed: number, motion: (t: number) => Vec3): Quad[] {
   const [x, y, z] = min;

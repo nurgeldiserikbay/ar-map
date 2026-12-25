@@ -99,6 +99,13 @@ function scenes() {
   ];
 }
 
+/** gzip whose header does not depend on the system: zlib writes its own OS byte (3 on Linux, 10 on Windows). */
+function gzipBase64(bytes: Uint8Array): string {
+  const z = gzipSync(Buffer.from(bytes), { level: 9 });
+  z[9] = 3;
+  return z.toString('base64');
+}
+
 function build() {
   const det = new MarkerDetector();
   const flipCv: Pose = { t: [0, 0, 0], q: [1, 0, 0, 0] };
@@ -110,7 +117,7 @@ function build() {
       name: s.name,
       width: K.width,
       height: K.height,
-      rgbaGzipBase64: gzipSync(Buffer.from(s.rgba), { level: 9 }).toString('base64'),
+      rgbaGzipBase64: gzipBase64(s.rgba),
       markers: det.detect(K.width, K.height, s.rgba).map((m) => {
         const p = markerPoseFromCorners(K, m.corners, SIZE);
         const cv = compose(flipCv, p.cameraFromMarker);

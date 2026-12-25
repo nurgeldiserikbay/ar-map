@@ -8,8 +8,9 @@ import { execFileSync } from 'node:child_process';
 import { copyFileSync, cpSync, createReadStream, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('..', import.meta.url).pathname;
+const root = fileURLToPath(new URL('..', import.meta.url));
 const dist = join(root, 'dist');
 const out = join(root, 'release');
 const build = JSON.parse(readFileSync(join(dist, 'BUILD.json'), 'utf8'));

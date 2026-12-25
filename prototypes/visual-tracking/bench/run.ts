@@ -19,6 +19,7 @@
  */
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { scenarios } from '../sim/scenarios.ts';
 import { runScenario } from '../sim/runner.ts';
 import { computeMetrics, type Metrics } from './metrics.ts';
@@ -66,7 +67,7 @@ let makeWasmVision: (() => VisionKernels) | null = null;
 if (baMode !== 'ts' || visionMode !== 'ts') {
   // Not a static import: the WASM build (bindings/web/gen) is optional for this package.
   const adapter = join(import.meta.dirname, '../../../bindings/web/src/index.ts');
-  const { loadArMapCore } = (await import(adapter)) as {
+  const { loadArMapCore } = (await import(pathToFileURL(adapter).href)) as {
     loadArMapCore: (o: { wasmBinary: Uint8Array }) => Promise<FlatBaSolver & { createVisionWorkspace(o: ReturnType<typeof visionWorkspaceOptions>): FlatVisionWorkspace }>;
   };
   const { readFileSync } = await import('node:fs');

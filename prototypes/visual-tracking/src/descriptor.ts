@@ -14,6 +14,10 @@ import { sample, type Gray } from './image.ts';
 
 export const DESC_WORDS = 8; // 256 bits
 export const PATCH_RADIUS = 15;
+/** Farthest pattern offset per axis, before the rotation or the affine map. */
+export const AFFINE_REACH = PATCH_RADIUS - 2;
+/** describe() reads pixels up to this far from the point: the rotated pattern (√2) and the bilinear neighbour. */
+export const DESC_REACH = Math.ceil(AFFINE_REACH * Math.SQRT2) + 2;
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0;
@@ -34,7 +38,7 @@ export const BRIEF_PAIRS: Int8Array = (() => {
     return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * r());
   };
   const out = new Int8Array(256 * 4);
-  const lim = PATCH_RADIUS - 2;
+  const lim = AFFINE_REACH;
   for (let i = 0; i < out.length; i++) {
     let v = 0;
     do v = Math.round(g() * (PATCH_RADIUS / 2.5));
@@ -159,7 +163,7 @@ export function describeAffine(g: Gray, x: number, y: number, A: readonly number
 
 /** Whether the affine pattern around (x, y) stays inside the image. */
 export function canDescribeAffine(g: Gray, x: number, y: number, A: readonly number[]): boolean {
-  const r = PATCH_RADIUS - 2;
+  const r = AFFINE_REACH;
   const ex = r * (Math.abs(A[0]!) + Math.abs(A[1]!)) + 1;
   const ey = r * (Math.abs(A[2]!) + Math.abs(A[3]!)) + 1;
   return x - ex >= 0 && y - ey >= 0 && x + ex < g.w - 1 && y + ey < g.h - 1;

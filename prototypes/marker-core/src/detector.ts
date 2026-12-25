@@ -17,6 +17,10 @@ export interface Detection {
 interface ArucoModule {
   AR: {
     Detector: new (cfg?: { dictionaryName?: string; maxHammingDistance?: number }) => {
+      /** Work images; plain arrays unless replaced. */
+      grey: { data: ArrayLike<number> };
+      thres: { data: ArrayLike<number> };
+      binary: ArrayLike<number>;
       detectImage(w: number, h: number, data: Uint8ClampedArray | Uint8Array): { id: number; corners: Pt[]; hammingDistance: number }[];
     };
     Dictionary: new (name: string) => { generateSVG(id: number): string; markSize: number; codeList: string[] };
@@ -27,6 +31,7 @@ const AR = (aruco as unknown as ArucoModule).AR;
 
 export class MarkerDetector {
   private readonly det;
+  private size = '';
   constructor(maxHammingDistance = 2) {
     // Accept at most 2 bit errors although the dictionary tolerates more: fewer false ids.
     this.det = new AR.Detector({ dictionaryName: DICTIONARY, maxHammingDistance });
@@ -34,6 +39,13 @@ export class MarkerDetector {
 
   /** `rgba` is width×height×4, rows top → bottom. */
   detect(width: number, height: number, rgba: Uint8ClampedArray | Uint8Array): Detection[] {
+    if (this.size !== `${width}x${height}`) {
+      // Typed work images of exactly this size (the library reads their length); same results, faster.
+      this.size = `${width}x${height}`;
+      this.det.grey.data = new Uint8Array(width * height);
+      this.det.thres.data = new Uint8Array(width * height);
+      this.det.binary = new Int32Array((width + 2) * (height + 2));
+    }
     return this.det.detectImage(width, height, rgba).map((m) => ({
       id: m.id,
       corners: m.corners.map((c) => ({ x: c.x, y: c.y })),

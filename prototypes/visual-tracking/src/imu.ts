@@ -81,14 +81,14 @@ export class ImuBuffer {
     return this.s;
   }
 
+  /** Index of the first sample later than t (length when there is none). */
+  indexAfter(t: number): number {
+    return firstAfter(this.s, t);
+  }
+
   /** Samples with t0 < tMs ≤ t1. */
   range(t0: number, t1: number): ImuSample[] {
-    const out: ImuSample[] = [];
-    for (const x of this.s) {
-      if (x.tMs > t1) break;
-      if (x.tMs > t0) out.push(x);
-    }
-    return out;
+    return this.s.slice(this.indexAfter(t0), this.indexAfter(t1));
   }
 
   /** Mean sample rate over the buffer, Hz. */
@@ -135,10 +135,7 @@ export class ImuBuffer {
     if (t1 === t0) return R;
     // Breakpoints: t0, every sample time inside (t0, t1), t1.
     const ts = [t0];
-    for (const x of this.s) {
-      if (x.tMs >= t1) break;
-      if (x.tMs > t0) ts.push(x.tMs);
-    }
+    for (let i = this.indexAfter(t0); i < this.s.length && this.s[i]!.tMs < t1; i++) ts.push(this.s[i]!.tMs);
     ts.push(t1);
     for (let k = 0; k + 1 < ts.length; k++) {
       const a = ts[k]!;
@@ -147,6 +144,68 @@ export class ImuBuffer {
       R = mmul(R, expSO3(vscale(vsub(w, bias), (b - a) / 1000)));
     }
     return orthonormalize(R);
+  }
+}
+
+/** Index of the first sample later than t (samples in time order). */
+function firstAfter(s: readonly ImuSample[], t: number): number {
+  let lo = 0;
+  let hi = s.length;
+  while (lo < hi) {
+    const m = (lo + hi) >> 1;
+    if (s[m]!.tMs > t) hi = m;
+    else lo = m + 1;
+  }
+  return lo;
+}
+
+/**
+ * The buffer's gyroscope integrated once from its first sample (no bias), for many queries of
+ * the same samples: `between(t0, t1)` equals ImuBuffer.integrateGyro(t0, t1) up to rounding, but
+ * takes two partial steps and two products instead of a product per sample. The time-offset
+ * search asks for thousands of windows over one buffer.
+ */
+export class GyroIntegral {
+  /** P[i] = rotation from sample 0 to sample i. */
+  private readonly P: Mat3[] = [];
+
+  constructor(private readonly s: readonly ImuSample[]) {
+    let R: Mat3 = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    for (let i = 0; i < s.length; i++) {
+      if (i > 0) R = mmul(R, this.step(i, s[i - 1]!.tMs, s[i]!.tMs));
+      // The product of a thousand rotations drifts off SO(3) by rounding only; keep it exact.
+      if (i % 256 === 255) R = orthonormalize(R);
+      this.P.push(R);
+    }
+  }
+
+  /**
+   * Rotation over [a, b], inside the interval that ends at sample i (i = 0: before the first
+   * sample, i = length: after the last one, where the reading is held): the rate at the middle.
+   */
+  private step(i: number, a: number, b: number): Mat3 {
+    const s = this.s;
+    const dt = (b - a) / 1000;
+    const p = s[i - 1];
+    const q = s[i];
+    if (!p || !q) return expSO3(vscale((p ?? q)!.gyro, dt));
+    const u = ((a + b) / 2 - p.tMs) / (q.tMs - p.tMs);
+    const v = 1 - u;
+    return expSO3([(p.gyro[0] * v + q.gyro[0] * u) * dt, (p.gyro[1] * v + q.gyro[1] * u) * dt, (p.gyro[2] * v + q.gyro[2] * u) * dt]);
+  }
+
+  /** Device rotation between IMU-clock times t0 and t1 (see ImuBuffer.integrateGyro); null without samples. */
+  between(t0: number, t1: number): Mat3 | null {
+    const s = this.s;
+    if (!s.length || t1 < t0) return null;
+    const i = firstAfter(s, t0);
+    // Samples strictly inside (t0, t1): i … j − 1.
+    let j = firstAfter(s, t1);
+    if (j > 0 && s[j - 1]!.tMs === t1) j--;
+    if (i >= j) return this.step(i, t0, t1);
+    const head = this.step(i, t0, s[i]!.tMs);
+    const tail = this.step(j, s[j - 1]!.tMs, t1);
+    return mmul(mmul(head, mmul(mT(this.P[i]!), this.P[j - 1]!)), tail);
   }
 }
 
@@ -284,12 +343,13 @@ export class TimeOffsetEstimator {
     const ws = this.windows(buf);
     if (ws.length < 10) return this.est;
     this.lastSolveMs = nowMs;
-    let est = this.solve(buf, ws, o.minMs, o.maxMs, 8);
+    const gyro = new GyroIntegral(buf.samples);
+    let est = this.solve(gyro, ws, o.minMs, o.maxMs, 8);
     if (!est.confident) {
       // Wide search (coarser first step): kept only when it is confident.
       const ww = this.windows(buf, o.wideMinMs, o.wideMaxMs);
       if (ww.length >= 10) {
-        const wide = this.solve(buf, ww, o.wideMinMs, o.wideMaxMs, 16);
+        const wide = this.solve(gyro, ww, o.wideMinMs, o.wideMaxMs, 16);
         if (wide.confident) est = wide;
       }
     }
@@ -297,12 +357,12 @@ export class TimeOffsetEstimator {
     return this.est;
   }
 
-  private solve(buf: ImuBuffer, ws: { t0: number; t1: number; w: Vec3 }[], minMs: number, maxMs: number, step: number): TimeOffsetEstimate {
+  private solve(gyro: GyroIntegral, ws: { t0: number; t1: number; w: Vec3 }[], minMs: number, maxMs: number, step: number): TimeOffsetEstimate {
     const o = this.opts;
     const exc = ws.reduce((a, p) => a + vnorm(p.w), 0) * (o.windowStepMs / o.windowMs);
     const scan = (from: number, to: number, st: number) => {
       const c: { off: number; cost: number }[] = [];
-      for (let off = from; off <= to + 1e-9; off += st) c.push({ off, cost: this.costAt(buf, ws, off).cost });
+      for (let off = from; off <= to + 1e-9; off += st) c.push({ off, cost: this.costAt(gyro, ws, off).cost });
       let k = 0;
       for (let i = 1; i < c.length; i++) if (c[i]!.cost < c[k]!.cost) k = i;
       return { c, k };
@@ -323,9 +383,9 @@ export class TimeOffsetEstimator {
       const den = a - 2 * b + d;
       if (den > 1e-15) off += (0.5 * (a - d)) / den;
     }
-    const fin = this.costAt(buf, ws, off);
-    const lo = this.costAt(buf, ws, off - 20).cost;
-    const hi = this.costAt(buf, ws, off + 20).cost;
+    const fin = this.costAt(gyro, ws, off);
+    const lo = this.costAt(gyro, ws, off - 20).cost;
+    const hi = this.costAt(gyro, ws, off + 20).cost;
     const sharpness = fin.cost > 0 ? Math.min(lo, hi) / fin.cost : Infinity;
     const rms = Math.sqrt(fin.cost);
     // cost(δ) ≈ cost0 + a·δ², var(δ) ≈ cost0 / (N_eff · a).
@@ -344,12 +404,12 @@ export class TimeOffsetEstimator {
     };
   }
 
-  private costAt(buf: ImuBuffer, ws: { t0: number; t1: number; w: Vec3 }[], off: number): { cost: number; bias: Vec3 } {
+  private costAt(gyro: GyroIntegral, ws: { t0: number; t1: number; w: Vec3 }[], off: number): { cost: number; bias: Vec3 } {
     const d: { r: Vec3; dt: number }[] = [];
     let sum: Vec3 = [0, 0, 0];
     let tsum = 0;
     for (const p of ws) {
-      const g = buf.integrateGyro(p.t0 + off, p.t1 + off);
+      const g = gyro.between(p.t0 + off, p.t1 + off);
       if (!g) continue;
       const dt = (p.t1 - p.t0) / 1000;
       const r = vsub(logSO3(g), p.w);

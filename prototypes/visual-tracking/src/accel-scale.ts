@@ -59,6 +59,9 @@ interface FrameRec {
   tMs: number;
   C: Vec3;
   Rwc: Mat3;
+  /** Rotation vector from this frame to `next` (rotAt). */
+  turn?: Vec3;
+  next?: FrameRec;
 }
 
 export class AccelScale {
@@ -100,7 +103,12 @@ export class AccelScale {
     const b = F[k + 1];
     if (!b || t < a.tMs || t > b.tMs || b.tMs - a.tMs > 150) return null;
     const u = (t - a.tMs) / (b.tMs - a.tMs);
-    return { R: mmul(a.Rwc, expSO3(vscale(logSO3(mmul(mT(a.Rwc), b.Rwc)), u))), k };
+    // The turn to the next frame is asked for by every sample, window and offset between the two.
+    if (a.next !== b) {
+      a.next = b;
+      a.turn = logSO3(mmul(mT(a.Rwc), b.Rwc));
+    }
+    return { R: mmul(a.Rwc, expSO3(vscale(a.turn!, u))), k };
   }
 
   /** One window [i0, i1] of frames: scale, formal σ (absolute), excitation. */
@@ -170,9 +178,11 @@ export class AccelScale {
         const y = A[j]!;
         yy += y * y;
         m++;
-        for (let a = 0; a < n; a++) {
+        // Four of the ten entries are not zero.
+        const nz = [0, 1 + j, 4 + j, 7 + j];
+        for (const a of nz) {
           g[a]! += row[a]! * y;
-          for (let b = 0; b < n; b++) H[a * n + b]! += row[a]! * row[b]!;
+          for (const b of nz) H[a * n + b]! += row[a]! * row[b]!;
         }
       }
     }

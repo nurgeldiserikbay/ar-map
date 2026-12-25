@@ -21,7 +21,7 @@
  * one session (docs/p0-07-visual-tracking.md).
  */
 import { type Intrinsics, type Px, bearing, inImage, project } from './camera.ts';
-import { DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, matchDescriptors } from './descriptor.ts';
+import { AFFINE_REACH, DESC_REACH, DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, matchDescriptors } from './descriptor.ts';
 import { planeAffine, planeFrame, surfaceNormal, type PlaneFrame } from './plane-desc.ts';
 import { occupancy, gridSize } from './features.ts';
 import {
@@ -52,7 +52,7 @@ import {
   type Rt,
   type Vec3,
 } from './geometry.ts';
-import { Pyramid, blur121, resize, type Gray } from './image.ts';
+import { Pyramid, TileBlur, blur121, resize, type Gray } from './image.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
 import { ransacPnP, type Corr, type RefineResult } from './pnp.ts';
 import { tsVision, type PatchTemplate, type VisionKernels } from './vision.ts';
@@ -905,8 +905,9 @@ export class VisualTracker {
   /** Forward buffered IMU samples to the filter (camera clock) once the offset is known. */
   private feedFilter(): void {
     if (this.imuOffset === null) return;
-    for (const x of this.imuBuf.samples) {
-      if (x.tMs <= this.fedUntil) continue;
+    const S = this.imuBuf.samples;
+    for (let i = this.imuBuf.indexAfter(this.fedUntil); i < S.length; i++) {
+      const x = S[i]!;
       this.filter.addImu({ tMs: x.tMs - this.imuOffset, gyro: x.gyro, accel: x.accel });
       this.fedUntil = x.tMs;
     }
@@ -1847,14 +1848,24 @@ export class VisualTracker {
     });
   }
 
-  private blurred: Gray | null = null;
+  private readonly blur = new TileBlur();
   private blurredFor = -1;
+  /** This frame's image blurred for descriptors, whole (matching over the frame). */
   private blurredImage(g: Gray, tMs: number): Gray {
-    if (!this.blurred || this.blurredFor !== tMs) {
-      this.blurred = blur121(g, 2, this.blurred ?? undefined);
+    return this.blurOf(g, tMs).all();
+  }
+
+  /** The same, only around one point (new landmarks: a few patches per frame). */
+  private blurredPatch(g: Gray, tMs: number, p: Px, rx = DESC_REACH, ry = rx): Gray {
+    return this.blurOf(g, tMs).around(p.x, p.y, rx, ry);
+  }
+
+  private blurOf(g: Gray, tMs: number): TileBlur {
+    if (this.blurredFor !== tMs) {
+      this.blur.start(g);
       this.blurredFor = tMs;
     }
-    return this.blurred;
+    return this.blur;
   }
 
   /** Plane-rectified descriptor of a landmark, when its neighbours show a flat surface. */
@@ -1877,8 +1888,8 @@ export class VisualTracker {
     if (n[0] * (C[0] - lm.X[0]) + n[1] * (C[1] - lm.X[1]) + n[2] * (C[2] - lm.X[2]) < 0) n = [-n[0], -n[1], -n[2]];
     const f = planeFrame(n, depth / K.fx);
     const A = planeAffine(K, T, lm.X, f);
-    const bl = this.blurredImage(g, tMs);
-    if (!A || !canDescribeAffine(bl, p.x, p.y, A)) return;
+    if (!A || !canDescribeAffine(g, p.x, p.y, A)) return;
+    const bl = this.blurredPatch(g, tMs, p, AFFINE_REACH * (Math.abs(A[0]!) + Math.abs(A[1]!)) + 2, AFFINE_REACH * (Math.abs(A[2]!) + Math.abs(A[3]!)) + 2);
     lm.plane = { f, desc: describeAffine(bl, p.x, p.y, A) };
   }
 
@@ -1940,7 +1951,7 @@ export class VisualTracker {
     const lm: Landmark = {
       id: this.nextId++,
       X,
-      desc: describe(this.blurredImage(g, tMs), t.x, t.y),
+      desc: describe(this.blurredPatch(g, tMs, p), t.x, t.y),
       createdMs: tMs,
       anchored: markerVisible,
       sinceMarkerM: markerVisible ? 0 : this.pathSinceMarker,
@@ -2003,7 +2014,7 @@ export class VisualTracker {
       const lm: Landmark = {
         id: this.nextId++,
         X: tri.X,
-        desc: describe(this.blurredImage(g, tMs), t.x, t.y),
+        desc: describe(this.blurredPatch(g, tMs, p), t.x, t.y),
         createdMs: tMs,
         anchored: markerVisible,
         sinceMarkerM: markerVisible ? 0 : this.pathSinceMarker,

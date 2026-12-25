@@ -56,6 +56,18 @@ describe('tracker on synthetic sequences', () => {
     expect(fr[0]!.detectorRan).toBe(true);
   }, 120_000);
 
+  it('keeps the pose on a slow turn to an unmapped wall in a portrait phone frame (regression)', () => {
+    // 480×640 sees a narrow strip of the room: the first wall left the view about 7 s in, before any point
+    // of the second one had 3° of parallax, and the pose was lost until the marker came back.
+    const run = runScenario(scenario('twin-walls'), { width: 480, height: 640, hfovDeg: 51, trackFull: true, fps: 15, detectEvery: 3, maxSeconds: 9.5, imu: {}, seed: 2 });
+    const late = run.frames.filter((f) => f.tMs >= 7500);
+    expect(late.length).toBeGreaterThan(25);
+    for (const f of late) {
+      expect(f.out.camFromMap).not.toBeNull();
+      expect(posErr(f)).toBeLessThan(0.15);
+    }
+  }, 240_000);
+
   it('never initialises on a marker with another id (negative fixture)', () => {
     const run = runScenario(scenario('wrong-marker'), { fps: 10, maxSeconds: 3 });
     expect(run.frames.every((f) => f.out.state === 'initializing' && f.out.camFromMap === null)).toBe(true);

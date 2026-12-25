@@ -4,8 +4,9 @@ import { execSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const dist = new URL('../dist/', import.meta.url).pathname;
+const dist = fileURLToPath(new URL('../dist/', import.meta.url));
 writeFileSync(join(dist, 'ar-map-web.d.ts'), "export * from './types/sdk/web/bundle/index.js';\n");
 writeFileSync(join(dist, 'world-tracking.d.ts'), "export * from './types/sdk/web/src/world-tracking.js';\n");
 writeFileSync(join(dist, 'light.d.ts'), "export * from './types/sdk/web/bundle/light.js';\n");

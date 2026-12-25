@@ -27,7 +27,7 @@ function fixture() {
 }
 
 describe('Generic Sensor IMU pairs', () => {
-  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
   it('falls back if only the gyroscope starts delivering', async () => {
     vi.useFakeTimers();
@@ -46,6 +46,8 @@ describe('Generic Sensor IMU pairs', () => {
   });
 
   it('keeps only finite, ordered gyro readings paired with recent acceleration', async () => {
+    // Page clock near the sensor timestamps: SensorClock takes them as they are (over 1 s apart it would shift them).
+    vi.spyOn(performance, 'now').mockReturnValue(20);
     const { gyro, acc } = fixture();
     const samples: number[] = [];
     gyro.start = () => {

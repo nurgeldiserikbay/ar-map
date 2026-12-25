@@ -87,6 +87,52 @@ describe('VO runtime lifecycle and correlated queries', () => {
     f.tracking.stop();
   });
 
+  it('sends a second frame once the times are measured, in capture order', async () => {
+    vi.useFakeTimers({ toFake: ['performance', 'setTimeout', 'clearTimeout'] });
+    const f = await captureFixture();
+    const reply = () => f.worker.reply({ type: 'frame', workerMs: 40, out: {}, ba: {}, vision: {}, bitmapSupported: true, buffer: new ArrayBuffer(16) } as FromWorker);
+    const sent = () => f.worker.postMessage.mock.calls.map(([m]) => m).filter((m) => m.type === 'frame');
+    const settle = async () => { for (let i = 0; i < 4; i++) await Promise.resolve(); };
+    // A camera frame every 33 ms, 40 ms of work each: the second one offered during the work is dropped at first.
+    for (let i = 0; i < 12; i++) {
+      f.tick();
+      await settle();
+      vi.advanceTimersByTime(33);
+      if (i < 6) f.tick();
+      await settle();
+      vi.advanceTimersByTime(7);
+      reply();
+      vi.advanceTimersByTime(26);
+    }
+    const before = sent().length;
+    let late!: (b: { close: () => void }) => void;
+    const overtaken = { close: vi.fn() };
+    f.grab.mockImplementationOnce(() => new Promise((r) => { late = r; }) as never);
+    f.tick();
+    vi.advanceTimersByTime(33);
+    f.tick();
+    await settle();
+    // Both were captured; the second bitmap came first, so the first is dropped.
+    expect(sent().length).toBe(before + 1);
+    late(overtaken);
+    await settle();
+    expect(overtaken.close).toHaveBeenCalledTimes(1);
+    expect(sent().length).toBe(before + 1);
+    vi.advanceTimersByTime(33);
+    f.tick();
+    await settle();
+    expect(sent().length).toBe(before + 2);
+    // Two are in flight now: no third one.
+    vi.advanceTimersByTime(33);
+    f.tick();
+    await settle();
+    expect(sent().length).toBe(before + 2);
+    const ts = sent().map((m) => m.tMs);
+    expect([...ts].sort((a, b) => a - b)).toEqual(ts);
+    f.tracking.stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('falls back after a rejected bitmap and releases the busy slot', async () => {
     const f = await captureFixture();
     f.grab.mockRejectedValueOnce(new Error('unsupported'));

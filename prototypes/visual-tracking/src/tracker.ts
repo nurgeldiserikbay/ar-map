@@ -21,7 +21,7 @@
  * one session (docs/p0-07-visual-tracking.md).
  */
 import { type Intrinsics, type Px, bearing, inImage, project } from './camera.ts';
-import { DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, matchDescriptors } from './descriptor.ts';
+import { AFFINE_REACH, DESC_REACH, DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, matchDescriptors } from './descriptor.ts';
 import { planeAffine, planeFrame, surfaceNormal, type PlaneFrame } from './plane-desc.ts';
 import { occupancy, gridSize } from './features.ts';
 import {
@@ -52,7 +52,7 @@ import {
   type Rt,
   type Vec3,
 } from './geometry.ts';
-import { Pyramid, blur121, resize, type Gray } from './image.ts';
+import { Pyramid, TileBlur, blur121, resize, type Gray } from './image.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
 import { ransacPnP, type Corr, type RefineResult } from './pnp.ts';
 import { tsVision, type PatchTemplate, type VisionKernels } from './vision.ts';
@@ -98,8 +98,27 @@ export interface TrackerConfig {
   detectSkipMinInliers: number;
   /** Inlier reprojection threshold, pixels (at the tracking resolution). */
   reprojPx: number;
+  /**
+   * An observation within this angle of a landmark's projection, radians, still refines its position
+   * (never narrower than reprojPx). Wider than the inlier threshold on purpose: a landmark made at 3°
+   * of parallax may be off by more than that a few frames later, and then exactly the observations
+   * that would correct it were refused, so the error stayed in the map. An angle, because the same
+   * error of a landmark is more pixels at a longer focal length: 3 px on the 320×240 bench, 4 px at
+   * 320×426 and 6 px at 480×640 from a phone. Wrong tracks do not get far with it: a track that is a
+   * pose outlier (reprojPx) twice in a row loses its landmark.
+   */
+  refineGateRad: number;
   /** Rotation-compensated ray angle needed to triangulate, degrees. */
   minParallaxDeg: number;
+  /**
+   * With fewer mapped tracks than this the map is running out: a slow turn to an unmapped wall moves
+   * the camera too little for 3° of ray angle, and once the pose is lost no relocalisation finds a wall
+   * that was never mapped. With the gyroscope holding the rotation, new points are then made from
+   * starvingParallaxDeg. The native tracker has the same rule at 20 tracks and 2.5° (core/src/vo.cpp,
+   * kStarvingTracks); a portrait phone frame is narrower and runs out sooner. 0 = off.
+   */
+  starvingTracks: number;
+  starvingParallaxDeg: number;
   /** New landmarks farther than this from the camera are not created (bad depth from a short baseline). */
   maxTriDepthM: number;
   /**
@@ -301,7 +320,10 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   limitedMapFactor: 3.5,
   detectSkipMinInliers: 40,
   reprojPx: 2,
+  refineGateRad: 0.012,
   minParallaxDeg: 3,
+  starvingTracks: 30,
+  starvingParallaxDeg: 2,
   maxTriDepthM: 20,
   farSceneDepthM: 6,
   farPointDepthM: 6,
@@ -905,8 +927,9 @@ export class VisualTracker {
   /** Forward buffered IMU samples to the filter (camera clock) once the offset is known. */
   private feedFilter(): void {
     if (this.imuOffset === null) return;
-    for (const x of this.imuBuf.samples) {
-      if (x.tMs <= this.fedUntil) continue;
+    const S = this.imuBuf.samples;
+    for (let i = this.imuBuf.indexAfter(this.fedUntil); i < S.length; i++) {
+      const x = S[i]!;
       this.filter.addImu({ tMs: x.tMs - this.imuOffset, gyro: x.gyro, accel: x.accel });
       this.fedUntil = x.tMs;
     }
@@ -1847,14 +1870,24 @@ export class VisualTracker {
     });
   }
 
-  private blurred: Gray | null = null;
+  private readonly blur = new TileBlur();
   private blurredFor = -1;
+  /** This frame's image blurred for descriptors, whole (matching over the frame). */
   private blurredImage(g: Gray, tMs: number): Gray {
-    if (!this.blurred || this.blurredFor !== tMs) {
-      this.blurred = blur121(g, 2, this.blurred ?? undefined);
+    return this.blurOf(g, tMs).all();
+  }
+
+  /** The same, only around one point (new landmarks: a few patches per frame). */
+  private blurredPatch(g: Gray, tMs: number, p: Px, rx = DESC_REACH, ry = rx): Gray {
+    return this.blurOf(g, tMs).around(p.x, p.y, rx, ry);
+  }
+
+  private blurOf(g: Gray, tMs: number): TileBlur {
+    if (this.blurredFor !== tMs) {
+      this.blur.start(g);
       this.blurredFor = tMs;
     }
-    return this.blurred;
+    return this.blur;
   }
 
   /** Plane-rectified descriptor of a landmark, when its neighbours show a flat surface. */
@@ -1877,8 +1910,8 @@ export class VisualTracker {
     if (n[0] * (C[0] - lm.X[0]) + n[1] * (C[1] - lm.X[1]) + n[2] * (C[2] - lm.X[2]) < 0) n = [-n[0], -n[1], -n[2]];
     const f = planeFrame(n, depth / K.fx);
     const A = planeAffine(K, T, lm.X, f);
-    const bl = this.blurredImage(g, tMs);
-    if (!A || !canDescribeAffine(bl, p.x, p.y, A)) return;
+    if (!A || !canDescribeAffine(g, p.x, p.y, A)) return;
+    const bl = this.blurredPatch(g, tMs, p, AFFINE_REACH * (Math.abs(A[0]!) + Math.abs(A[1]!)) + 2, AFFINE_REACH * (Math.abs(A[2]!) + Math.abs(A[3]!)) + 2);
     lm.plane = { f, desc: describeAffine(bl, p.x, p.y, A) };
   }
 
@@ -1940,7 +1973,7 @@ export class VisualTracker {
     const lm: Landmark = {
       id: this.nextId++,
       X,
-      desc: describe(this.blurredImage(g, tMs), t.x, t.y),
+      desc: describe(this.blurredPatch(g, tMs, p), t.x, t.y),
       createdMs: tMs,
       anchored: markerVisible,
       sinceMarkerM: markerVisible ? 0 : this.pathSinceMarker,
@@ -1967,7 +2000,10 @@ export class VisualTracker {
     // walking never gives it 3°; a near point still needs the room value (it gets there soon).
     // Not in rooms: low-angle points there made a long room worse (large-area 6 → 14 cm).
     const farOk = this.farScene;
-    const minPar = farOk ? Math.min(c.minParallaxDeg, c.farMinParallaxDeg) : c.minParallaxDeg;
+    let mapped = 0;
+    for (const t of this.tracks) if (t.lm) mapped++;
+    const nearPar = this.imuOffset !== null && mapped < c.starvingTracks ? Math.min(c.minParallaxDeg, c.starvingParallaxDeg) : c.minParallaxDeg;
+    const minPar = farOk ? Math.min(nearPar, c.farMinParallaxDeg) : nearPar;
     let created = 0;
     const kfId = this.nextId++;
     const seed = this.floorSeedOk(T);
@@ -1994,8 +2030,8 @@ export class VisualTracker {
       const tri = triangulate(K, t.birth.T, t.birth, T, p);
       // Not triangulable well (e.g. moving object, bad track): forget the birth, re-born now.
       const far = farOk && !!tri && tri.depth >= c.farPointDepthM;
-      if (tri && !far && par < c.minParallaxDeg) continue; // near point: wait for more angle, keep the birth
-      if (!tri || tri.reprojPx > 2 * c.reprojPx || tri.depth > (far ? c.farMaxTriDepthM : c.maxTriDepthM) || tri.parallaxDeg < (far ? c.farMinParallaxDeg : c.minParallaxDeg) * 0.8) {
+      if (tri && !far && par < nearPar) continue; // near point: wait for more angle, keep the birth
+      if (!tri || tri.reprojPx > 2 * c.reprojPx || tri.depth > (far ? c.farMaxTriDepthM : c.maxTriDepthM) || tri.parallaxDeg < (far ? c.farMinParallaxDeg : nearPar) * 0.8) {
         t.birth = { x: t.x, y: t.y, T: rtCopy(T) };
         continue;
       }
@@ -2003,7 +2039,7 @@ export class VisualTracker {
       const lm: Landmark = {
         id: this.nextId++,
         X: tri.X,
-        desc: describe(this.blurredImage(g, tMs), t.x, t.y),
+        desc: describe(this.blurredPatch(g, tMs, p), t.x, t.y),
         createdMs: tMs,
         anchored: markerVisible,
         sinceMarkerM: markerVisible ? 0 : this.pathSinceMarker,
@@ -2042,7 +2078,7 @@ export class VisualTracker {
     const lm = t.lm!;
     if (lm.prior || (lm.anchored && !markerVisible)) return;
     const q = project(K, T, lm.X);
-    if (!q || Math.hypot(q.x - t.x, q.y - t.y) > this.cfg.reprojPx) return;
+    if (!q || Math.hypot(q.x - t.x, q.y - t.y) > Math.max(this.cfg.reprojPx, this.cfg.refineGateRad * K.fx)) return;
     addRay(lm, K, T, t);
     if (lm.nObs < 3) return;
     // Solve only when the rays span enough angle (smallest eigenvalue of the normalised accumulator).

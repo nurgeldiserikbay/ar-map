@@ -28,6 +28,7 @@
     "printbench": "tsx bench/print-run.ts",
     "multibench": "tsx bench/multidevice-run.ts",
     "floorbench": "tsx bench/floor-run.ts",
+    "costbench": "tsx bench/worker-cost.ts",
     "export-frames": "tsx bench/export-frames.ts"
   },
   "devDependencies": {

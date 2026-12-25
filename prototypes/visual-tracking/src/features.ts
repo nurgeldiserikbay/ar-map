@@ -37,13 +37,20 @@ export interface ScoreMap {
   s: Float32Array;
 }
 
-/** Shi–Tomasi score map (per-pixel-normalised minimum eigenvalue). */
-export function shiTomasi(g: Gray, radius = 2, out?: ScoreMap): ScoreMap {
+/** Integral images of the gradient products, (w + 1) × (h + 1); kept between calls (one frame size). */
+let Ixx = new Float64Array(0);
+let Iyy = new Float64Array(0);
+let Ixy = new Float64Array(0);
+
+function integrals(g: Gray): void {
   const { w, h, d } = g;
   const W = w + 1;
-  const Ixx = new Float64Array(W * (h + 1));
-  const Iyy = new Float64Array(W * (h + 1));
-  const Ixy = new Float64Array(W * (h + 1));
+  if (Ixx.length !== W * (h + 1)) {
+    Ixx = new Float64Array(W * (h + 1));
+    Iyy = new Float64Array(W * (h + 1));
+    Ixy = new Float64Array(W * (h + 1));
+  }
+  // Row 0 and column 0 stay zero.
   for (let y = 0; y < h; y++) {
     let sxx = 0;
     let syy = 0;
@@ -65,35 +72,63 @@ export function shiTomasi(g: Gray, radius = 2, out?: ScoreMap): ScoreMap {
       Ixy[o] = Ixy[o - W]! + sxy;
     }
   }
-  const s = out && out.w === w && out.h === h ? out.s : new Float32Array(w * h);
-  s.fill(0);
+}
+
+/** Scores of the pixels [xa, xb) × [ya, yb) from the integral images (inside the radius + 1 border). */
+function scoreRect(s: Float32Array, w: number, radius: number, xa: number, ya: number, xb: number, yb: number): void {
+  const W = w + 1;
   const n = (2 * radius + 1) ** 2;
-  const box = (I: Float64Array, x0: number, y0: number, x1: number, y1: number) => I[y1 * W + x1]! - I[y0 * W + x1]! - I[y1 * W + x0]! + I[y0 * W + x0]!;
-  for (let y = radius + 1; y < h - radius - 1; y++) {
-    for (let x = radius + 1; x < w - radius - 1; x++) {
-      const x0 = x - radius;
-      const y0 = y - radius;
-      const x1 = x + radius + 1;
-      const y1 = y + radius + 1;
-      const a = box(Ixx, x0, y0, x1, y1) / n;
-      const c = box(Iyy, x0, y0, x1, y1) / n;
-      const b = box(Ixy, x0, y0, x1, y1) / n;
+  const X = Ixx;
+  const Y = Iyy;
+  const Z = Ixy;
+  for (let y = ya; y < yb; y++) {
+    const t = (y - radius) * W - radius;
+    const u = (y + radius + 1) * W - radius;
+    for (let x = xa; x < xb; x++) {
+      // Corners of the window in the integral image: i00 top left … i11 bottom right.
+      const i00 = t + x;
+      const i01 = i00 + 2 * radius + 1;
+      const i10 = u + x;
+      const i11 = i10 + 2 * radius + 1;
+      const a = (X[i11]! - X[i01]! - X[i10]! + X[i00]!) / n;
+      const c = (Y[i11]! - Y[i01]! - Y[i10]! + Y[i00]!) / n;
+      const b = (Z[i11]! - Z[i01]! - Z[i10]! + Z[i00]!) / n;
       s[y * w + x] = 0.5 * (a + c) - Math.sqrt(0.25 * (a - c) * (a - c) + b * b);
     }
   }
+}
+
+/** Shi–Tomasi score map (per-pixel-normalised minimum eigenvalue). */
+export function shiTomasi(g: Gray, radius = 2, out?: ScoreMap): ScoreMap {
+  const { w, h } = g;
+  integrals(g);
+  const s = out && out.w === w && out.h === h ? out.s : new Float32Array(w * h);
+  s.fill(0);
+  scoreRect(s, w, radius, radius + 1, radius + 1, w - radius - 1, h - radius - 1);
   return { w, h, s };
 }
 
+/** Score buffer of detectCorners, valid only around the cells it searches; kept between calls. */
+let cellScores = new Float32Array(0);
+
 export const gridSize = (w: number, h: number, cell: number) => ({ cols: Math.ceil(w / cell), rows: Math.ceil(h / cell) });
 
-/** Best corner per free grid cell, local maximum in a 3×3 neighbourhood, sorted by score. */
+/**
+ * Best corner per free grid cell, local maximum in a 3×3 neighbourhood, sorted by score.
+ * Without a score map only the free cells (and the pixel around them) are scored, as the C++
+ * core does: while tracking, most cells already hold a track.
+ */
 export function detectCorners(g: Gray, o: DetectOptions = {}, scores?: ScoreMap): Corner[] {
   const cell = o.cell ?? 24;
   const radius = o.radius ?? 2;
   const minScore = o.minScore ?? 60;
   const border = Math.max(o.border ?? 8, radius + 2);
-  const S = scores ?? shiTomasi(g, radius);
   const { cols, rows } = gridSize(g.w, g.h, cell);
+  if (!scores) {
+    integrals(g);
+    if (cellScores.length < g.w * g.h) cellScores = new Float32Array(g.w * g.h);
+  }
+  const s = scores?.s ?? cellScores;
   const out: Corner[] = [];
   for (let cy = 0; cy < rows; cy++) {
     for (let cx = 0; cx < cols; cx++) {
@@ -103,12 +138,15 @@ export function detectCorners(g: Gray, o: DetectOptions = {}, scores?: ScoreMap)
       let by = -1;
       const xe = Math.min(g.w - border, (cx + 1) * cell);
       const ye = Math.min(g.h - border, (cy + 1) * cell);
-      for (let y = Math.max(border, cy * cell); y < ye; y++) {
-        for (let x = Math.max(border, cx * cell); x < xe; x++) {
-          const v = S.s[y * g.w + x]!;
-          if (v <= best) continue;
+      const xs = Math.max(border, cx * cell);
+      const ys = Math.max(border, cy * cell);
+      // border ≥ radius + 2: the ring around the cell is inside the scored area.
+      if (!scores) scoreRect(s, g.w, radius, xs - 1, ys - 1, xe + 1, ye + 1);
+      for (let y = ys; y < ye; y++) {
+        for (let x = xs; x < xe; x++) {
           const i = y * g.w + x;
-          const s = S.s;
+          const v = s[i]!;
+          if (v <= best) continue;
           if (v < s[i - 1]! || v < s[i + 1]! || v < s[i - g.w]! || v < s[i + g.w]! || v < s[i - g.w - 1]! || v < s[i - g.w + 1]! || v < s[i + g.w - 1]! || v < s[i + g.w + 1]!) continue;
           best = v;
           bx = x;

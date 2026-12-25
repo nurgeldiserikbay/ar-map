@@ -98,6 +98,16 @@ export interface TrackerConfig {
   detectSkipMinInliers: number;
   /** Inlier reprojection threshold, pixels (at the tracking resolution). */
   reprojPx: number;
+  /**
+   * An observation within this angle of a landmark's projection, radians, still refines its position
+   * (never narrower than reprojPx). Wider than the inlier threshold on purpose: a landmark made at 3°
+   * of parallax may be off by more than that a few frames later, and then exactly the observations
+   * that would correct it were refused, so the error stayed in the map. An angle, because the same
+   * error of a landmark is more pixels at a longer focal length: 3 px on the 320×240 bench, 4 px at
+   * 320×426 and 6 px at 480×640 from a phone. Wrong tracks do not get far with it: a track that is a
+   * pose outlier (reprojPx) twice in a row loses its landmark.
+   */
+  refineGateRad: number;
   /** Rotation-compensated ray angle needed to triangulate, degrees. */
   minParallaxDeg: number;
   /** New landmarks farther than this from the camera are not created (bad depth from a short baseline). */
@@ -301,6 +311,7 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   limitedMapFactor: 3.5,
   detectSkipMinInliers: 40,
   reprojPx: 2,
+  refineGateRad: 0.012,
   minParallaxDeg: 3,
   maxTriDepthM: 20,
   farSceneDepthM: 6,
@@ -2053,7 +2064,7 @@ export class VisualTracker {
     const lm = t.lm!;
     if (lm.prior || (lm.anchored && !markerVisible)) return;
     const q = project(K, T, lm.X);
-    if (!q || Math.hypot(q.x - t.x, q.y - t.y) > this.cfg.reprojPx) return;
+    if (!q || Math.hypot(q.x - t.x, q.y - t.y) > Math.max(this.cfg.reprojPx, this.cfg.refineGateRad * K.fx)) return;
     addRay(lm, K, T, t);
     if (lm.nObs < 3) return;
     // Solve only when the rays span enough angle (smallest eigenvalue of the normalised accumulator).

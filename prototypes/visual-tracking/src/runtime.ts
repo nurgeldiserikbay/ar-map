@@ -4,8 +4,8 @@
  * is missing. Game-agnostic: the caller gives a <video> element and the
  * printed marker, and gets one result per processed frame.
  *
- * Pipeline: getUserMedia → downscaled RGBA (at most one frame in flight, the
- * newest wins) → tracking worker (marker + VO + optional IMU) → onFrame.
+ * Pipeline: getUserMedia → downscaled frame (one in work and at most one
+ * waiting, frame-loop.ts) → tracking worker (marker + VO + optional IMU) → onFrame.
  * The pose is map ← camera in graphics axes (−Z forward), map = marker frame
  * (Y up when the marker lies on the floor). Feed it to the SDK with
  * voFrameSample / voCameraPose (sdk/web/src/vo-source.ts).
@@ -19,7 +19,7 @@ import { mvec, type Mat3, type Vec3 } from './geometry.ts';
 import type { RoomGeometry } from './room-geometry.ts';
 import type { ScanCoverage, ScanHint } from './scan-coverage.ts';
 import { startImu, type ImuSource } from './sensors.ts';
-import { FrameLoop, type FrameLoopStats } from './frame-loop.ts';
+import { FrameLoop, MAX_IN_FLIGHT, type FrameLoopStats } from './frame-loop.ts';
 import { PendingVoRequests } from './runtime-requests.ts';
 
 const WORKER_REQUEST_TIMEOUT_MS = 10_000;
@@ -199,7 +199,7 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
       typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(W, H) : Object.assign(document.createElement('canvas'), { width: W, height: H });
     const g = grab.getContext('2d', { willReadFrequently: true }) as OffscreenCanvasRenderingContext2D | CanvasRenderingContext2D | null;
     if (!g) throw new Error('camera capture canvas unavailable');
-    let spare: ArrayBuffer | null = null;
+    const spares: ArrayBuffer[] = [];
     const notify = (message: string, recipients = [...errors]) => {
       for (const cb of recipients) {
         try { cb(message); } catch { /* an observer cannot prevent other subscribers from receiving the error */ }
@@ -215,38 +215,48 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
     // via their first reply, so legacy factories keep receiving RGBA.
     let bitmapMode = !o.createWorker;
     let bitmapDisabled = typeof createImageBitmap !== 'function' || typeof OffscreenCanvas === 'undefined';
-    let captureTimer: ReturnType<typeof setTimeout> | undefined;
+    /** Bitmap captures not finished yet, with their timeouts. Reset, stop and a failure empty it. */
+    const captures = new Map<symbol, ReturnType<typeof setTimeout>>();
+    let lastSentT = -Infinity;
     const sendFrame = (t: number, buf: ArrayBuffer, bitmap?: ImageBitmap) => {
       post({ type: 'frame', seq: ++seq, tMs: t, width: W, height: H, buffer: buf, imu: pendingImu,
         ...(bitmap ? { bitmap } : {}) }, bitmap ? [buf, bitmap] : [buf]);
       pendingImu = [];
-      spare = null;
+      lastSentT = t;
     };
 
     const loop = new FrameLoop((t) => {
       if (bitmapMode && !bitmapDisabled) {
         // Keep the slot until the worker replies. Reset/stop invalidate this
         // capture even if a subsequent capture starts before it resolves.
+        const capture = Symbol();
+        const settle = () => {
+          clearTimeout(captures.get(capture));
+          return captures.delete(capture);
+        };
         const fallback = () => {
-          if (captureTimer !== timer) return;
-          clearTimeout(timer);
-          captureTimer = undefined;
+          if (!settle()) return;
           bitmapDisabled = true;
-          loop.done(null);
+          loop.cancel();
           notify('bitmap capture failed, switching to canvas');
         };
-        const timer = setTimeout(fallback, 1000);
-        captureTimer = timer;
+        captures.set(capture, setTimeout(fallback, 1000));
         try {
           void createImageBitmap(video, { resizeWidth: W, resizeHeight: H, resizeQuality: 'low' }).then((bitmap) => {
-            if (captureTimer !== timer) {
+            if (!captures.has(capture)) {
               bitmap.close();
               return;
             }
+            if (t <= lastSentT) {
+              // A newer frame overtook this one: the tracker takes frames in order.
+              settle();
+              bitmap.close();
+              loop.cancel(false);
+              return;
+            }
             try {
-              sendFrame(t, spare ?? new ArrayBuffer(0), bitmap);
-              clearTimeout(timer);
-              captureTimer = undefined;
+              sendFrame(t, spares.pop() ?? new ArrayBuffer(0), bitmap);
+              settle();
             } catch {
               bitmap.close();
               fallback();
@@ -260,10 +270,11 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
     });
 
     const cancelCapture = () => {
-      if (captureTimer === undefined) return;
-      clearTimeout(captureTimer);
-      captureTimer = undefined;
-      loop.done(null);
+      for (const timer of captures.values()) {
+        clearTimeout(timer);
+        loop.cancel();
+      }
+      captures.clear();
     };
 
     let running = true;
@@ -304,7 +315,7 @@ export async function startVoTracking(o: VoTrackingOptions): Promise<VoTracking>
         return;
       }
       if (r.type === 'draft') return;  // not requested by the runtime
-      if (r.buffer) spare = r.buffer;
+      if (r.buffer && spares.length < MAX_IN_FLIGHT) spares.push(r.buffer);
       if (r.type === 'error') {
         if (r.message.startsWith('bitmap read failed')) bitmapDisabled = true;
         loop.done(null);

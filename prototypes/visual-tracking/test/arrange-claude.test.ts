@@ -60,7 +60,8 @@ describe('claudeArrangeHints', () => {
     // The hints feed arrangeRoom as they are.
     const placed = arrangeRoom(room, items, { hints: r.hints });
     expect(placed.placed.length).toBeGreaterThanOrEqual(3);
-  });
+    // The first call loads the SDK (dynamic import): seconds on a busy machine.
+  }, 30_000);
 
   it('a refusal gives no hints and says so', async () => {
     const { f } = fakeFetch({ stop_reason: 'refusal' });

@@ -16,7 +16,7 @@ import { MapBuilder, descriptorFromHex, descriptorToHex, landmarkCovariance, pri
 import type { LandmarkSnapshot } from '../src/tracker.ts';
 import { goldenFixture } from '../bench/brief-golden.ts';
 import { landmarkErrors, relocalizeFromDraft, revisitScenario, runAndBuild, SYNTHETIC_DRAFT, type MapBuildRun } from '../bench/map-metrics.ts';
-import { dimScene, room } from '../sim/scene.ts';
+import { dimScene, room, shadowStripes } from '../sim/scene.ts';
 import { scenario } from '../sim/scenarios.ts';
 
 describe('brief256-v1 wire encoding', () => {
@@ -224,6 +224,20 @@ describe('map from a synthetic walk (ground truth)', () => {
     expect(relocalizeFromDraft(draft, other, o).posedFrames).toBe(0);
     // The fixed threshold (cornerRefLuma 0) never finds it.
     expect(relocalizeFromDraft(draft, dark, { ...o, tracker: { cornerRefLuma: 0 } }).posedFrames).toBe(0);
+  }, 60_000);
+
+  it('is found under shadows that were not there when the map was made, and still not in another room', () => {
+    const shaded = revisitScenario(s);
+    const other = { ...shaded, scene: shadowStripes({ ...shaded.scene, quads: room({ seed: 11 }) }, 0.45, 0.6) };
+    shaded.scene = shadowStripes(shaded.scene, 0.45, 0.6);
+    const o = { fps: 10, maxSeconds: 2 };
+    const st = relocalizeFromDraft(draft, shaded, o);
+    expect(st.firstPoseFrame).not.toBeNull();
+    expect(st.posedFrames).toBeGreaterThan(0.7 * st.frames);
+    expect(st.maxPosErrM).toBeLessThan(0.06);
+    expect(relocalizeFromDraft(draft, other, o).posedFrames).toBe(0);
+    // Twenty agreeing matches at once (priorHypInliers 0) do not happen here.
+    expect(relocalizeFromDraft(draft, shaded, { ...o, tracker: { priorHypInliers: 0 } }).posedFrames).toBe(0);
   }, 60_000);
 
   it('the exported map stays in the marker frame (RH, Y-up, metres)', () => {

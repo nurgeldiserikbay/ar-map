@@ -48,5 +48,10 @@ bool ransac_pnp(const double* K, uint32_t n, const double* X, const double* p, c
                 uint32_t max_iterations, uint32_t min_inliers, Rng& rng, double* T, double* stats, uint8_t* inl,
                 double* depths, double* bearings);
 
+// pnp.ts alternativePose: another, clearly different pose (≥ 8 % of `range` or ≥ 0.1 rad from T) that holds 60 % of the
+// points within 4 px, best of 150 P3P samples. Scratch: bearings[3n]. False when there is none.
+bool alternative_pose(const double* K, uint32_t n, const double* X, const double* p, const double* T, double range, Rng& rng,
+                      double* out, double* bearings);
+
 }  // namespace ar_map_internal
 #endif

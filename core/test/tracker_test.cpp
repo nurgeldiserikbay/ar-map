@@ -442,7 +442,8 @@ double floor_tex(double x, double z) {
   return (1 - az) * ((1 - ax) * h(i, j) + ax * h(i + 1, j)) + az * ((1 - ax) * h(i, j + 1) + ax * h(i + 1, j + 1));
 }
 
-void render_floor(const Cam& c, double fx, double cx, double cy, Frame& fr) {
+// shade < 1: stripes of shadow lie on the floor (0.2 of every 0.5 m), with sharp edges.
+void render_floor(const Cam& c, double fx, double cx, double cy, Frame& fr, double shade = 1) {
   double R[9];
   rot(c, R);
   const uint32_t w = fr.f.width, h = fr.f.height;
@@ -455,7 +456,8 @@ void render_floor(const Cam& c, double fx, double cx, double cy, Frame& fr) {
       uint8_t val = 200;  // sky (above the horizon)
       if (d[1] < -1e-6) {
         const double s = -c.pos[1] / d[1];
-        val = static_cast<uint8_t>(floor_tex(c.pos[0] + s * d[0], c.pos[2] + s * d[2]));
+        const double x = c.pos[0] + s * d[0], z = c.pos[2] + s * d[2], a = (0.9 * x + 1.3 * z) / 0.5;
+        val = static_cast<uint8_t>(floor_tex(x, z) * (a - std::floor(a) < 0.4 ? shade : 1));
       }
       fr.px[static_cast<size_t>(v) * w + u] = val;
     }
@@ -615,7 +617,7 @@ struct PriorRun {
   int posed = 0;
 };
 
-PriorRun prior_walk(const std::vector<ar_tracker_map_landmark_v1>& map, double height, double yaw0, ar_tracker** keep = nullptr, double light = 1) {
+PriorRun prior_walk(const std::vector<ar_tracker_map_landmark_v1>& map, double height, double yaw0, ar_tracker** keep = nullptr, double light = 1, double shade = 1) {
   auto c = config();
   ar_tracker* t = nullptr;
   check(ar_tracker_create(&c, &t) == AR_OK, "prior: create");
@@ -625,7 +627,7 @@ PriorRun prior_walk(const std::vector<ar_tracker_map_landmark_v1>& map, double h
   for (int i = 0; i < 40; i++) {
     Cam cam{{0.25 + 0.004 * i, height, 0.72 - 0.002 * i}, yaw0 + 0.004 * i, -0.95};
     Frame fr(5000 + 50000LL * i);
-    render_floor(cam, 300, 160, 120, fr);
+    render_floor(cam, 300, 160, 120, fr, shade);
     if (light < 1) for (auto& p : fr.px) p = static_cast<uint8_t>(p * light + 0.5);
     check(ar_tracker_push_frame(t, fr.with({}), &r) == AR_OK, "prior: frame");
     if (!r.pose_valid) {
@@ -664,6 +666,13 @@ void prior_map() {
             << dark.worst * 100 << " cm\n";
   check(dark.first_pose >= 0 && dark.first_pose <= 2 && dark.posed >= 38, "prior: found in a dim room");
   check(dark.worst < 0.04, "prior: position in a dim room");
+  // Shadows that were not there when the map was made spoil most descriptors: too few matches for a pose at once, but
+  // enough to propose one that the map confirms (find_in_prior_map).
+  const PriorRun shadow = prior_walk(map, 1.0, 0.3, nullptr, 1, 0.1);
+  std::cout << "tracker: prior map under new shadows: frame " << shadow.first_pose << ", " << shadow.posed << "/40, worst "
+            << shadow.worst * 100 << " cm\n";
+  check(shadow.first_pose >= 0 && shadow.first_pose <= 6 && shadow.posed >= 34, "prior: found under new shadows");
+  check(shadow.worst < 0.04, "prior: position under new shadows");
   // The loaded points are frozen: they come first in the export, bit-identical, after the whole walk.
   uint32_t n = 0;
   check(ar_tracker_map_export(t, nullptr, 0, &n) == AR_OK && n >= map.size(), "prior: map kept");

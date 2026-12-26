@@ -21,7 +21,7 @@
  * one session (docs/p0-07-visual-tracking.md).
  */
 import { type Intrinsics, type Px, bearing, inImage, project } from './camera.ts';
-import { AFFINE_REACH, DESC_REACH, DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, matchDescriptors } from './descriptor.ts';
+import { AFFINE_REACH, DESC_REACH, DESC_WORDS, canDescribe, canDescribeAffine, describe, describeAffine, hamming, matchDescriptors } from './descriptor.ts';
 import { planeAffine, planeFrame, surfaceNormal, type PlaneFrame } from './plane-desc.ts';
 import { cornerMinScore, occupancy, gridSize } from './features.ts';
 import {
@@ -54,7 +54,7 @@ import {
 } from './geometry.ts';
 import { Pyramid, TileBlur, blur121, resize, type Gray } from './image.ts';
 import { markerCorrs, markerPose, refineMarkerCorners, type MarkerPose } from './marker.ts';
-import { ransacPnP, type Corr, type RefineResult } from './pnp.ts';
+import { alternativePose, meanRange, ransacPnP, type Corr, type RefineResult } from './pnp.ts';
 import { tsVision, type PatchTemplate, type VisionKernels } from './vision.ts';
 import { AccelScale, type ScaleEstimate } from './accel-scale.ts';
 import { rayParallaxDeg, triangulate } from './triangulate.ts';
@@ -63,6 +63,13 @@ import type { BaSolve } from './ba-wasm.ts';
 import { GRAVITY, GravityEstimator, ImuBuffer, TimeOffsetEstimator, cameraFromDevice, rotateCamByGyro, type ImuSample } from './imu.ts';
 import { InertialFilter, type VioConfig } from './vio.ts';
 import { correctChain } from './posegraph.ts';
+
+/** Map points found where a pose puts them: the refined pose, and per point its corner (q) and place in the map (t). */
+interface MapLookup {
+  r: RefineResult;
+  corrs: Corr[];
+  pairs: { q: number; t: number }[];
+}
 
 export type TrackingState = 'initializing' | 'tracking' | 'limited' | 'lost';
 /** 'inertial': carried by the IMU through a short visual outage (state `limited`, never mapped). */
@@ -87,6 +94,15 @@ export interface TrackerConfig {
    * and BRIEF does not survive a 1.5× change of distance (bench/print-run.ts).
    */
   priorRelocScales: number[];
+  /**
+   * First pose in a loaded map: `priorHypInliers` agreeing matches only propose a pose (light, shadows and moved
+   * things spoil most descriptors), then the whole map is looked up where that pose puts it and
+   * `priorMinPoints` of its points must be there (findInPriorMap). A second pose that explains the
+   * same points must have `priorWinRatio` times fewer of them.
+   */
+  priorHypInliers: number;
+  priorMinPoints: number;
+  priorWinRatio: number;
   limitedInliers: number;
   /** Assumed image noise of tracked points, px (uncalibrated). */
   assumedSigmaPx: number;
@@ -324,6 +340,9 @@ export const DEFAULT_CONFIG: TrackerConfig = {
   minInliers: 20,
   relocScales: [1],
   priorRelocScales: [0.64, 0.8, 1, 1.25, 1.56],
+  priorHypInliers: 8,
+  priorMinPoints: 30,
+  priorWinRatio: 1.5,
   limitedInliers: 8,
   assumedSigmaPx: 0.5,
   maxRelStd: 0.02,
@@ -2672,6 +2691,12 @@ export class VisualTracker {
     if (corners.length < c.minInliers) return null;
     const q = new Uint32Array(corners.length * DESC_WORDS);
     descs.forEach((d, i) => q.set(d, i * DESC_WORDS));
+    if (this.priorLoaded && !this.everPosed && c.priorHypInliers > 0) {
+      const found = this.findInPriorMap(g, K, corners, q);
+      if (!found) return null;
+      this.startTracks(g, found.pairs.filter((_, i) => found.r.inliers[i]).map((m) => ({ p: corners[m.q]!, lm: this.landmarks.get(this.trainCache!.ids[m.t]!)! })));
+      return found.r;
+    }
     const matches = matchDescriptors(q, this.trainCache.desc, 70, 0.85);
     if (matches.length < c.minInliers) return null;
     const corrs: Corr[] = matches.map((m) => ({ X: this.landmarks.get(this.trainCache!.ids[m.t]!)!.X, p: corners[m.q]! }));
@@ -2687,15 +2712,93 @@ export class VisualTracker {
         if (!(scales[0]! < 1 && relative > c.maxRelStd && this.supportsLimitedRecovery(r))) return null;
       }
     }
-    // Rebuild tracks: inlier matches become mapped tracks.
-    this.tracks = [];
-    const inl = matches.filter((_, i) => r.inliers[i]);
-    const tpls = this.vision.newTemplates(g, inl.map((m) => corners[m.q]!));
-    inl.forEach((m, k) => {
-      const p = corners[m.q]!;
-      const tpl = tpls[k]!;
-      if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm: this.landmarks.get(this.trainCache!.ids[m.t]!)!, birth: null, outlierRun: 0, tpl });
-    });
+    this.startTracks(g, matches.filter((_, i) => r.inliers[i]).map((m) => ({ p: corners[m.q]!, lm: this.landmarks.get(this.trainCache!.ids[m.t]!)! })));
     return r;
+  }
+
+  /** Replace the tracks by mapped ones at these corners (relocalisation). */
+  private startTracks(g: Gray, found: readonly { p: Px; lm: Landmark }[]): void {
+    this.tracks = [];
+    const tpls = this.vision.newTemplates(g, found.map((m) => m.p));
+    found.forEach(({ p, lm }, k) => {
+      const tpl = tpls[k]!;
+      if (tpl.ok) this.tracks.push({ id: this.nextId++, x: p.x, y: p.y, lm, birth: null, outlierRun: 0, tpl });
+    });
+  }
+
+  /**
+   * The first pose of a phone in a map somebody else made. The ratio test keeps few true matches when the
+   * light or the things in the room changed, so a small consensus only proposes the pose and the map
+   * itself decides: its points must be found where the pose puts them (lookUpMap). True matches from one
+   * flat patch have a mirror solution (alternativePose); both are looked up and a close call is refused:
+   * the next frame, from another place, tries again.
+   */
+  private findInPriorMap(g: Gray, K: Intrinsics, corners: readonly Px[], q: Uint32Array): MapLookup | null {
+    const c = this.cfg;
+    const matches = matchDescriptors(q, this.trainCache!.desc, 70, 0.85);
+    const corrs: Corr[] = matches.map((m) => ({ X: this.landmarks.get(this.trainCache!.ids[m.t]!)!.X, p: corners[m.q]! }));
+    const hyp = ransacPnP(K, corrs, { thresholdPx: c.reprojPx * 1.5, minInliers: c.priorHypInliers, rng: this.rng, maxIterations: 400 });
+    const first = hyp && this.lookUpMap(g, K, corners, q, hyp.T);
+    if (!first) return null;
+    let best: MapLookup = first;
+    for (let round = 0; round < 2; round++) {
+      const { r, corrs: seen } = best;
+      const inl = seen.filter((_, i) => r.inliers[i]);
+      const alt = alternativePose(K, inl, r.T, this.rng);
+      const other = alt && this.lookUpMap(g, K, corners, q, alt);
+      if (!other) break;
+      const d = rtDistance(other.r.T, r.T);
+      const same = d.dt < 0.05 * meanRange(inl, r.T) && d.dr < 0.06;
+      const better = other.r.nInliers > r.nInliers;
+      if (better) best = other;
+      if (same) break;
+      if (best.r.nInliers < c.priorWinRatio * Math.min(r.nInliers, other.r.nInliers)) return null;
+      if (!better) break;
+    }
+    return best.r.nInliers >= c.priorMinPoints ? best : null;
+  }
+
+  /** Every map point is looked for among the corners around its place in the pose T, the pose refined, twice. */
+  private lookUpMap(g: Gray, K: Intrinsics, corners: readonly Px[], q: Uint32Array, T: Rt): MapLookup | null {
+    const c = this.cfg;
+    const { desc, ids } = this.trainCache!;
+    const R = 8;
+    const bw = Math.ceil(g.w / R) + 1;
+    const buckets = new Map<number, number[]>();
+    corners.forEach((p, i) => {
+      const k = Math.floor(p.y / R) * bw + Math.floor(p.x / R);
+      (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(i);
+    });
+    let out: MapLookup | null = null;
+    for (const radius of [R, R / 2]) {
+      const used = new Map<number, { t: number; d: number }>();
+      ids.forEach((id, t) => {
+        const p = project(K, T, this.landmarks.get(id)!.X);
+        if (!p || !inImage(K, p, 2)) return;
+        const bx = Math.floor(p.x / R);
+        const by = Math.floor(p.y / R);
+        let best = -1;
+        let bd = 71;
+        for (let yy = by - 1; yy <= by + 1; yy++)
+          for (let xx = bx - 1; xx <= bx + 1; xx++)
+            for (const i of buckets.get(yy * bw + xx) ?? []) {
+              if (Math.hypot(corners[i]!.x - p.x, corners[i]!.y - p.y) > radius) continue;
+              const d = hamming(q, i * DESC_WORDS, desc, t * DESC_WORDS);
+              if (d < bd) {
+                bd = d;
+                best = i;
+              }
+            }
+        const prev = best < 0 ? undefined : used.get(best);
+        if (best >= 0 && (!prev || bd < prev.d)) used.set(best, { t, d: bd });
+      });
+      if (used.size < c.limitedInliers + 2) return null;
+      const pairs = [...used].map(([i, m]) => ({ q: i, t: m.t })).sort((a, b) => a.q - b.q);
+      const corrs: Corr[] = pairs.map((m) => ({ X: this.landmarks.get(ids[m.t]!)!.X, p: corners[m.q]! }));
+      const r = this.vision.refinePose(K, corrs, T, { inlierPx: c.reprojPx * 1.5, huberPx: c.reprojPx });
+      T = r.T;
+      out = { r, corrs, pairs };
+    }
+    return out;
   }
 }

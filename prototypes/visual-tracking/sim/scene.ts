@@ -172,6 +172,12 @@ export function floorMarker(id: number, sizeM: number, x = 0, z = 0, yaw = 0): Q
   return quad(origin, u, v, full, full, tex, { bias: 1e-3 });
 }
 
+/** The same scene with sharp stripes of shadow on every surface (43 % of every `period` metres) that leave `gain` of the light. */
+export function shadowStripes(s: Scene, gain: number, period = 1.4): Scene {
+  const f = (x: number) => x - Math.floor(x);
+  return { ...s, quads: s.quads.map((q, i) => ({ ...q, tex: (a, b) => q.tex(a, b) * (f((a * 0.9 + b * 1.3 + i * 0.4) / period) < 0.43 ? gain : 1) })) };
+}
+
 /** The same scene in `gain` times the light. The sensor noise is added after it (RenderOptions.noise): a dim room is a noisier one. */
 export function dimScene(s: Scene, gain: number): Scene {
   return { ...s, background: s.background * gain, quads: s.quads.map((q) => ({ ...q, tex: (a, b) => q.tex(a, b) * gain })) };

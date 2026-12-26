@@ -12,6 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - run: node --test infra/staging/check.test.mjs infra/acceptance/validate.test.mjs infra/evidence/probe.test.mjs infra/resource-evidence/collect.test.mjs infra/soak/analyze.test.mjs infra/evidence-summary/summarize.test.mjs server/load/load.test.mjs infra/evidence-integration/pipeline.test.mjs
       - run: node --test infra/staging/compose.test.mjs

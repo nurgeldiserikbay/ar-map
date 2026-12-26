@@ -22,6 +22,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 1
+    # Newer versions run game-ci/cli, which cannot activate our Personal .ulf licence (TimeStamp validation failed, see
+    # unity.yml). A Dependabot PR does not show it: it has no UNITY_LICENSE secret, so the Unity steps are skipped.
+    ignore:
+      - dependency-name: game-ci/unity-builder
+      - dependency-name: game-ci/unity-test-runner
     groups:
       github-actions:
         patterns: ['*']

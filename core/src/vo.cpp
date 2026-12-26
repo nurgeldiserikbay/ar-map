@@ -31,6 +31,11 @@ constexpr double kMaxRelStd = 0.02;
 constexpr double kLimitedMapFactor = 3.5;
 constexpr double kReprojPx = 2;
 constexpr double kMinParallaxDeg = 3;
+// Corner threshold (features.ts cornerMinScore): an image darker than the reference on average scores its corners
+// lower by the square of that, so the threshold goes down with it, but not into the sensor noise (kNoiseScore * sigma^2);
+// above the reference nothing changes. Finding a map again needs its own corners (cornerRefLuma); new tracks do well on
+// the strong ones until it is really dark (spawnRefLuma).
+constexpr double kCornerMinScore = 60, kCornerMinScoreDark = 5, kCornerRefLuma = 90, kSpawnRefLuma = 60, kNoiseScore = 1.5;
 constexpr uint32_t kStarvingTracks = 20;     // fewer mapped tracks than this: the map is running out
 constexpr double kStarvingParallaxDeg = 2.5;  // ... and new points may be made from this ray angle (gyro only)
 constexpr double kMaxTriDepthM = 20;
@@ -83,6 +88,9 @@ constexpr double kPriorScales[] = {0.64, 0.8, 1, 1.25, 1.56};
 constexpr uint32_t kPriorScaleCount = sizeof kPriorScales / sizeof kPriorScales[0];
 constexpr uint32_t kRelocMaxScaledCorners = 200;
 constexpr uint32_t kRelocMaxQuery = kRelocMaxCorners + (kPriorScaleCount - 1) * kRelocMaxScaledCorners;
+// The first pose in that map (tracker.ts priorHypInliers, priorMinPoints, priorWinRatio; find_in_prior_map).
+constexpr uint32_t kPriorHypInliers = 8, kPriorMinPoints = 30;
+constexpr double kPriorWinRatio = 1.5, kPriorLookupPx = 8;
 constexpr int64_t kPriorCreatedUs = -(int64_t{1} << 60);  // older than any frame, without overflow in differences
 // Markerless loop closure (tracker.ts tryLoop / applyCorrection; plane-rectified descriptors not ported).
 constexpr uint32_t kMaxKeyframes = 600;
@@ -617,6 +625,31 @@ void build_pyramid(Vo* v, int s, const VoFrame& f) {
   v->levels[s] = n;
 }
 
+// features.ts noiseSigma: median |second difference| in quarters of a grey level.
+double noise_sigma(const float* g, size_t len) {
+  uint32_t hist[256] = {};
+  uint32_t n = 0;
+  for (size_t i = 7; i + 1 < len; i += 7, n++) {
+    const double v = std::fabs(static_cast<double>(g[i - 1]) - 2 * static_cast<double>(g[i]) + static_cast<double>(g[i + 1]));
+    hist[static_cast<int>(std::min(255.0, std::floor(4 * v + 0.5)))]++;
+  }
+  int b = 0;
+  for (uint32_t c = hist[0]; b < 255 && 2 * c <= n;) c += hist[++b];
+  return b / 4.0 / 1.6521;
+}
+
+// features.ts cornerMinScore: the same samples in the same order, so both trackers use the same threshold.
+double corner_min_score(const float* g, int w, int h, double ref_luma) {
+  const size_t n = static_cast<size_t>(w) * static_cast<size_t>(h);
+  double sum = 0;
+  size_t c = 0;
+  for (size_t i = 0; i < n; i += 7, c++) sum += g[i];
+  const double k = sum / static_cast<double>(c) / ref_luma;
+  if (k >= 1) return kCornerMinScore;
+  const double sigma = noise_sigma(g, n);
+  return std::min(kCornerMinScore, std::max({kCornerMinScoreDark, kCornerMinScore * k * k, kNoiseScore * sigma * sigma}));
+}
+
 // tracker.ts spawnTracks: a Shi–Tomasi corner per free grid cell, each with its template and birth pose.
 void spawn_tracks(Vo* v, const VoFrame& f, const double* T) {
   if (v->n_tracks >= kMaxTracks) return;
@@ -634,7 +667,7 @@ void spawn_tracks(Vo* v, const VoFrame& f, const double* T) {
     }
   }
   if (filled >= static_cast<uint32_t>(cols * rows)) return;
-  const double opts[5] = {static_cast<double>(cell), 2, 60, 10, static_cast<double>(kMaxTracks - v->n_tracks)};
+  const double opts[5] = {static_cast<double>(cell), 2, corner_min_score(g, w, h, kSpawnRefLuma), 10, static_cast<double>(kMaxTracks - v->n_tracks)};
   uint32_t n = 0;
   if (corners_detect(g, w, h, opts, v->occ, v->corner_cap, v->corner_out, &n, v->corner_scratch) != AR_OK) return;
   for (uint32_t i = 0; i < n && v->n_tracks < kMaxTracks && v->n_free; i++) {
@@ -1059,11 +1092,118 @@ void resize_image(const float* g, int w, int h, double s, float* out, int sw, in
 
 // tracker.ts relocalize: corners of this frame described with brief256-v1, matched against every map point, P3P +
 // RANSAC; the inlier matches become the new (mapped) tracks.
+// tracker.ts lookUpMap: every map point (t_desc / t_ids, nt of them) is looked for among the nq described corners around
+// its place in the pose, the pose refined, twice. The pairs are left in matches / r_X / r_p, inliers in r_inl.
+// Returns the number of pairs, 0 = failed.
+uint32_t look_up_map(Vo* v, const VoFrame& f, uint32_t nq, uint32_t nt, const double* start, double* T, double* stats) {
+  const uint32_t gw = f.width / 8 + 1, gh = f.height / 8 + 1;
+  std::fill(v->grid_head, v->grid_head + static_cast<size_t>(gw) * gh, -1);
+  for (uint32_t i = nq; i-- > 0;) {
+    const uint32_t c = static_cast<uint32_t>(v->q_xy[2 * i + 1] / kPriorLookupPx) * gw + static_cast<uint32_t>(v->q_xy[2 * i] / kPriorLookupPx);
+    v->grid_next[i] = v->grid_head[c];
+    v->grid_head[c] = static_cast<int32_t>(i);
+  }
+  double from[12];
+  std::memcpy(from, start, sizeof from);
+  uint32_t n = 0;
+  for (int pass = 0; pass < 2; pass++) {
+    const double radius = pass ? kPriorLookupPx / 2 : kPriorLookupPx;
+    for (uint32_t i = 0; i < nq; i++) v->g_lm[i] = -1;
+    for (uint32_t t = 0; t < nt; t++) {
+      double x, y, z;
+      if (!project(f.K, from, v->lms[v->t_ids[t]].X, 1e-6, &x, &y, &z) || !in_image(f.width, f.height, x, y, 2)) continue;
+      const int bx = static_cast<int>(x / kPriorLookupPx), by = static_cast<int>(y / kPriorLookupPx);
+      int best = -1, bd = kRelocMaxDist + 1;
+      for (int yy = std::max(0, by - 1); yy <= std::min<int>(gh - 1, by + 1); yy++)
+        for (int xx = std::max(0, bx - 1); xx <= std::min<int>(gw - 1, bx + 1); xx++)
+          for (int32_t i = v->grid_head[yy * gw + xx]; i >= 0; i = v->grid_next[i]) {
+            const double dx = v->q_xy[2 * i] - x, dy = v->q_xy[2 * i + 1] - y;
+            if (dx * dx + dy * dy > radius * radius) continue;
+            const int d = hamming(v->q_desc + kDescWords * i, v->t_desc + kDescWords * t);
+            if (d < bd) {
+              bd = d;
+              best = i;
+            }
+          }
+      if (best >= 0 && (v->g_lm[best] < 0 || bd < v->g_d[best])) {
+        v->g_lm[best] = static_cast<int32_t>(t);
+        v->g_d[best] = bd;
+      }
+    }
+    n = 0;
+    for (uint32_t i = 0; i < nq; i++) {
+      if (v->g_lm[i] < 0) continue;
+      v->matches[n] = {static_cast<int32_t>(i), v->g_lm[i], v->g_d[i]};
+      std::memcpy(v->r_X + 3 * n, v->lms[v->t_ids[v->g_lm[i]]].X, 3 * sizeof(double));
+      v->r_p[2 * n] = v->q_xy[2 * i];
+      v->r_p[2 * n + 1] = v->q_xy[2 * i + 1];
+      v->r_w[n++] = 1;
+    }
+    if (n < kLimitedInliers + 2) return 0;
+    double H[36];
+    const double opts[3] = {10, kReprojPx, kReprojPx * 1.5};
+    if (pnp_refine(f.K, n, v->r_X, v->r_p, v->r_w, from, opts, T, v->r_inl, H, stats, v->r_depth) != AR_OK) return 0;
+    for (int i = 0; i < 12; i++)
+      if (!std::isfinite(T[i])) return 0;
+    std::memcpy(from, T, sizeof from);
+  }
+  return n;
+}
+
+// tracker.ts findInPriorMap: the first pose of a device in a map somebody else made. The ratio test keeps few true
+// matches when the light or the things in the room changed, so a small consensus (the nm matches in r_X / r_p) only
+// proposes the pose and the map decides. True matches from one flat patch have a mirror solution: both are looked up
+// and a close call is refused; a later frame, from another place, tries again. Leaves the pairs as look_up_map.
+uint32_t find_in_prior_map(Vo* v, const VoFrame& f, uint32_t nq, uint32_t nt, uint32_t nm, double* T, double* stats) {
+  double start[12];
+  if (!ransac_pnp(f.K, nm, v->r_X, v->r_p, v->r_w, kReprojPx * 1.5, kRelocMaxIterations, kPriorHypInliers, v->rng, start, stats,
+                  v->r_inl, v->r_depth, v->r_bear))
+    return 0;
+  uint32_t n = look_up_map(v, f, nq, nt, start, T, stats);
+  if (!n) return 0;
+  double best = stats[0];
+  for (int round = 0; round < 2; round++) {
+    uint32_t m = 0;
+    double range = 0;
+    for (uint32_t k = 0; k < n; k++) {
+      if (!v->r_inl[k]) continue;
+      std::memmove(v->r_X + 3 * m, v->r_X + 3 * k, 3 * sizeof(double));
+      std::memmove(v->r_p + 2 * m, v->r_p + 2 * k, 2 * sizeof(double));
+      double c[3];
+      rt_apply(T, v->r_X + 3 * m++, c);
+      range += len3(c);
+    }
+    if (!m) return 0;
+    range /= m;
+    double alt[12], other[12], ostats[4];
+    if (!alternative_pose(f.K, m, v->r_X, v->r_p, T, range, v->rng, alt, v->r_bear)) break;
+    const uint32_t no = look_up_map(v, f, nq, nt, alt, other, ostats);
+    if (!no) break;
+    double dt, dr;
+    rt_distance(other, T, &dt, &dr);
+    const bool same = dt < 0.05 * range && dr < 0.06, better = ostats[0] > best;
+    const double lose = std::min(best, ostats[0]);
+    if (better) {
+      std::memcpy(start, alt, sizeof start);
+      std::memcpy(T, other, sizeof other);
+      best = ostats[0];
+      n = no;
+    }
+    if (same) break;
+    if (best < kPriorWinRatio * lose) return 0;
+    if (!better) break;
+  }
+  if (best < kPriorMinPoints) return 0;
+  // The buffers were reused: looked up again from the same start, which gives the same pairs, pose and figures.
+  return look_up_map(v, f, nq, nt, start, T, stats);
+}
+
 bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
   const int w = static_cast<int>(f.width), h = static_cast<int>(f.height);
   const float* g = v->pyr[v->cur];
   const int cell = std::max(10, static_cast<int>(std::lround(w / 20.0)));
-  const double opts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxCorners};
+  const double min_score = corner_min_score(g, w, h, kCornerRefLuma);
+  const double opts[5] = {static_cast<double>(cell), 2, min_score, 18, kRelocMaxCorners};
   uint32_t nc = 0;
   if (corners_detect(g, w, h, opts, nullptr, v->corner_cap, v->corner_out, &nc, v->corner_scratch) != AR_OK) return false;
   const float* bl = blurred_level0(v, f);
@@ -1085,7 +1225,7 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
     // image.ts resize: bilinear, 1/s the size; corners and descriptors there, positions mapped back.
     const int sw = static_cast<int>(std::floor(w / s + 0.5)), sh = static_cast<int>(std::floor(h / s + 0.5));
     resize_image(g, w, h, s, v->s_img, sw, sh);
-    const double sopts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxScaledCorners};
+    const double sopts[5] = {static_cast<double>(cell), 2, min_score, 18, kRelocMaxScaledCorners};
     uint32_t ns = 0;
     if (corners_detect(v->s_img, sw, sh, sopts, nullptr, v->s_corner_cap, v->s_corner_out, &ns, v->s_corner_scratch) != AR_OK)
       continue;
@@ -1108,8 +1248,9 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
     std::memcpy(v->t_desc + kDescWords * nt, v->lms[i].desc, sizeof v->lms[i].desc);
     v->t_ids[nt++] = static_cast<int32_t>(i);
   }
-  const uint32_t nm = match_descriptors(v->q_desc, nq, v->t_desc, nt, kRelocMaxDist, kRelocRatio, v->match_scratch, v->matches);
-  if (nm < kMinInliers) return false;
+  uint32_t nm = match_descriptors(v->q_desc, nq, v->t_desc, nt, kRelocMaxDist, kRelocRatio, v->match_scratch, v->matches);
+  const bool prior = v->prior_loaded && !v->ever_posed;
+  if (nm < (prior ? kPriorHypInliers : kMinInliers)) return false;
   for (uint32_t k = 0; k < nm; k++) {
     const Landmark& l = v->lms[v->t_ids[v->matches[k].t]];
     std::memcpy(v->r_X + 3 * k, l.X, sizeof l.X);
@@ -1117,9 +1258,13 @@ bool relocalize(Vo* v, const VoFrame& f, double* T, double* stats) {
     v->r_p[2 * k + 1] = v->q_xy[2 * v->matches[k].q + 1];
     v->r_w[k] = 1;
   }
-  if (!ransac_pnp(f.K, nm, v->r_X, v->r_p, v->r_w, kReprojPx * 1.5, kRelocMaxIterations, kMinInliers, v->rng, T, stats,
-                  v->r_inl, v->r_depth, v->r_bear))
+  if (prior) {
+    nm = find_in_prior_map(v, f, nq, nt, nm, T, stats);
+    if (!nm) return false;
+  } else if (!ransac_pnp(f.K, nm, v->r_X, v->r_p, v->r_w, kReprojPx * 1.5, kRelocMaxIterations, kMinInliers, v->rng, T, stats,
+                         v->r_inl, v->r_depth, v->r_bear)) {
     return false;
+  }
   // Rebuild tracks: inlier matches become mapped tracks.
   clear_tracks(v);
   for (uint32_t k = 0; k < nm && v->n_tracks < kMaxTracks && v->n_free; k++) {
@@ -1468,7 +1613,8 @@ bool try_loop(Vo* v, const VoFrame& f, const double* T, double* Tout) {
   // Corners of this frame with descriptors (as relocalize).
   const float* g = v->pyr[v->cur];
   const int cell = std::max(10, static_cast<int>(std::lround(w / 20.0)));
-  const double opts[5] = {static_cast<double>(cell), 2, 60, 18, kRelocMaxCorners};
+  const double min_score = corner_min_score(g, static_cast<int>(w), static_cast<int>(h), kCornerRefLuma);
+  const double opts[5] = {static_cast<double>(cell), 2, min_score, 18, kRelocMaxCorners};
   uint32_t ncorn = 0;
   if (corners_detect(g, static_cast<int>(w), static_cast<int>(h), opts, nullptr, v->corner_cap, v->corner_out, &ncorn,
                      v->corner_scratch) != AR_OK)
@@ -1809,13 +1955,13 @@ Vo* vo_create(uint32_t max_w, uint32_t max_h, double marker_size_m, bool outdoor
   v->outdoor = outdoor;
   v->kfs = static_cast<Keyframe*>(std::calloc(kMaxKeyframes, sizeof(Keyframe)));
   v->chain = static_cast<double*>(std::calloc(40 * static_cast<size_t>(kMaxKeyframes + 2), sizeof(double)));
-  v->g_lm = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
-  v->g_d = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
+  v->g_lm = static_cast<int32_t*>(std::calloc(kRelocMaxQuery, sizeof(int32_t)));
+  v->g_d = static_cast<int32_t*>(std::calloc(kRelocMaxQuery, sizeof(int32_t)));
   v->cand = static_cast<int32_t*>(std::calloc(kMaxLandmarks, sizeof(int32_t)));
   const size_t grid_cells = static_cast<size_t>(max_w / 8 + 2) * (max_h / 8 + 2);
   v->grid_mark = static_cast<uint8_t*>(std::calloc(grid_cells, 1));
   v->grid_head = static_cast<int32_t*>(std::calloc(grid_cells, sizeof(int32_t)));
-  v->grid_next = static_cast<int32_t*>(std::calloc(kRelocMaxCorners, sizeof(int32_t)));
+  v->grid_next = static_cast<int32_t*>(std::calloc(kRelocMaxQuery, sizeof(int32_t)));
   if (!v->grid_mark || !v->grid_head || !v->grid_next || !v->kfs || !v->chain || !v->g_lm || !v->g_d || !v->cand || !v->blurred || !v->blur_tmp || !v->q_desc || !v->q_xy || !v->t_desc || !v->t_ids || !v->match_scratch || !v->matches ||
       !v->r_X || !v->r_p || !v->r_w || !v->r_depth || !v->r_bear || !v->r_inl || !v->ba || !v->ba_poses || !v->ba_pose_fixed || !v->ba_points || !v->ba_point_fixed || !v->ba_point_lm ||
       !v->ba_obs_idx || !v->ba_obs_xy || !v->ba_scratch || !v->ba_plane_idx || !v->ba_plane_nd || !v->pyr[0] || !v->pyr[1] || !v->tracks || !v->lms || !v->tpl || !v->free_slots || !v->klt_buf || !v->pts ||

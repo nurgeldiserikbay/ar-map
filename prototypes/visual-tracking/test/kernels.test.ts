@@ -4,7 +4,7 @@
  * the gyroscope integral up to rounding.
  */
 import { describe, expect, it } from 'vitest';
-import { detectCorners, occupancy, shiTomasi } from '../src/features.ts';
+import { CORNER_MIN_SCORE_DARK, cornerMinScore, detectCorners, noiseSigma, occupancy, shiTomasi } from '../src/features.ts';
 import { logSO3, mmul, mT, vnorm } from '../src/geometry.ts';
 import { TileBlur, blur121, makeGray, type Gray } from '../src/image.ts';
 import { DESC_REACH, canDescribe, describe as brief } from '../src/descriptor.ts';
@@ -104,6 +104,32 @@ describe('detectCorners', () => {
       const occupied = occupancy(w, h, cell, all.filter((_, i) => i % 3 !== 0));
       const o = { cell, occupied, border: 10, max: 20 };
       expect(detectCorners(g, o)).toEqual(detectCorners(g, o, full));
+    }
+  });
+
+  it('the threshold follows the light: unchanged in good light, k² lower in a dim image, never below the noise', () => {
+    const lit = (v: number) => {
+      const g = makeGray(70, 50);
+      g.d.fill(v);
+      return g;
+    };
+    for (const v of [90, 128, 255]) expect(cornerMinScore(lit(v), 90)).toBe(60);
+    expect(cornerMinScore(lit(45), 90)).toBeCloseTo(15, 10);
+    expect(cornerMinScore(lit(45), 90, 40)).toBeCloseTo(10, 10);
+    expect(cornerMinScore(lit(5), 90)).toBe(CORNER_MIN_SCORE_DARK);
+    expect(cornerMinScore(lit(5), 0)).toBe(60); // off
+  });
+
+  it('the threshold stays above the sensor noise of a dark blank wall, and never above the usual one', () => {
+    for (const [sigma, seed] of [[2, 1], [3, 2], [5, 3], [9, 4]] as const) {
+      const r = rng(seed);
+      const g = makeGray(320, 240);
+      for (let i = 0; i < g.d.length; i++) g.d[i] = Math.round(40 + sigma * Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(2 * Math.PI * r()));
+      const min = cornerMinScore(g, 60);
+      expect(min).toBeLessThanOrEqual(60);
+      expect(noiseSigma(g)).toBeGreaterThan(0.85 * sigma);
+      expect(noiseSigma(g)).toBeLessThan(1.15 * sigma);
+      if (sigma <= 5) expect(detectCorners(g, { cell: 16, minScore: min, max: 999, border: 10 }).length).toBeLessThan(3);
     }
   });
 });

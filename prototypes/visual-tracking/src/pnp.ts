@@ -15,6 +15,7 @@ import {
   mvec,
   orthonormalize,
   rtApply,
+  rtDistance,
   solveSPD,
   symEigen,
   vadd,
@@ -324,4 +325,50 @@ export function ransacPnP(K: Intrinsics, corrs: readonly Corr[], o: RansacOption
   if (!best || bestCount < minInl) return null;
   const r = refinePose(K, corrs, best, { inlierPx: thr, huberPx: thr / 2 });
   return r.nInliers >= minInl ? r : null;
+}
+
+/**
+ * Another, clearly different pose that explains the same points: a small flat patch seen from afar has a
+ * mirror solution with nearly the same reprojection, which the covariance at one of them cannot show.
+ * Best of `iterations` P3P samples that is ≥ 8 % of the distance or ≥ 0.1 rad away from `T` and holds
+ * `share` of the points within `thresholdPx`; null when there is none.
+ */
+export function alternativePose(K: Intrinsics, corrs: readonly Corr[], T: Rt, rnd: () => number, o: { iterations?: number; share?: number; thresholdPx?: number } = {}): Rt | null {
+  const n = corrs.length;
+  if (n < 4) return null;
+  const f = corrs.map((c) => bearing(K, c.p));
+  const thr2 = (o.thresholdPx ?? 4) ** 2;
+  const range = meanRange(corrs, T);
+  let best: Rt | null = null;
+  let bestCount = 0;
+  for (let it = 0; it < (o.iterations ?? 150); it++) {
+    const i = Math.floor(rnd() * n);
+    const j = Math.floor(rnd() * n);
+    const k = Math.floor(rnd() * n);
+    if (i === j || j === k || i === k) continue;
+    for (const S of p3p([f[i]!, f[j]!, f[k]!], [corrs[i]!.X, corrs[j]!.X, corrs[k]!.X])) {
+      const d = rtDistance(S, T);
+      if (d.dt < 0.08 * range && d.dr < 0.1) continue;
+      let count = 0;
+      for (const c of corrs) {
+        const x = rtApply(S, c.X);
+        if (x[2] < 1e-3) continue;
+        const ex = (K.fx * x[0]) / x[2] + K.cx - c.p.x;
+        const ey = (K.fy * x[1]) / x[2] + K.cy - c.p.y;
+        if (ex * ex + ey * ey <= thr2) count++;
+      }
+      if (count > bestCount) {
+        bestCount = count;
+        best = S;
+      }
+    }
+  }
+  return bestCount >= (o.share ?? 0.6) * n ? best : null;
+}
+
+/** Mean distance of the points from the camera of `T` (cam_from_world). */
+export function meanRange(corrs: readonly Corr[], T: Rt): number {
+  let s = 0;
+  for (const c of corrs) s += vnorm(rtApply(T, c.X));
+  return s / corrs.length;
 }

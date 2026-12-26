@@ -31,6 +31,51 @@ export interface DetectOptions {
   max?: number;
 }
 
+/** DetectOptions.minScore of a normally lit image. */
+export const CORNER_MIN_SCORE = 60;
+/** Lowest threshold in the dark, however clean the image. */
+export const CORNER_MIN_SCORE_DARK = 5;
+/** Plain sensor noise of σ grey levels scores up to about this times σ² (measured, σ = 2–5). */
+const NOISE_SCORE = 1.5;
+
+const lapHist = new Uint32Array(256);
+
+/** Sensor noise σ of the image: median |second difference|, which most pixels of a scene leave to the noise. */
+export function noiseSigma(g: Gray): number {
+  lapHist.fill(0);
+  let n = 0;
+  for (let i = 7; i + 1 < g.d.length; i += 7) {
+    const v = Math.abs(g.d[i - 1]! - 2 * g.d[i]! + g.d[i + 1]!);
+    lapHist[Math.min(255, Math.floor(4 * v + 0.5))]!++; // quarters of a grey level: a halved image has them
+    n++;
+  }
+  let b = 0;
+  for (let c = lapHist[0]!; b < 255 && 2 * c <= n; ) c += lapHist[++b]!;
+  return b / 4 / 1.6521; // median |x| of a normal is 0.6745 σ, the difference has √6 times the σ of a pixel
+}
+
+/**
+ * Detector threshold for the light in this image. The score is a squared gradient, so an image k times
+ * darker scores its corners k² lower: with a fixed threshold a dim room has no corners at all, and a map
+ * made in daylight is not found in the evening. Below the mean brightness `refLuma` the threshold goes
+ * down as k², but not into the sensor noise: corners of noise on a dark blank wall made up poses metres
+ * off. Above `refLuma` nothing changes. From the brightness and not from the contrast, so that blank
+ * walls in good light stay blank. The same rule in the native tracker: core/src/vo.cpp, corner_min_score.
+ */
+export function cornerMinScore(g: Gray, refLuma: number, base = CORNER_MIN_SCORE): number {
+  if (!(refLuma > 0)) return base;
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < g.d.length; i += 7) {
+    sum += g.d[i]!;
+    n++;
+  }
+  const k = sum / n / refLuma;
+  if (k >= 1) return base;
+  const sigma = noiseSigma(g);
+  return Math.min(base, Math.max(CORNER_MIN_SCORE_DARK, base * k * k, NOISE_SCORE * sigma * sigma));
+}
+
 export interface ScoreMap {
   w: number;
   h: number;
@@ -121,7 +166,7 @@ export const gridSize = (w: number, h: number, cell: number) => ({ cols: Math.ce
 export function detectCorners(g: Gray, o: DetectOptions = {}, scores?: ScoreMap): Corner[] {
   const cell = o.cell ?? 24;
   const radius = o.radius ?? 2;
-  const minScore = o.minScore ?? 60;
+  const minScore = o.minScore ?? CORNER_MIN_SCORE;
   const border = Math.max(o.border ?? 8, radius + 2);
   const { cols, rows } = gridSize(g.w, g.h, cell);
   if (!scores) {

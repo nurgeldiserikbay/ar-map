@@ -5,7 +5,7 @@ import type { TrackerConfig } from '../src/tracker.ts';
  * (ADR P0-07 acceptance list). The map frame of the tracker coincides with
  * the world frame here because the marker lies at the origin with yaw 0.
  */
-import { floorMarker, movingBox, room, street, streetGround, type Quad, type Scene } from './scene.ts';
+import { dimScene, floorMarker, movingBox, room, street, streetGround, type Quad, type Scene } from './scene.ts';
 import { GaitTrajectory, Trajectory, type Waypoint } from './trajectory.ts';
 import type { Vec3 } from '../src/geometry.ts';
 
@@ -385,6 +385,22 @@ export function scenarios(): Scenario[] {
       scene: { quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ seed: 3, twinWalls: true })], background: 128 },
       traj: new Trajectory(twinWalls()),
       expect: { initializes: true, minTrackedAfterExitS: 10, reacquires: true, maxAteM: 0.5 },
+    },
+    {
+      name: 'dark-room',
+      description: 'walk-1m in 30 % of the light (mean brightness ~38 of 255), same sensor noise',
+      group: 'extended',
+      scene: dimScene(baseScene(), 0.3),
+      traj: new Trajectory(walk1m()),
+      expect: { initializes: true, minTrackedAfterExitS: 8, reacquires: true },
+    },
+    {
+      name: 'dark-low-texture',
+      description: 'NEGATIVE: blank walls and floor in 30 % of the light; noise must not become a map',
+      group: 'extended',
+      scene: dimScene({ quads: [floorMarker(MARKER_ID, MARKER_SIZE_M), ...room({ texture: 'flat' })], background: 128 }, 0.3),
+      traj: new Trajectory(walk1m()),
+      expect: { initializes: true },
     },
     {
       name: 'wrong-marker',

@@ -21,7 +21,7 @@
  * second visit and the user must move a little (parallax).
  */
 import { DESC_WORDS, canDescribe, describe, matchDescriptors } from './descriptor.ts';
-import { detectCorners } from './features.ts';
+import { cornerMinScore, detectCorners } from './features.ts';
 import { blur121, resize, type Gray } from './image.ts';
 import { cameraCenter, mT, mvec, rtCompose, rtInverse, vcross, vdot, vnorm, vsub, vunit, type Rt, type Vec3 } from './geometry.ts';
 import type { Intrinsics } from './camera.ts';
@@ -58,12 +58,14 @@ function features(g: Gray, o: PrintOptions): { pts: Float32Array; desc: Uint32Ar
   const pts: number[] = [];
   const desc: number[] = [];
   const tmp = new Uint32Array(DESC_WORDS);
+  // As the tracker (TrackerConfig.cornerRefLuma): a dim room keeps its corners.
+  const minScore = cornerMinScore(g, 90, 40);
   for (let l = 0; l < levels; l++) {
     const s = step ** l;
     const lg = l === 0 ? g : resize(g, s);
     if (lg.w < 64 || lg.h < 64) break;
     const max = Math.round((o.maxCorners ?? 600) / (l === 0 ? 1.6 : 1.6 * s * s) ) ;
-    const corners = detectCorners(lg, { cell: o.cell ?? 12, minScore: 40, max: Math.max(40, max), border: 18 });
+    const corners = detectCorners(lg, { cell: o.cell ?? 12, minScore, max: Math.max(40, max), border: 18 });
     const b = blur121(lg, 2);
     for (const c of corners) {
       if (!canDescribe(b, c.x, c.y)) continue;

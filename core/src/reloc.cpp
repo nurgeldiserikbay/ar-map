@@ -405,6 +405,62 @@ double Rng::next() {
   return static_cast<double>(t ^ (t >> 14)) / 4294967296.0;
 }
 
+bool alternative_pose(const double* K, uint32_t n, const double* X, const double* p, const double* T, double range, Rng& rng,
+                      double* out, double* bearings) {
+  if (n < 4) return false;
+  for (uint32_t i = 0; i < n; i++) {
+    double b[3] = {(p[2 * i] - K[2]) / K[0], (p[2 * i + 1] - K[3]) / K[1], 1};
+    const double l = std::sqrt(dot3(b, b));
+    for (int k = 0; k < 3; k++) bearings[3 * i + k] = b[k] / l;
+  }
+  auto center = [](const double* H, double* c) {
+    for (int k = 0; k < 3; k++) c[k] = -(H[k] * H[9] + H[3 + k] * H[10] + H[6 + k] * H[11]);
+  };
+  double c0[3];
+  center(T, c0);
+  uint32_t best = 0;
+  for (int it = 0; it < 150; it++) {
+    const uint32_t i0 = static_cast<uint32_t>(std::floor(rng.next() * n));
+    const uint32_t i1 = static_cast<uint32_t>(std::floor(rng.next() * n));
+    const uint32_t i2 = static_cast<uint32_t>(std::floor(rng.next() * n));
+    if (i0 == i1 || i1 == i2 || i0 == i2) continue;
+    double f[9], P[9], sols[48];
+    for (int k = 0; k < 3; k++) {
+      f[k] = bearings[3 * i0 + k];
+      f[3 + k] = bearings[3 * i1 + k];
+      f[6 + k] = bearings[3 * i2 + k];
+      P[k] = X[3 * i0 + k];
+      P[3 + k] = X[3 * i1 + k];
+      P[6 + k] = X[3 * i2 + k];
+    }
+    const int ns = p3p(f, P, sols);
+    for (int s = 0; s < ns; s++) {
+      const double* H = sols + 12 * s;
+      double c1[3];
+      center(H, c1);
+      double tr = 0;
+      for (int k = 0; k < 9; k++) tr += H[k] * T[k];
+      const double angle = std::acos(std::fmax(-1.0, std::fmin(1.0, (tr - 1) / 2)));
+      if (std::sqrt(dist2(c0, c1)) < 0.08 * range && angle < 0.1) continue;
+      uint32_t count = 0;
+      for (uint32_t i = 0; i < n; i++) {
+        const double* Xi = X + 3 * i;
+        const double x = H[0] * Xi[0] + H[1] * Xi[1] + H[2] * Xi[2] + H[9];
+        const double y = H[3] * Xi[0] + H[4] * Xi[1] + H[5] * Xi[2] + H[10];
+        const double z = H[6] * Xi[0] + H[7] * Xi[1] + H[8] * Xi[2] + H[11];
+        if (z < 1e-3) continue;
+        const double ex = (K[0] * x) / z + K[2] - p[2 * i], ey = (K[1] * y) / z + K[3] - p[2 * i + 1];
+        if (ex * ex + ey * ey <= 16) count++;
+      }
+      if (count > best) {
+        best = count;
+        std::memcpy(out, H, 12 * sizeof(double));
+      }
+    }
+  }
+  return best > 0 && best >= 0.6 * n;
+}
+
 bool ransac_pnp(const double* K, uint32_t n, const double* X, const double* p, const double* w, double threshold_px,
                 uint32_t max_iterations, uint32_t min_inliers, Rng& rng, double* T, double* stats, uint8_t* inl,
                 double* depths, double* bearings) {

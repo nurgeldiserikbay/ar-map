@@ -4,13 +4,13 @@
 # Literal FROM lines (no ARG) so Dependabot's docker updater can see and bump them;
 # CI checks both stages use the same pinned reference.
 
-FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389 AS deps
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e AS deps
 WORKDIR /app/server
 COPY server/package.json server/package-lock.json ./
 # npm ci installs exactly the reviewed lockfile and fails if it drifts from package.json.
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
-FROM node:26.14.0-trixie-slim@sha256:0266f6c9d930c7e62881a56f737231ea23fc02b0e96703da0784a09032f71389
+FROM node:26.15.1-trixie-slim@sha256:a74d637856659a6f5bb7e8e815a0c9c0be1901711ae0d0279c1e8a53e8d0c27e
 # Debian security fixes newer than the pinned base. The runtime never uses npm, npx,
 # corepack or yarn; their bundled dependencies carried most scanner findings, so drop them.
 RUN apt-get update \

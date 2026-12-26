@@ -17,6 +17,7 @@ import type { ImuSample } from './imu.ts';
 import { sceneSegments } from './overlay.ts';
 import type { FromWorker, LiteOutput, StartMsg, ToWorker } from './protocol.ts';
 import { RateMeter, startImu, type ImuSource } from './sensors.ts';
+import { PAGE_BUILD, isStale, liveBuild } from './build-check.ts';
 import { FREE, OBSTACLE, type RoomGeometry } from './room-geometry.ts';
 import { roomLine, summarizeRoom, type RoomSummary } from './room-summary.ts';
 import { priorFromDraft, type MapDraftV1 } from './mapping.ts';
@@ -190,6 +191,25 @@ async function checkCaps(): Promise<void> {
 }
 void checkCaps();
 
+// ------------------------------------------------------------------ stale page (build-check.ts)
+
+/** Loads the page again when the site has a newer build; true when it is reloading. */
+async function reloadIfStale(): Promise<boolean> {
+  if (running) return false;
+  const live = await liveBuild();
+  if (!isStale(PAGE_BUILD, live)) return false;
+  log(`на сайте новая версия (${live}), страница обновляется…`);
+  location.reload();
+  return true;
+}
+void reloadIfStale();
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void reloadIfStale();
+});
+window.addEventListener('pageshow', (e) => {
+  if ((e as PageTransitionEvent).persisted) void reloadIfStale();
+});
+
 // ------------------------------------------------------------------ session
 
 const video = $<HTMLVideoElement>('video');
@@ -310,6 +330,7 @@ function resetStats(): void {
 }
 
 async function start(): Promise<void> {
+  if (await reloadIfStale()) return;
   const markerId = parseInt($<HTMLInputElement>('markerId').value, 10);
   markerCm = parseFloat($<HTMLInputElement>('markerCm').value);
   if (!(markerId >= 0 && markerId < 250) || !(markerCm > 2 && markerCm < 200)) return log('проверьте номер и размер маркера');
@@ -890,6 +911,8 @@ function report() {
   return {
     format: 'ar-map/tracking-lab-report',
     version: VERSION,
+    /** Site build the page came from (build-check.ts); 'dev' for local runs. */
+    build: PAGE_BUILD,
     synthetic: false,
     createdAt: new Date().toISOString(),
     test: test.id,
